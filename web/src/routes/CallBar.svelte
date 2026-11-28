@@ -27,7 +27,7 @@
   import { syncWatches, tabCounts } from '../lib/share/watch';
   import Status from '../lib/ui/c/Status.svelte';
   import { MUTED_SPEECH } from '../lib/audio/muted-speech';
-  import { forceMutedText } from '../lib/call';
+  import { forceMutedText } from '../lib/force-mute';
   // The call, floating at the bottom of the main pane while you are in voice. Everything here is read from the voice
   // store; nothing animates while the call runs but the timer's digits, once a second (the speaking ring is an instant
   // toggle from the store's 100 ms poll).

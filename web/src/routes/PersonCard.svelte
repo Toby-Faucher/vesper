@@ -2,7 +2,7 @@
   import * as I from '../lib/ui/icons';
   import type { ForceMute } from '../lib/gen/ForceMute';
   import { api, errorText } from '../lib/api';
-  import { FORCE_MUTE_CHOICES } from '../lib/call';
+  import { FORCE_MUTE_CHOICES } from '../lib/force-mute';
   import { navigate, session } from '../lib/session.svelte';
   import { href } from '../lib/route';
   import type { RoomInfo } from '../lib/gen/RoomInfo';

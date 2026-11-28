@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CALL_ENDED, ROOM_GONE, callEvent, forceMutedText, idleCall } from './call';
+import { CALL_ENDED, ROOM_GONE, callEvent, idleCall } from './call';
+import { forceMutedText } from './force-mute';
 
 const me = 'a'.repeat(32);
 const inCall = { userId: me, room: 1, muted: false };

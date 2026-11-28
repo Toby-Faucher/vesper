@@ -581,9 +581,6 @@ pub fn link_icon(l: &Link, t: &Tokens) -> Div {
     )
 }
 
-/// The card's `.act` button: a 32 px row 8 px past the card's padding each side, `--radius-sm`, the icon in `--fg-2`,
-/// hover `--bg-hover` (`--dur-1`); `danger` all in the danger colour. Busy, it ignores clicks.
-#[allow(clippy::too_many_arguments)]
 /// The moderator mute lengths (the web's `FORCE_MUTE_CHOICES`): selector, label, seconds (None: until lifted).
 pub const FORCE_MUTE_CHOICES: [(&str, &str, Option<u32>); 3] = [
     ("person-mute-15m", "15 min", Some(15 * 60)),
@@ -618,6 +615,9 @@ fn len_button(
         .child(text)
 }
 
+/// The card's `.act` button: a 32 px row 8 px past the card's padding each side, `--radius-sm`, the icon in `--fg-2`,
+/// hover `--bg-hover` (`--dur-1`); `danger` all in the danger colour. Busy, it ignores clicks.
+#[allow(clippy::too_many_arguments)]
 fn act_row(
     id: &'static str,
     name: &'static str,
