@@ -1101,7 +1101,7 @@ impl Net {
                     let done = tokio::task::spawn_blocking(move || {
                         let target =
                             crate::update::target().ok_or("Vesper could not find its own file.")?;
-                        crate::update::install(&s, &target, crate::update::KEY)?;
+                        crate::update::install(&s, &target, crate::update::KEYS)?;
                         Ok::<_, String>(Event::UpdateInstalled {
                             target,
                             version: s.offer.version.clone(),

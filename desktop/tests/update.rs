@@ -125,6 +125,18 @@ const NAME: &str = "vesper-desktop-linux-x64.tar.gz";
 /// Publishes `build` as version `v` the way the release workflow does: the build, and a manifest with its size,
 /// SHA-256 and signature, signed itself.
 fn publish(base: &str, files: &Files, key: &Key, v: &str, build: &[u8]) {
+    publish_signed(base, files, key, key, v, build);
+}
+
+/// [`publish`] with the manifest signed by `manifest_key` and the build by `build_key`.
+fn publish_signed(
+    base: &str,
+    files: &Files,
+    manifest_key: &Key,
+    build_key: &Key,
+    v: &str,
+    build: &[u8],
+) {
     let manifest = serde_json::json!({
         "version": v,
         "notes": format!("https://github.com/Toby-Faucher/vesper/releases/tag/v{v}"),
@@ -134,7 +146,7 @@ fn publish(base: &str, files: &Files, key: &Key, v: &str, build: &[u8]) {
             "url": format!("{base}{NAME}"),
             "size": build.len(),
             "sha256": update::sha256_hex(build),
-            "signature": key.sign(build),
+            "signature": build_key.sign(build),
         }],
     })
     .to_string();
@@ -143,14 +155,19 @@ fn publish(base: &str, files: &Files, key: &Key, v: &str, build: &[u8]) {
     f.insert(update::MANIFEST.into(), manifest.clone().into_bytes());
     f.insert(
         format!("{}{}", update::MANIFEST, update::SIG),
-        key.sign(manifest.as_bytes()).into_bytes(),
+        manifest_key.sign(manifest.as_bytes()).into_bytes(),
     );
 }
 
 fn source(base: &str, key: &Key) -> Source {
+    sources(base, &[key])
+}
+
+/// A source that trusts every one of `keys`, as the app trusts its release key and its backup key.
+fn sources(base: &str, keys: &[&Key]) -> Source {
     Source {
         base: base.into(),
-        key: key.public(),
+        keys: keys.iter().map(|k| k.public()).collect(),
         https_only: false,
     }
 }
@@ -173,43 +190,71 @@ fn app(marker: &Path, healthy: bool, code: i32) -> String {
 fn signatures_verify_only_with_the_right_key_and_untouched_data() {
     let (key, other) = (Key::new(), Key::new());
     let sig = key.sign(b"build");
-    assert_eq!(update::verify(&key.public(), b"build", &sig), Ok(()));
+    assert_eq!(update::verify(&[key.public()], b"build", &sig), Ok(()));
     // Just the key line (as minisign -P prints it) works too.
     let line = key.public().lines().nth(1).unwrap().to_string();
-    assert_eq!(update::verify(&line, b"build", &sig), Ok(()));
+    assert_eq!(update::verify(&[line], b"build", &sig), Ok(()));
     assert_eq!(
-        update::verify(&key.public(), b"builD", &sig),
+        update::verify(&[key.public()], b"builD", &sig),
         Err(Bad::Signature),
         "tampered data"
     );
     assert_eq!(
-        update::verify(&other.public(), b"build", &sig),
+        update::verify(&[other.public()], b"build", &sig),
         Err(Bad::Signature),
         "another key"
     );
     let mut forged = sig.clone();
     forged = forged.replace("vesper test", "vesper tesT");
     assert_eq!(
-        update::verify(&key.public(), b"build", &forged),
+        update::verify(&[key.public()], b"build", &forged),
         Err(Bad::Signature),
         "tampered trusted comment"
     );
     assert_eq!(
-        update::verify(&key.public(), b"build", "garbage"),
+        update::verify(&[key.public()], b"build", "garbage"),
         Err(Bad::Signature)
+    );
+    // With several keys, any one of them is enough; none of them is not.
+    let third = Key::new();
+    let both = [key.public(), other.public()];
+    assert_eq!(update::verify(&both, b"build", &sig), Ok(()));
+    assert_eq!(
+        update::verify(&both, b"build", &other.sign(b"build")),
+        Ok(())
+    );
+    assert_eq!(
+        update::verify(&both, b"build", &third.sign(b"build")),
+        Err(Bad::Signature),
+        "an unknown key"
+    );
+    assert_eq!(
+        update::verify(&both, b"builD", &sig),
+        Err(Bad::Signature),
+        "tampered data, two keys"
+    );
+    assert_eq!(
+        update::verify(&["not a key".to_string(), key.public()], b"build", &sig),
+        Ok(()),
+        "an unreadable key does not hide a good one"
+    );
+    assert_eq!(
+        update::verify(&[] as &[&str], b"build", &sig),
+        Err(Bad::Signature),
+        "no keys"
     );
     // The manifest is parsed only after its signature matched.
     let json = br#"{"version":"9.0.0","assets":[]}"#;
     assert_eq!(
-        update::read_manifest(&key.public(), json, &key.sign(json)).map(|m| m.version),
+        update::read_manifest(&[key.public()], json, &key.sign(json)).map(|m| m.version),
         Ok("9.0.0".to_string())
     );
     assert_eq!(
-        update::read_manifest(&other.public(), json, &key.sign(json)),
+        update::read_manifest(&[other.public()], json, &key.sign(json)),
         Err(Bad::Signature)
     );
     assert_eq!(
-        update::read_manifest(&key.public(), b"{}", &key.sign(b"{}")),
+        update::read_manifest(&[key.public()], b"{}", &key.sign(b"{}")),
         Err(Bad::Manifest)
     );
 }
@@ -247,7 +292,7 @@ async fn a_signed_release_downloads_installs_and_starts() {
 
     let staged = update::download(&src, offer, &dir).await.unwrap();
     assert!(staged.file.starts_with(&dir));
-    update::install(&staged, &target, &src.key).unwrap();
+    update::install(&staged, &target, &src.keys).unwrap();
     assert!(
         !staged.file.exists(),
         "the download is removed once installed"
@@ -297,7 +342,7 @@ async fn a_build_that_does_not_start_is_rolled_back_and_never_offered_again() {
         .unwrap()
         .unwrap();
     let staged = update::download(&src, offer, &dir).await.unwrap();
-    update::install(&staged, &target, &src.key).unwrap();
+    update::install(&staged, &target, &src.keys).unwrap();
     let w = tokio::task::spawn_blocking({
         let (t, d) = (target.clone(), dir.clone());
         move || update::watch(&t, "2.4.0", &d, Duration::from_secs(20))
@@ -411,14 +456,75 @@ async fn a_tampered_manifest_or_build_is_never_taken() {
     let target = work.path().join("vesper-desktop");
     std::fs::write(&target, b"v1").unwrap();
     assert_eq!(
-        update::install(&staged, &target, &src.key),
+        update::install(&staged, &target, &src.keys),
         Err("The download did not match its signature.".to_string())
     );
     assert_eq!(std::fs::read(&target).unwrap(), b"v1");
 
-    // The release key built into the app can not verify a test signature.
+    // The keys built into the app can not verify a test signature.
     assert_eq!(
-        update::verify(update::KEY, &build, &key.sign(&build)),
+        update::verify(update::KEYS, &build, &key.sign(&build)),
+        Err(Bad::Signature)
+    );
+}
+
+/// The app trusts the release key and the backup key: a release signed by either one is taken, from the check to the
+/// install. One signed by any other key, or changed after it was signed, is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_signed_by_either_trusted_key_is_taken() {
+    let (base, files) = serve().await;
+    let (primary, backup, unknown) = (Key::new(), Key::new(), Key::new());
+    let work = tempfile::tempdir().unwrap();
+    let marker = work.path().join("ran");
+    let src = sources(&base, &[&primary, &backup]);
+    let build = tarball(&app(&marker, true, 0));
+
+    for (name, key) in [("primary", &primary), ("backup", &backup)] {
+        publish(&base, &files, key, "2.4.0", &build);
+        let offer = update::check(&src, "2.3.2", Some("linux-x64"), true, &[])
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("no offer when signed by the {name} key"));
+        let dir = work.path().join(format!("update-{name}"));
+        let staged = update::download(&src, offer, &dir).await.unwrap();
+        let target = work.path().join(format!("app-{name}/vesper-desktop"));
+        std::fs::create_dir(target.parent().unwrap()).unwrap();
+        exe(&target, "#!/bin/sh\n");
+        update::install(&staged, &target, &src.keys).unwrap();
+        assert!(update::with_suffix(&target, ".old").is_file(), "{name}");
+    }
+
+    // A manifest and build signed by a key the app does not know.
+    publish(&base, &files, &unknown, "2.4.0", &build);
+    assert_eq!(
+        update::check(&src, "2.3.2", Some("linux-x64"), true, &[]).await,
+        Err(Bad::Signature)
+    );
+
+    // A good manifest (signed by the backup key) whose build is signed by an unknown key.
+    publish_signed(&base, &files, &backup, &unknown, "2.4.0", &build);
+    let offer = update::check(&src, "2.3.2", Some("linux-x64"), true, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = work.path().join("update-unknown");
+    assert_eq!(
+        update::download(&src, offer, &dir).await,
+        Err(Bad::Signature)
+    );
+
+    // A manifest signed by the backup key, then changed.
+    publish(&base, &files, &backup, "2.4.0", &build);
+    {
+        let mut f = files.lock().unwrap();
+        let m = f.get_mut(update::MANIFEST).unwrap();
+        *m = String::from_utf8(m.clone())
+            .unwrap()
+            .replace("2.4.0", "2.4.9")
+            .into_bytes();
+    }
+    assert_eq!(
+        update::check(&src, "2.3.2", Some("linux-x64"), true, &[]).await,
         Err(Bad::Signature)
     );
 }
