@@ -118,6 +118,9 @@ pub(crate) struct Client {
     /// The client owns the strong refs to its incoming tracks; others hold weak ones.
     pub tracks_in: Vec<Arc<TrackIn>>,
     tracks_out: Vec<TrackOut>,
+    /// `tracks_out` may need an offer: a track was added, or a client left and took its tracks with it. Checked on
+    /// every poll, so the scan of `tracks_out` runs only after a change.
+    tracks_changed: bool,
     /// One keyframe request limiter per incoming m-line that was asked for a keyframe.
     keyframe_limits: Vec<(Mid, KeyframeLimiter)>,
     keyframe_interval: Duration,
@@ -162,6 +165,7 @@ impl Client {
             socket_v6,
             tracks_in: vec![],
             tracks_out: vec![],
+            tracks_changed: false,
             keyframe_limits: vec![],
             keyframe_interval: cfg.keyframe_interval,
             restart: Restart::None,
@@ -440,8 +444,14 @@ impl Client {
             .and_then(|t| t.track_in.upgrade())
     }
 
+    /// A client left the SFU: some of `tracks_out` may have lost their origin.
+    pub fn origin_left(&mut self) {
+        self.tracks_changed = true;
+    }
+
     fn negotiate_if_needed(&mut self) -> bool {
-        if self.pending.is_some() {
+        // Nothing to offer unless a track changed or the client asked for an ICE restart.
+        if self.pending.is_some() || !(self.tracks_changed || self.restart == Restart::Wanted) {
             return false;
         }
 
@@ -488,11 +498,14 @@ impl Client {
         }
 
         if !change.has_changes() {
+            self.tracks_changed = false;
             return false;
         }
         let Some((offer, pending)) = change.apply() else {
             return false;
         };
+        // Everything is in this offer; a change while it is out sets the flag again.
+        self.tracks_changed = false;
         self.pending = Some((pending, Instant::now()));
         if restart {
             self.restart = Restart::Offered;
@@ -559,6 +572,7 @@ impl Client {
             chooser: Chooser::default(),
             top: 0,
         });
+        self.tracks_changed = true;
     }
 
     pub fn handle_media_data_out(

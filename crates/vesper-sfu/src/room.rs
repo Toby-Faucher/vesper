@@ -54,6 +54,7 @@ pub(crate) fn run(
             alive
         });
         if clients.len() != before {
+            clients.iter_mut().for_each(Client::origin_left);
             publish_live(&clients, stats);
         }
 
@@ -238,6 +239,7 @@ fn handle_command(
             publish_live(clients, stats);
             if reply.send(Ok(JoinOk { answer_sdp, events })).is_err() {
                 clients.pop();
+                clients.iter_mut().for_each(Client::origin_left);
                 publish_live(clients, stats);
             }
         }
