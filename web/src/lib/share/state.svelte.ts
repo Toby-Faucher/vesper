@@ -1,5 +1,5 @@
 // Screen shares in the current call, for the call bar and the share panel. voice.svelte.ts fills and clears it.
-import { loadLayout, type Layout } from './prefs';
+import { loadLayout, type Layout } from './layout';
 import type { Fps, Prefer, Size } from './presets';
 
 /** A pointer click on a share, shown until `until` (Date.now() ms). */

@@ -1,11 +1,11 @@
 import { FPS, PRESETS, SIZES, type Fps, type Prefer, type Size } from './presets';
 
 export type { Prefer } from './presets';
-export type Layout = 'grid' | 'focus' | 'dock';
+export { LAYOUT_KEY, loadLayout, saveLayout, type Layout } from './layout';
 /** kbps null means use the suggestion. `v` 2: the presets (v2.4). */
 export type ShareSettings = { fps: Fps; kbps: number | null; prefer: Prefer; size: Size };
 
-export const SHARE_KEY = 'vesper.share', LAYOUT_KEY = 'vesper.shareLayout';
+export const SHARE_KEY = 'vesper.share';
 
 const storage = (() => { try { return localStorage; } catch { return null; } })();
 const fresh = (prefer: Prefer): ShareSettings => ({ ...PRESETS[prefer], kbps: null, prefer });
@@ -32,16 +32,4 @@ export function loadShareSettings(): ShareSettings {
 }
 export function saveShareSettings(s: ShareSettings): void {
   try { storage?.setItem(SHARE_KEY, JSON.stringify({ v: 2, ...s })); } catch { /* storage blocked: the setting lasts this page */ }
-}
-
-export function loadLayout(): Layout {
-  try {
-    const v = storage?.getItem(LAYOUT_KEY);
-    return v === 'focus' || v === 'dock' ? v : 'grid';
-  } catch {
-    return 'grid';
-  }
-}
-export function saveLayout(l: Layout): void {
-  try { storage?.setItem(LAYOUT_KEY, l); } catch { /* storage blocked: the setting lasts this page */ }
 }

@@ -7,7 +7,7 @@
   import { columns2, eyeOff, galleryVerticalEnd, layoutGrid } from '../lib/share/icons';
   import { session } from '../lib/session.svelte';
   import { fit } from '../lib/share/geometry';
-  import { saveLayout, type Layout } from '../lib/share/prefs';
+  import { saveLayout, type Layout } from '../lib/share/layout';
   import type { IconPath } from '../lib/ui/icons';
   import { shares } from '../lib/share/state.svelte';
   import { UI_MESSAGES as M } from '../lib/ui/messages';
