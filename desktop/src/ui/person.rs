@@ -572,12 +572,16 @@ impl Vesper {
     }
 }
 
-/// `LinkIcon.svelte`: the bars of a grade, all faint while measuring; poor in the warning colour.
+/// `LinkIcon.svelte`: the bars of a grade, all faint while measuring; good in green, poor in the warning colour.
 pub fn link_icon(l: &Link, t: &Tokens) -> Div {
-    let poor = l.grade == Some(crate::link::Grade::Poor);
+    use crate::link::Grade;
     c::bars(
-        l.grade.map_or(0, crate::link::Grade::bars),
-        if poor { t.warn_fg } else { t.fg_3 },
+        l.grade.map_or(0, Grade::bars),
+        match l.grade {
+            Some(Grade::Good) => t.ok_fg,
+            Some(Grade::Poor) => t.warn_fg,
+            _ => t.fg_3,
+        },
     )
 }
 

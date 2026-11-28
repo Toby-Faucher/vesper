@@ -379,6 +379,7 @@ impl Vesper {
         let join = (!(here && joined)).then(|| {
             div().debug_selector(|| "join-voice".into()).child(
                 c::Button::new("join-voice", "Join voice")
+                    .icon("headphones")
                     .variant(if elsewhere {
                         c::Variant::Secondary
                     } else {
@@ -440,7 +441,10 @@ impl Vesper {
                     .gap(px(4.))
                     .text_step(TEXT_XS)
                     .text_color(t.fg_2)
-                    .child(icon("shield").text_color(t.fg_2))
+                    // A restricted room shows the lock; a direct message only its words (it is not end-to-end encrypted).
+                    .when(n == "Restricted", |d| {
+                        d.child(icon("lock").text_color(t.info_fg))
+                    })
                     .child(n)
             }))
             // The empty middle moves the window; flex_1, not ml_auto: taffy drops the gaps before an auto margin.

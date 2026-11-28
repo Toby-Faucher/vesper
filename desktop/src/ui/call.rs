@@ -420,7 +420,14 @@ impl Vesper {
                             .gap(px(6.))
                             .text_step(TEXT_XS)
                             .text_color(q_color)
-                            .child(c::bars(grade.map_or(0, Grade::bars), q_color))
+                            .child(c::bars(
+                                grade.map_or(0, Grade::bars),
+                                if grade == Some(Grade::Good) {
+                                    t.ok_fg
+                                } else {
+                                    q_color
+                                },
+                            ))
                             .child(
                                 div()
                                     .flex_1()
@@ -494,6 +501,7 @@ impl Vesper {
             .child(
                 div().debug_selector(|| "call-leave".into()).child(
                     c::Button::new("call-leave", "Leave")
+                        .icon("phoneOff")
                         .variant(c::Variant::DangerGhost)
                         .on_click(cx.listener(|this, _, _, cx| this.act(Model::leave_voice, cx))),
                 ),

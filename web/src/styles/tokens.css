@@ -25,6 +25,7 @@
   --danger-fg: #f66d67; --danger-solid: #ba2b2e; --on-danger: var(--gray-12); --danger-subtle: #3a1412;
   --warn-fg: #f7945a; --warn-subtle: #371c0c;
   --ok-fg: #68ca80; --ok-subtle: #102816;
+  --info-fg: #7fb2ee;
   /* avatar slots: oklch(0.74 0.12 h); text on them is --gray-1 */
   --avatar-1: #ed8d7d; --avatar-2: #e5955d; --avatar-3: #99b860; --avatar-4: #6fc082;
   --avatar-5: #31c3b5; --avatar-6: #41bae4; --avatar-7: #6db0f4; --avatar-8: #e68aaf;
@@ -60,6 +61,7 @@ html[data-scheme='light'] {
   --danger-fg: #b42318; --danger-solid: #c4281f; --on-danger: #ffffff; --danger-subtle: #fde8e6;
   --warn-fg: #a14a00; --warn-subtle: #fdebd9;
   --ok-fg: #1a7a3a; --ok-subtle: #e1f4e6;
+  --info-fg: #1f6aae;
   /* avatar slots: the dark scheme's hues, darkened until white text on them is 4.5:1 (and the disc 3:1 on the sidebar) */
   --avatar-1: #a66357; --avatar-2: #a06841; --avatar-3: #677b40; --avatar-4: #497f56;
   --avatar-5: #208177; --avatar-6: #2c7e9b; --avatar-7: #4a78a6; --avatar-8: #a1617a;

@@ -180,6 +180,8 @@ pub struct Tokens {
     pub warn_subtle: Rgba,
     pub ok_fg: Rgba,
     pub ok_subtle: Rgba,
+    /// The restricted room's lock (`--info-fg`).
+    pub info_fg: Rgba,
     /// `--avatar-1` to `--avatar-8`.
     pub avatar: [Rgba; 8],
     pub on_avatar: Rgba,
@@ -271,6 +273,7 @@ impl Tokens {
             warn_subtle: rgb(0x371c0c),
             ok_fg: rgb(0x68ca80),
             ok_subtle: rgb(0x102816),
+            info_fg: rgb(0x7fb2ee),
             avatar: [
                 0xed8d7d, 0xe5955d, 0x99b860, 0x6fc082, 0x31c3b5, 0x41bae4, 0x6db0f4, 0xe68aaf,
             ]
@@ -328,6 +331,7 @@ impl Tokens {
         ) = (rgb(0xb42318), rgb(0xc4281f), rgb(0xffffff), rgb(0xfde8e6));
         (self.warn_fg, self.warn_subtle) = (rgb(0xa14a00), rgb(0xfdebd9));
         (self.ok_fg, self.ok_subtle) = (rgb(0x1a7a3a), rgb(0xe1f4e6));
+        self.info_fg = rgb(0x1f6aae);
         self.avatar = [
             0xa66357, 0xa06841, 0x677b40, 0x497f56, 0x208177, 0x2c7e9b, 0x4a78a6, 0xa1617a,
         ]

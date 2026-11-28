@@ -158,7 +158,7 @@
         </span>
         <!-- Only the words are live; the figure changes every 2 s poll and would be read out each time. -->
         <span class="flex min-w-0 items-center gap-1.5 text-xs" class:text-fg-3={voice.quality !== 'poor'} class:text-warn={voice.quality === 'poor'} title={qText}>
-          <svg class="shrink-0" width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+          <svg class="shrink-0" class:text-ok={voice.quality === 'good'} width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
             {#each [1, 2, 3] as n (n)}<rect x={n * 4 - 4} y={10 - n * 3} width="3" height={n * 3 + 1} rx="0.5" opacity={n <= LEVEL[voice.quality] ? 1 : 0.3} />{/each}
           </svg>
           <span class="truncate"><span role="status">{qWords}</span>{#if qFigure}<span>: {qFigure}</span>{/if}</span>
@@ -205,7 +205,7 @@
         <a class="details flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-fg-2" href={href({ name: 'room', id: voice.joinedRoom ?? 0 })}><Icon d={I.monitor} />{M.sharing(away)}</a>
       {/if}
       <a class="details flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-fg-2" href={href({ name: 'settings', section: 'diagnostics' })}>Call details</a>
-      <Button variant="danger-ghost" onclick={leave}>Leave</Button>
+      <Button variant="danger-ghost" onclick={leave}><Icon d={I.phoneOff} />Leave</Button>
       <IconButton icon={small ? I.chevronUp : I.chevronDown} label={small ? 'Keep the call bar open' : 'Make the call bar small'} tip="up" onclick={() => setSmall(!small)} />
     </div>
 

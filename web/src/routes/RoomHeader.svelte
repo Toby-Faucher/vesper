@@ -34,9 +34,9 @@
   <h1 class="min-w-0 truncate text-base font-medium text-fg" title={room.name}>{room.name}</h1>
   {#if room.kind === 'dm'}
     <!-- Not end-to-end encrypted: whoever runs the server can read the database. -->
-    <span class="flex shrink-0 items-center gap-1 text-xs text-fg-2" title="Only you two can see this in Vesper. Whoever runs the server can still read the database."><Icon d={I.shield} />Direct message</span>
+    <span class="flex shrink-0 items-center gap-1 text-xs text-fg-2" title="Only you two can see this in Vesper. Whoever runs the server can still read the database.">Direct message</span>
   {:else if room.restricted}
-    <span class="flex shrink-0 items-center gap-1 text-xs text-fg-2"><Icon d={I.shield} />Restricted</span>
+    <span class="flex shrink-0 items-center gap-1 text-xs text-fg-2"><span class="flex text-info"><Icon d={I.lock} /></span>Restricted</span>
   {/if}
   <div class="ml-auto flex shrink-0 items-center gap-2">
     {#if room.kind === 'room'}<span class="pins"><IconButton icon={I.pin} label="Pins" tip bind:el={pinsEl} onclick={togglePins} /></span>{/if}
@@ -53,7 +53,7 @@
       <!-- Already in a call elsewhere: joining here leaves it, so it is not this view's primary action. -->
       <Button variant={voice.joined ? 'secondary' : 'primary'} loading={joining} onclick={onjoin} onpointerenter={preloadCall} onfocus={preloadCall} onpointerdown={preloadCall}
         aria-disabled={!session.online || undefined}
-        aria-describedby={session.online ? undefined : offlineId} data-tip={session.online ? undefined : UI_MESSAGES.offlineAction} data-tip-end>Join voice</Button>
+        aria-describedby={session.online ? undefined : offlineId} data-tip={session.online ? undefined : UI_MESSAGES.offlineAction} data-tip-end><Icon d={I.headphones} />Join voice</Button>
       {#if !session.online}<span id={offlineId} class="sr-only">{UI_MESSAGES.offlineAction}</span>{/if}
     {/if}
   </div>

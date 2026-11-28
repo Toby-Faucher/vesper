@@ -26,10 +26,13 @@ const TEXT: [string, string][] = [
   ['--fg', '--bg-app'], ['--fg-2', '--bg-app'], ['--fg-2', '--bg-selected'], ['--fg-2', '--line'], ['--fg-3', '--bg-app'], ['--fg-3', '--bg-raised'],
   ['--fg-3', '--bg-sidebar'], ['--on-accent', '--accent'], ['--on-accent', '--accent-hover'], ['--accent-fg', '--bg-app'],
   ['--accent-fg', '--accent-subtle'], ['--on-danger', '--danger-solid'], ['--danger-fg', '--bg-app'], ['--warn-fg', '--bg-app'],
-  ['--ok-fg', '--bg-app'], ...['--syn-kw', '--syn-str', '--syn-num', '--syn-ty', '--syn-com', '--fg-3'].map((s): [string, string] => [s, '--bg-element']), ...slots.map((s): [string, string] => ['--on-avatar', s]),
+  ['--ok-fg', '--bg-app'], ['--info-fg', '--bg-app'], ...['--syn-kw', '--syn-str', '--syn-num', '--syn-ty', '--syn-com', '--fg-3'].map((s): [string, string] => [s, '--bg-element']), ...slots.map((s): [string, string] => ['--on-avatar', s]),
 ];
 const UI: [string, string][] = [
   ['--focus', '--bg-sidebar'], ['--focus', '--bg-app'], ['--focus', '--bg-raised'],
+  // The coloured icons: the restricted lock (sidebar rows, the selected one too, and the room header) and the green bars.
+  ['--info-fg', '--bg-sidebar'], ['--info-fg', '--bg-selected'], ['--info-fg', '--bg-hover'],
+  ['--ok-fg', '--bg-sidebar'], ['--ok-fg', '--bg-raised'], ['--ok-fg', '--bg-selected'],
   ...slots.flatMap((s): [string, string][] => [[s, '--bg-app'], [s, '--bg-sidebar']]),
 ];
 

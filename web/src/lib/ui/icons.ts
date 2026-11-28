@@ -1,7 +1,7 @@
 // Icon path data, 24 px viewBox, drawn with stroke 1.5 by c/Icon.svelte. One export per icon, so the build drops the
 // ones nothing uses: `import * as I from '../lib/ui/icons'`, then `<Icon d={I.mic} />` (Rollup tree-shakes I.x too).
 // Each value is one path: the Lucide elements (path, line, circle, rect, polyline) of the icon joined into a single `d`.
-// Copied from Lucide (lucide-static 0.460.0, https://lucide.dev). Lucide licence:
+// Copied from Lucide (lucide-static 0.460.0; lock and phone from 1.83.0, https://lucide.dev). Lucide licence:
 //
 // ISC License
 //
@@ -66,3 +66,5 @@ export const upload = 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M1
 export const retry = 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5' as IconPath;
 export const room = 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' as IconPath;
 export const monitor = 'M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2zM8 21L16 21M12 17L12 21' as IconPath;
+export const lock = 'M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2zM7 11V7a5 5 0 0 1 10 0v4' as IconPath;
+export const phone = 'M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233a14 14 0 0 0 6.392 6.384' as IconPath;
