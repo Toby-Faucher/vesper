@@ -405,9 +405,15 @@ fn propagate(
         }
         Propagated::Noop | Propagated::Timeout(_) => return,
     };
-    let Some(sender) = clients.iter().find(|c| c.id == origin) else {
+    let Some(at) = clients.iter().position(|c| c.id == origin) else {
         return;
     };
+    // The sender apart from the others, so its room and user are borrowed, not copied, for each packet.
+    let (before, rest) = clients.split_at_mut(at);
+    let Some((sender, after)) = rest.split_first_mut() else {
+        return;
+    };
+    let sender = &*sender;
     let mut video = false;
     if let Propagated::MediaData(_, data, _) = propagated {
         let Some(track) = sender.tracks_in.iter().find(|t| t.mid == data.mid) else {
@@ -429,15 +435,16 @@ fn propagate(
             return;
         }
     }
-    let (room, user) = (sender.room.clone(), sender.user.clone());
-    for client in clients
+    let (room, user) = (&sender.room, &sender.user);
+    for client in before
         .iter_mut()
-        .filter(|c| c.id != origin && c.room == room)
+        .chain(after.iter_mut())
+        .filter(|c| c.room == *room)
     {
         match propagated {
             Propagated::TrackOpen(_, track) => client.handle_track_open(track.clone()),
             Propagated::MediaData(_, data, layered) => {
-                if !video || client.watching.contains(&user) {
+                if !video || client.watching.contains(user) {
                     let kind = if video {
                         MediaKind::Video
                     } else {

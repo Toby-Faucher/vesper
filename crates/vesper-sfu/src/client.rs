@@ -35,6 +35,10 @@ pub(crate) struct TrackIn {
 #[derive(Debug)]
 struct TrackOut {
     track_in: Weak<TrackIn>,
+    /// `track_in`'s origin and m-line, copied at open (they never change), so each forwarded packet finds its
+    /// m-line without upgrading the weak reference of every track.
+    origin: ClientId,
+    mid_in: Mid,
     state: TrackOutState,
     /// The temporal layers this viewer gets of a video track, and how they are chosen.
     layers: LayerFilter,
@@ -565,8 +569,13 @@ impl Client {
         {
             return;
         }
+        let Some((origin, mid_in)) = track_in.upgrade().map(|t| (t.origin, t.mid)) else {
+            return; // its sender already left
+        };
         self.tracks_out.push(TrackOut {
             track_in,
+            origin,
+            mid_in,
             state: TrackOutState::ToOpen,
             layers: LayerFilter::default(),
             chooser: Chooser::default(),
@@ -583,11 +592,12 @@ impl Client {
         layered: Option<&Layered>,
         stats: &Counters,
     ) {
-        let Some(at) = self.tracks_out.iter().position(|o| {
-            o.track_in
-                .upgrade()
-                .is_some_and(|i| i.origin == origin && i.mid == data.mid)
-        }) else {
+        // `origin` is sending, so it is still here and so are its tracks.
+        let Some(at) = self
+            .tracks_out
+            .iter()
+            .position(|o| o.origin == origin && o.mid_in == data.mid)
+        else {
             return;
         };
         let Some(mid) = self.tracks_out[at].mid() else {

@@ -55,8 +55,14 @@ impl Reader {
 
         use nix::sys::socket::{MsgFlags, recvmmsg};
 
-        let mut slices: Vec<[IoSliceMut<'_>; 1]> =
-            self.bufs.iter_mut().map(|b| [IoSliceMut::new(b)]).collect();
+        // On the stack: one call per wake-up of the SFU loop, so no allocation for it.
+        let mut bufs = self.bufs.iter_mut();
+        let mut slices: [[IoSliceMut<'_>; 1]; BATCH] = std::array::from_fn(|_| {
+            [IoSliceMut::new(
+                bufs.next()
+                    .expect("Reader::new makes BATCH buffers on Linux"),
+            )]
+        });
         // MSG_WAITFORONE: block (up to SO_RCVTIMEO) for the first datagram only. The timeout
         // argument of recvmmsg is not used: Linux checks it only after each datagram.
         let results = recvmmsg(
