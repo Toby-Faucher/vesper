@@ -329,7 +329,9 @@ async fn media_is_inline() {
 /// show and is then served inline; a row whose file is gone is left as it was.
 #[tokio::test]
 async fn old_octet_upload_is_retyped() {
-    let server = TestServer::new().await;
+    // Unserved: the start-up retype pass in `serve` could retype these rows first, and then the
+    // first call below would return 0 (failed about 1 run in 6 locally).
+    let server = TestServer::unserved(|_| {}, spawn_sfu()).await;
     let alice = server.account("alice", Role::Member).await;
     let room = general(&server).await;
     let row = |id: &str| vesper_store::UploadRow {

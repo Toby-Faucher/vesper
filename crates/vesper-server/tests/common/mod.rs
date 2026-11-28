@@ -74,6 +74,18 @@ impl TestServer {
 
     /// A server with `edit` applied to the test config, on an SFU the caller spawned.
     pub async fn with(edit: impl FnOnce(&mut Config), sfu: SfuHandle) -> TestServer {
+        let mut server = TestServer::unserved(edit, sfu.clone()).await;
+        let (addr, _serving) = vesper_server::serve(server.state.clone(), sfu)
+            .await
+            .unwrap();
+        server.addr = addr;
+        server
+    }
+
+    /// State for the in-process router only. `serve` is not called, so its start-up tasks
+    /// (upload sweep, upload retype, call prune) never run and cannot race the test. Nothing
+    /// listens on `addr`; socket tests need [`TestServer::with`].
+    pub async fn unserved(edit: impl FnOnce(&mut Config), sfu: SfuHandle) -> TestServer {
         let data = TempDir::new().unwrap();
         let mut cfg = config(&data);
         edit(&mut cfg);
@@ -97,7 +109,7 @@ impl TestServer {
             limits: Limiter::default(),
             hub,
         };
-        let (addr, _serving) = vesper_server::serve(state.clone(), sfu).await.unwrap();
+        let addr = SocketAddr::from(([127, 0, 0, 1], 0));
         TestServer { addr, state, data }
     }
 
