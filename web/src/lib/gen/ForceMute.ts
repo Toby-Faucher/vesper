@@ -3,4 +3,9 @@
 /**
  * `POST /api/users/{id}/force-mute`. `muted: false` lifts it.
  */
-export type ForceMute = { muted: boolean, };
+export type ForceMute = { muted: boolean, 
+/**
+ * With `muted: true`: lift it on its own after this many seconds, 1 to 604800
+ * ([`FORCE_MUTE_MAX_S`], 7 days). Missing: it holds until a moderator lifts it.
+ */
+seconds?: number, };

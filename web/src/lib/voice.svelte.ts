@@ -35,6 +35,7 @@ class Voice {
   joinedRoom = $state<number | null>(null);
   joining = $state(false);
   forceMuted = $state(false);
+  forceMutedUntil = $state<number | null>(null);
   joined = $state(false);
   error = $state('');
   userId = $state('');
@@ -297,6 +298,7 @@ export function startVoice(): () => void {
           voice.error = c.end;
         } else if (c.forceMuted !== undefined) {
           voice.forceMuted = c.forceMuted;
+          voice.forceMutedUntil = c.forceMutedUntil ?? null;
           if (c.muted !== voice.muted) {
             voice.muted = !!c.muted;
             applyTrack();
@@ -419,7 +421,7 @@ function teardown() {
   voice.diag = null;
   voice.links = {};
   tracks.clear();
-  ({ muted: voice.muted, deafened: voice.deafened, forceMuted: voice.forceMuted } = idleCall());
+  ({ muted: voice.muted, deafened: voice.deafened, forceMuted: voice.forceMuted, forceMutedUntil: voice.forceMutedUntil } = idleCall());
   voice.speaking = new Set();
   voice.joined = false;
 }
@@ -461,7 +463,7 @@ export async function join(roomId: number): Promise<boolean> {
   cancelRejoin(); // this join is the rejoin, or replaces it
   const room = roomId;
   voice.joining = true;
-  ({ muted: voice.muted, deafened: voice.deafened, forceMuted: voice.forceMuted } = idleCall()); // before the join: the server re-sends force_muted after it
+  ({ muted: voice.muted, deafened: voice.deafened, forceMuted: voice.forceMuted, forceMutedUntil: voice.forceMutedUntil } = idleCall()); // before the join: the server re-sends force_muted after it
   // Create and resume the AudioContexts inside the click gesture, before any await (autoplay policy). Usually the call
   // code is here already (loaded at idle, or by a hover, focus or press of Join voice). If not, make both contexts now and wait for it.
   let code = stack;

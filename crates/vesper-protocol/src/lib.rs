@@ -194,8 +194,13 @@ pub enum ServerMsg {
     UserCreated {
         user: UserInfo,
     },
+    /// To every socket of the user: a moderator muted them (or lifted it). `until_ms` (Unix ms)
+    /// is when a timed force-mute lifts on its own; missing while it holds until lifted.
     ForceMuted {
         muted: bool,
+        #[serde(default)]
+        #[ts(optional, type = "number | null")]
+        until_ms: Option<i64>,
     },
     /// To a sharer, after its own `PeerShare` with no share: a moderator stopped the share.
     ShareStopped,

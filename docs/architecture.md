@@ -141,7 +141,7 @@ Client to server: `join { room_id, offer }`, `answer { sdp }`, `set_voice_state 
 Server to client: `hello { me, users, rooms, voice, unread }` (`me.server` is the server's `version` and `build` id), `joined { user_id, answer, peers, session }`, `resumed { peers }`, `resume_failed`, `pong`, `offer { sdp }`, `peer_joined`,
 `peer_left`, `peer_state { user_id, muted, deafened, force_muted }`, `peer_share { user_id, share }`, `watchers { count }`, `point { user_id, from, x, y }`, `rooms_changed { rooms }`, `user_updated { user }`,
 `user_created { user }`,
-`force_muted { muted }`, `share_stopped`, `message_new { message }`, `message_updated { message }`, `typing { room_id, user_id }`,
+`force_muted { muted, until_ms? }`, `share_stopped`, `message_new { message }`, `message_updated { message }`, `typing { room_id, user_id }`,
 `read { room_id, last_read_id }`, `ring_start { room_id, user_id }`, `ring_stop { room_id }`, `error { code, message }`. `unread` in `hello` has one `Unread` per room the user can see.
 Error codes: `room_full`, `bad_message`, `forbidden`, `rate_limited`, `share_cap`, `internal`.
 
@@ -221,7 +221,10 @@ the SFU keys sessions by that id, not the account. A new `check` ends the last o
 
 Force-mute (`Voice::force_mute`): sets `force_muted` on the account, sends `force_muted { muted }` to all of that user's sockets
 and `peer_state` to the room. While it holds, `set_voice_state` cannot clear `muted`. It holds across leave and rejoin until a
-moderator lifts it, and lifting does not unmute. It lives in memory, so a restart lifts it. The SFU enforces it too:
+moderator lifts it, and lifting does not unmute. A timed one (`seconds` in the request) also lifts on its own when its time
+is up, the same way: `force_muted { muted: false }` and `peer_state`, still muted. Its `force_muted` carries `until_ms` (Unix
+ms), sent again on join and resume, and the call bar says "A moderator muted you until 2:05 PM." A new force-mute replaces the
+old one and its time. It lives in memory, so a restart lifts it. The SFU enforces it too:
 `force_mute` calls `SfuHandle::set_muted`, and the SFU drops every audio packet from that user at the forward point, so a
 client that ignores the mute is not heard. The SFU keys it by user id, not by session, so it holds across a rejoin as well.
 
@@ -421,7 +424,7 @@ JSON over HTTP under `/api` (`api_accounts.rs`, `api_admin.rs`, `api_rooms.rs`, 
 | `POST /api/users/{id}/ban` | owner | the new `UserInfo`; every session of that user is deleted |
 | `POST /api/users/{id}/unban` | owner | the new `UserInfo` |
 | `POST /api/users/{id}/kick` | moderator or owner, on a lower role | 204, the user leaves voice; 404 if not in voice |
-| `POST /api/users/{id}/force-mute` (`ForceMute`) | moderator or owner, on a lower role | 204; `muted: false` lifts it; works when not in voice too |
+| `POST /api/users/{id}/force-mute` (`ForceMute`) | moderator or owner, on a lower role | 204; `muted: false` lifts it; `seconds` (1 to 604800) lifts it on its own after that long; works when not in voice too |
 | `POST /api/users/{id}/stop-share` | moderator or owner, on a lower role | 204, the share ends as if the sharer stopped it; 404 if they share in no group room the caller can see |
 | `POST /api/users/{id}/disconnect` | moderator or owner, on a lower role | 204, every socket of the user closes with 4003 |
 | `GET /api/rooms` | a session | `RoomInfo[]` by position, only the rooms you can see. A DM (`kind: "dm"`) is listed to its two members only |

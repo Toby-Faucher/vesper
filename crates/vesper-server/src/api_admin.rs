@@ -7,15 +7,16 @@
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use vesper_protocol::{
-    ApiErrorCode, BackupInfo, CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, ForceMute, InviteCreate,
-    InviteCreated, InviteInfo, ResetCreate, ResetCreated, ResetInfo, Role, RolePatch, ServerStatus,
-    UserInfo,
+    ApiErrorCode, BackupInfo, CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, FORCE_MUTE_MAX_S, ForceMute,
+    InviteCreate, InviteCreated, InviteInfo, ResetCreate, ResetCreated, ResetInfo, Role, RolePatch,
+    ServerStatus, UserInfo,
 };
 use vesper_store::{RESET_TTL_MS, now_ms};
 
@@ -318,7 +319,8 @@ async fn kick(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Works whether or not the user is in voice now: it holds until lifted.
+/// Works whether or not the user is in voice now: it holds until lifted, or with `seconds` until
+/// that time has passed.
 async fn force_mute(
     State(st): State<AppState>,
     a: Authed,
@@ -326,8 +328,17 @@ async fn force_mute(
     req: Result<Json<ForceMute>, JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
     let id = path(id)?;
+    let req = body(req)?;
+    let for_time = match req.seconds {
+        Some(s) if !req.muted || !(1..=FORCE_MUTE_MAX_S).contains(&s) => {
+            return Err(bad(&format!(
+                "seconds must be 1 to {FORCE_MUTE_MAX_S}, with muted"
+            )));
+        }
+        s => s.map(|s| Duration::from_secs(s.into())),
+    };
     voice_target(&st, &a, &id).await?;
-    st.voice.force_mute(&id, body(req)?.muted);
+    st.voice.force_mute(&id, req.muted, for_time);
     Ok(StatusCode::NO_CONTENT)
 }
 

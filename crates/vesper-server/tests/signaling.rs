@@ -985,7 +985,13 @@ async fn force_mute_holds_until_lifted() {
         .call(post(&path, json!({ "muted": true }), &moder))
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{v}");
-    assert_eq!(a.next().await, ServerMsg::ForceMuted { muted: true });
+    assert_eq!(
+        a.next().await,
+        ServerMsg::ForceMuted {
+            muted: true,
+            until_ms: None
+        }
+    );
     assert_eq!(b.next().await, state(true, false, true));
     a.send(&ClientMsg::SetVoiceState {
         muted: false,
@@ -1002,7 +1008,13 @@ async fn force_mute_holds_until_lifted() {
     assert_eq!(b.next().await, left);
     // From a new tab (a fake client cannot negotiate twice).
     let (mut a, _, _) = Conn::joined(&server, &alice, room).await;
-    assert_eq!(a.next().await, ServerMsg::ForceMuted { muted: true });
+    assert_eq!(
+        a.next().await,
+        ServerMsg::ForceMuted {
+            muted: true,
+            until_ms: None
+        }
+    );
     match b.next().await {
         ServerMsg::PeerJoined { peer } => assert!(peer.muted && peer.force_muted, "{peer:?}"),
         other => panic!("expected PeerJoined, got {other:?}"),
@@ -1012,11 +1024,97 @@ async fn force_mute_holds_until_lifted() {
         .call(post(&path, json!({ "muted": false }), &moder))
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(a.next().await, ServerMsg::ForceMuted { muted: false });
+    assert_eq!(
+        a.next().await,
+        ServerMsg::ForceMuted {
+            muted: false,
+            until_ms: None
+        }
+    );
     // Lifting does not unmute; the user does.
     assert_eq!(b.next().await, state(true, false, false));
     a.mute(false);
     assert_eq!(b.next().await, state(false, false, false));
+}
+
+/// A timed force-mute holds across a rejoin, says when it ends, and lifts on its own.
+#[tokio::test]
+async fn timed_force_mute_lifts_on_its_own() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let moder = server.account("moder", Role::Moderator).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let (mut a, a_id, _) = Conn::joined(&server, &alice, room).await;
+    let (mut b, _, _) = Conn::joined(&server, &bob, room).await;
+    assert!(matches!(a.next().await, ServerMsg::PeerJoined { .. }));
+    let path = format!("/api/users/{a_id}/force-mute");
+
+    for bad in [
+        json!({ "muted": true, "seconds": 0 }),
+        json!({ "muted": true, "seconds": 604_801 }),
+        json!({ "muted": false, "seconds": 60 }),
+    ] {
+        let (status, _, v) = server.call(post(&path, bad.clone(), &moder)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} {v}");
+    }
+
+    let before = vesper_store::now_ms();
+    let (status, _, v) = server
+        .call(post(&path, json!({ "muted": true, "seconds": 2 }), &moder))
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{v}");
+    let until = match a.next().await {
+        ServerMsg::ForceMuted {
+            muted: true,
+            until_ms: Some(u),
+        } => u,
+        other => panic!("expected a timed ForceMuted, got {other:?}"),
+    };
+    assert!((before + 2_000..before + 3_000).contains(&until), "{until}");
+    assert!(matches!(
+        b.next().await,
+        ServerMsg::PeerState {
+            force_muted: true,
+            ..
+        }
+    ));
+
+    // A rejoin gets the same end time.
+    a.send(&ClientMsg::Leave);
+    assert!(matches!(a.next().await, ServerMsg::PeerLeft { .. }));
+    assert!(matches!(b.next().await, ServerMsg::PeerLeft { .. }));
+    let (mut a, _, _) = Conn::joined(&server, &alice, room).await;
+    assert_eq!(
+        a.next().await,
+        ServerMsg::ForceMuted {
+            muted: true,
+            until_ms: Some(until),
+        }
+    );
+    assert!(matches!(b.next().await, ServerMsg::PeerJoined { .. }));
+
+    // It lifts on its own; like a moderator's lift, it does not unmute.
+    let lifted = tokio::time::timeout(Duration::from_secs(5), a.next())
+        .await
+        .expect("lifted within 5 s");
+    assert_eq!(
+        lifted,
+        ServerMsg::ForceMuted {
+            muted: false,
+            until_ms: None,
+        }
+    );
+    assert!(vesper_store::now_ms() >= until);
+    assert_eq!(
+        b.next().await,
+        ServerMsg::PeerState {
+            user_id: a_id.clone(),
+            muted: true,
+            deafened: false,
+            force_muted: false,
+        }
+    );
 }
 
 /// The SFU enforces a force-mute: audio from a client that keeps sending is not forwarded.
@@ -2023,10 +2121,10 @@ fn is_ring(m: &ServerMsg) -> bool {
 /// Everything `c` is sent until a hub-wide `ForceMuted`, which cannot overtake earlier messages.
 /// Call it after the server handled the join (see `settled`).
 async fn drain(server: &TestServer, c: &mut Conn) -> Vec<ServerMsg> {
-    server
-        .state
-        .hub
-        .broadcast(ServerMsg::ForceMuted { muted: false });
+    server.state.hub.broadcast(ServerMsg::ForceMuted {
+        muted: false,
+        until_ms: None,
+    });
     let mut seen = vec![];
     loop {
         match c.next().await {
@@ -2659,7 +2757,13 @@ async fn a_dropped_socket_keeps_its_call_and_a_resume_takes_it_back() {
         peers.iter().any(|p| p.user_id == a_id && p.muted),
         "{peers:?}"
     );
-    assert_eq!(a2.next().await, ServerMsg::ForceMuted { muted: false });
+    assert_eq!(
+        a2.next().await,
+        ServerMsg::ForceMuted {
+            muted: false,
+            until_ms: None
+        }
+    );
     // The state sent with the resume reaches the room.
     let st = b
         .until("PeerState", |m| matches!(m, ServerMsg::PeerState { .. }))

@@ -195,13 +195,13 @@ async fn force_mute_a_lost_socket_and_another_device() {
     .await;
 
     // A moderator's force mute: bob is muted and cannot unmute.
-    assert!(s.state.voice.force_mute(&bob, true));
+    assert!(s.state.voice.force_mute(&bob, true, None));
     until_all(&mut [&mut a, &mut b], "bob force muted", |c| {
         c[1].model.call.force_muted && c[1].model.call.muted && silent(c[0])
     })
     .await;
     assert!(b.model.toggle_mute().is_empty());
-    s.state.voice.force_mute(&bob, false);
+    s.state.voice.force_mute(&bob, false, None);
     until_all(&mut [&mut a, &mut b], "lifted", |c| {
         !c[1].model.call.force_muted
     })

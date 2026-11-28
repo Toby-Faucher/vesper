@@ -233,7 +233,10 @@ mod tests {
         hub.add(user('a', Role::Member), 1, slow);
         hub.add(user('b', Role::Member), 2, fast);
         for _ in 0..QUEUE {
-            hub.broadcast(ServerMsg::ForceMuted { muted: true });
+            hub.broadcast(ServerMsg::ForceMuted {
+                muted: true,
+                until_ms: None,
+            });
             assert!(fast_rx.queue.try_recv().is_ok());
         }
         assert_eq!(
@@ -241,7 +244,10 @@ mod tests {
             None,
             "full but nothing dropped yet"
         );
-        hub.broadcast(ServerMsg::ForceMuted { muted: true });
+        hub.broadcast(ServerMsg::ForceMuted {
+            muted: true,
+            until_ms: None,
+        });
         assert_eq!(*slow_rx.close.borrow_and_update(), Some(CLOSE_TOO_SLOW));
         assert_eq!(*fast_rx.close.borrow(), None);
         assert!(fast_rx.queue.try_recv().is_ok());
@@ -264,7 +270,13 @@ mod tests {
             members: vec![],
             ..RoomInfo::default()
         };
-        hub.broadcast_room(&room, ServerMsg::ForceMuted { muted: true });
+        hub.broadcast_room(
+            &room,
+            ServerMsg::ForceMuted {
+                muted: true,
+                until_ms: None,
+            },
+        );
         assert!(rx.queue.try_recv().is_err());
         hub.update_user(UserInfo {
             role: Role::Moderator,
@@ -274,7 +286,13 @@ mod tests {
             rx.queue.try_recv(),
             Ok(ServerMsg::UserUpdated { .. })
         ));
-        hub.broadcast_room(&room, ServerMsg::ForceMuted { muted: true });
+        hub.broadcast_room(
+            &room,
+            ServerMsg::ForceMuted {
+                muted: true,
+                until_ms: None,
+            },
+        );
         assert!(rx.queue.try_recv().is_ok());
     }
 }
