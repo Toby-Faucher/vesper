@@ -2,8 +2,8 @@
 //!
 //! 1. Check. A release build fetches `vesper-desktop.json` and its signature `vesper-desktop.json.minisig` from the
 //!    latest release, at start and every 6 hours (sooner after a failure, see [`Schedule`]). The request carries no
-//!    version, id or cookie. The manifest is read only when its minisign (Ed25519) signature matches [`KEY`], the
-//!    public key built into the app. TLS alone is never trusted.
+//!    version, id or cookie. The manifest is read only when its minisign (Ed25519) signature matches one of [`KEYS`],
+//!    the public keys built into the app. TLS alone is never trusted.
 //! 2. Download. A newer version is downloaded in the background into the cache folder. Its size, SHA-256 and its own
 //!    signature must all match the signed manifest before it is kept.
 //! 3. Install. "Restart to update" checks the kept file again, unpacks it beside the app and swaps the app file: the
@@ -27,6 +27,11 @@ use sha2::{Digest, Sha256};
 /// The release key's public half (minisign). Its secret half is the `DESKTOP_MINISIGN_KEY` Actions secret, used by
 /// `.github/workflows/desktop-package.yml`.
 pub const KEY: &str = include_str!("../package/minisign.pub");
+/// The backup key's public half. Its secret half is kept offline (`docs/release-keys.md`) and signs releases only if
+/// the release key is lost.
+pub const BACKUP_KEY: &str = include_str!("../package/minisign-backup.pub");
+/// Every key the app takes an update from: a signature by any one of them is enough.
+pub const KEYS: &[&str] = &[KEY, BACKUP_KEY];
 /// Where the newest release's files are. GitHub redirects to the newest release that is not a draft or pre-release.
 pub const RELEASES: &str = "https://github.com/Toby-Faucher/vesper/releases/latest/download/";
 pub const MANIFEST: &str = "vesper-desktop.json";
@@ -52,11 +57,11 @@ const MAX_SMALL: u64 = 64 * 1024;
 /// The file in the update folder that lists versions that did not start.
 const BAD: &str = "bad-versions";
 
-/// Where updates come from, and the key that must have signed them. Only tests use anything but [`Source::release`].
+/// Where updates come from, and the keys one of which must have signed them. Only tests use anything but [`Source::release`].
 #[derive(Debug, Clone)]
 pub struct Source {
     pub base: String,
-    pub key: String,
+    pub keys: Vec<String>,
     pub https_only: bool,
 }
 
@@ -64,7 +69,7 @@ impl Source {
     pub fn release() -> Self {
         Source {
             base: RELEASES.into(),
-            key: KEY.into(),
+            keys: KEYS.iter().map(|k| k.to_string()).collect(),
             https_only: true,
         }
     }
@@ -114,7 +119,7 @@ impl std::fmt::Display for Bad {
         match self {
             Bad::Network => f.write_str("the download failed"),
             Bad::TooLarge => f.write_str("the download is too large"),
-            Bad::Signature => f.write_str("the signature does not match the release key"),
+            Bad::Signature => f.write_str("the signature does not match a release key"),
             Bad::Manifest => f.write_str("the manifest could not be read"),
             Bad::Size => f.write_str("the download has the wrong size"),
             Bad::Hash => f.write_str("the download does not match its SHA-256"),
@@ -123,33 +128,40 @@ impl std::fmt::Display for Bad {
     }
 }
 
-/// Checks `sig` (a `.minisig` file's text) over `data` with `key` (a `.pub` file's text, or its key line).
-pub fn verify(key: &str, data: &[u8], sig: &str) -> Result<(), Bad> {
+/// Checks `sig` (a `.minisig` file's text) over `data`: it must match one of `keys` (each a `.pub` file's text, or its
+/// key line). A key that can not be read matches nothing.
+pub fn verify<K: AsRef<str>>(keys: &[K], data: &[u8], sig: &str) -> Result<(), Bad> {
     use minisign_verify::{PublicKey, Signature};
-    let key = key.trim();
-    let pk = PublicKey::decode(key)
-        .or_else(|_| PublicKey::from_base64(key))
-        .map_err(|_| Bad::Signature)?;
     let sig = Signature::decode(sig.trim()).map_err(|_| Bad::Signature)?;
-    // Legacy (not prehashed) signatures are refused: the workflow's minisign always prehashes.
-    pk.verify(data, &sig, false).map_err(|_| Bad::Signature)
+    let matches = |key: &str| {
+        let key = key.trim();
+        PublicKey::decode(key)
+            .or_else(|_| PublicKey::from_base64(key))
+            // Legacy (not prehashed) signatures are refused: the workflow's minisign always prehashes.
+            .is_ok_and(|pk| pk.verify(data, &sig, false).is_ok())
+    };
+    if keys.iter().any(|k| matches(k.as_ref())) {
+        Ok(())
+    } else {
+        Err(Bad::Signature)
+    }
 }
 
 /// The manifest, once its signature matched.
-pub fn read_manifest(key: &str, json: &[u8], sig: &str) -> Result<Manifest, Bad> {
-    verify(key, json, sig)?;
+pub fn read_manifest<K: AsRef<str>>(keys: &[K], json: &[u8], sig: &str) -> Result<Manifest, Bad> {
+    verify(keys, json, sig)?;
     serde_json::from_slice(json).map_err(|_| Bad::Manifest)
 }
 
 /// A downloaded build against its manifest entry: the size, the SHA-256 and its own signature.
-pub fn check_build(key: &str, build: &Build, bytes: &[u8]) -> Result<(), Bad> {
+pub fn check_build<K: AsRef<str>>(keys: &[K], build: &Build, bytes: &[u8]) -> Result<(), Bad> {
     if bytes.len() as u64 != build.size {
         return Err(Bad::Size);
     }
     if !sha256_hex(bytes).eq_ignore_ascii_case(&build.sha256) {
         return Err(Bad::Hash);
     }
-    verify(key, bytes, &build.signature)
+    verify(keys, bytes, &build.signature)
 }
 
 /// `v2.3.0` or `2.3.0` as numbers. A pre-release (`2.3.0-rc.1`) or anything else is `None`: it is never offered.
@@ -380,7 +392,7 @@ pub async fn check(
     let sig = get(&http, &format!("{url}{SIG}"), MAX_SMALL)
         .await?
         .ok_or(Bad::Signature)?;
-    let m = read_manifest(&src.key, &json, &String::from_utf8_lossy(&sig))?;
+    let m = read_manifest(&src.keys, &json, &String::from_utf8_lossy(&sig))?;
     Ok(offer(m, src, current, platform, replace, bad))
 }
 
@@ -398,7 +410,7 @@ pub async fn download(src: &Source, offer: Offer, dir: &Path) -> Result<Staged, 
     let bytes = get(&http, &build.url, build.size.min(MAX_BYTES))
         .await?
         .ok_or(Bad::Network)?;
-    check_build(&src.key, &build, &bytes)?;
+    check_build(&src.keys, &build, &bytes)?;
     let dir = dir.to_path_buf();
     let file = dir.join(format!("{}-{}", offer.version, build.name));
     let f = file.clone();
@@ -420,7 +432,7 @@ pub async fn download(src: &Source, offer: Offer, dir: &Path) -> Result<Staged, 
 }
 
 /// "Restart to update": checks the waiting file again (it sat on disk) and swaps it in for `target`.
-pub fn install(staged: &Staged, target: &Path, key: &str) -> Result<(), String> {
+pub fn install<K: AsRef<str>>(staged: &Staged, target: &Path, keys: &[K]) -> Result<(), String> {
     let build = staged
         .offer
         .build
@@ -428,7 +440,7 @@ pub fn install(staged: &Staged, target: &Path, key: &str) -> Result<(), String> 
         .ok_or("This version can not be installed here.")?;
     let bytes = std::fs::read(&staged.file)
         .map_err(|_| "The download is gone. Vesper will fetch it again.")?;
-    check_build(key, build, &bytes).map_err(|_| "The download did not match its signature.")?;
+    check_build(keys, build, &bytes).map_err(|_| "The download did not match its signature.")?;
     unpack_and_swap(target, &build.name, &bytes)
         .map_err(|e| format!("The update could not be installed: {e}."))?;
     let _ = std::fs::remove_file(&staged.file);
@@ -755,20 +767,16 @@ mod tests {
         }
     }
 
-    /// `tests/fixtures/release-key-check.json` was written by `scripts/release-manifest.sh` with the real release key
-    /// over four files of the text `test build <name>\n`. It proves the secret key matches [`KEY`], and that the
-    /// script's manifest is what this module reads.
-    #[test]
-    fn the_release_key_signed_the_scripts_manifest() {
-        let json = include_bytes!("../tests/fixtures/release-key-check.json");
-        let sig = include_str!("../tests/fixtures/release-key-check.json.minisig");
-        let m = read_manifest(KEY, json, sig).unwrap();
+    /// A manifest from `scripts/release-manifest.sh` over four files of the text `test build <name>\n`, read with
+    /// `keys`.
+    fn check_fixture(keys: &[&str], json: &[u8], sig: &str) {
+        let m = read_manifest(keys, json, sig).unwrap();
         assert_eq!(m.version, "0.0.1");
         assert_eq!(m.assets.len(), 4);
         for b in &m.assets {
             let bytes = format!("test build {}\n", b.name);
-            assert_eq!(check_build(KEY, b, bytes.as_bytes()), Ok(()), "{}", b.name);
-            assert_eq!(check_build(KEY, b, b"tampered"), Err(Bad::Size));
+            assert_eq!(check_build(keys, b, bytes.as_bytes()), Ok(()), "{}", b.name);
+            assert_eq!(check_build(keys, b, b"tampered"), Err(Bad::Size));
             assert!(
                 b.url.starts_with(
                     "https://github.com/Toby-Faucher/vesper/releases/download/v0.0.1/"
@@ -781,8 +789,36 @@ mod tests {
         }
         let mut tampered = json.to_vec();
         tampered[20] ^= 1;
-        assert_eq!(read_manifest(KEY, &tampered, sig), Err(Bad::Signature));
-        assert_eq!(verify(KEY, b"x", "not a signature"), Err(Bad::Signature));
+        assert_eq!(read_manifest(keys, &tampered, sig), Err(Bad::Signature));
+        assert_eq!(verify(keys, b"x", "not a signature"), Err(Bad::Signature));
+    }
+
+    /// `tests/fixtures/release-key-check.json` was signed by the script with the real release key. It proves the
+    /// secret key matches [`KEY`], and that the script's manifest is what this module reads.
+    #[test]
+    fn the_release_key_signed_the_scripts_manifest() {
+        let json = include_bytes!("../tests/fixtures/release-key-check.json");
+        let sig = include_str!("../tests/fixtures/release-key-check.json.minisig");
+        check_fixture(&[KEY], json, sig);
+        check_fixture(KEYS, json, sig);
+        assert_eq!(read_manifest(&[BACKUP_KEY], json, sig), Err(Bad::Signature));
+    }
+
+    /// `tests/fixtures/backup-key-check.json` was signed by the script with the backup key when it was made. It proves
+    /// the kept secret key matches [`BACKUP_KEY`] and that an app takes a release signed with it.
+    #[test]
+    fn the_backup_key_signed_the_scripts_manifest() {
+        let json = include_bytes!("../tests/fixtures/backup-key-check.json");
+        let sig = include_str!("../tests/fixtures/backup-key-check.json.minisig");
+        check_fixture(&[BACKUP_KEY], json, sig);
+        check_fixture(KEYS, json, sig);
+        assert_eq!(read_manifest(&[KEY], json, sig), Err(Bad::Signature));
+    }
+
+    #[test]
+    fn the_two_built_in_keys_differ() {
+        assert_eq!(KEYS, [KEY, BACKUP_KEY]);
+        assert_ne!(KEY.lines().nth(1), BACKUP_KEY.lines().nth(1));
     }
 
     #[test]

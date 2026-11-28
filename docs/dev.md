@@ -132,8 +132,8 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
 - The app icon: `desktop/package/icons/<size>.png` and `desktop/package/windows/vesper.ico` are made from
   `web/public/icon-512.png`. Make them again if that changes. On Windows `desktop/build.rs` puts the `.ico` into the exe.
 - Updates: a release build fetches the latest release's signed manifest (`desktop/src/update.rs`, how it works is at the
-  top of that file); debug builds never do. The release key's public half is `desktop/package/minisign.pub`; the secret
-  half is only the `DESKTOP_MINISIGN_KEY` Actions secret. `desktop/tests/update.rs` runs the check, download, install and
+  top of that file); debug builds never do. It trusts the release key and a backup key
+  (`desktop/package/minisign.pub`, `minisign-backup.pub`); where their secrets are: [release-keys.md](release-keys.md). `desktop/tests/update.rs` runs the check, download, install and
   rollback against a fake release server with a key made in the test. A package that its own manager updates (a distro
   package, AUR) builds with `VESPER_UPDATES=notify` ([env.md](env.md#build-and-tooling)).
 - `vesper://` links: `vesper://room/<id>` and `vesper://invite/<code>?server=<address>`. To try one with a debug build, run
