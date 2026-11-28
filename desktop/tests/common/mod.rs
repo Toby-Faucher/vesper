@@ -174,37 +174,27 @@ pub struct FakeAudio {
     pub noise: Arc<AtomicBool>,
 }
 
-/// A screen of noise: libvpx spends its whole bitrate on it, so what is sent is what the encoder was set to.
+/// A screen of noise: libvpx spends its whole bitrate on it, so what is sent is what the encoder was set to. The
+/// moving bars pace it at the frame rate.
 struct Noise {
-    fps: u32,
-    start: Instant,
-    made: u64,
+    paced: Pattern,
     seed: u64,
 }
 
 impl share::Screen for Noise {
     fn next(&mut self) -> Result<Option<share::Shot>, String> {
-        let at = self.start + Duration::from_secs(1) * self.made as u32 / self.fps.max(1);
-        std::thread::sleep(at.saturating_duration_since(Instant::now()));
-        self.made += 1;
-        let (w, h) = (320u32, 180u32);
-        let mut data = vec![0u8; (w * h * 4) as usize];
-        for px in data.chunks_exact_mut(8) {
+        let Some(mut shot) = self.paced.next()? else {
+            return Ok(None);
+        };
+        for px in shot.data.as_chunks_mut::<8>().0 {
             // xorshift64
             self.seed ^= self.seed << 13;
             self.seed ^= self.seed >> 7;
             self.seed ^= self.seed << 17;
             // Faint: libvpx can keep full-range noise to no bitrate a test would use.
-            px.copy_from_slice(&self.seed.to_le_bytes().map(|b| 112 + b % 32));
+            *px = self.seed.to_le_bytes().map(|b| 112 + b % 32);
         }
-        Ok(Some(share::Shot {
-            width: w,
-            height: h,
-            stride: (w * 4) as usize,
-            bpp: 4,
-            rgb: [2, 1, 0],
-            data,
-        }))
+        Ok(Some(shot))
     }
 }
 
@@ -269,9 +259,7 @@ impl AudioDevices for FakeAudio {
         if self.noise.load(Ordering::Relaxed) {
             return Box::new(|fps| {
                 Ok(Box::new(Noise {
-                    fps,
-                    start: Instant::now(),
-                    made: 0,
+                    paced: Pattern::new(320, 180, fps),
                     seed: 0x9e37_79b9_7f4a_7c15,
                 }) as Box<dyn share::Screen>)
             });
@@ -333,6 +321,17 @@ impl Client {
         {
             panic!("timed out waiting for {what}: {:?}", self.model);
         }
+    }
+
+    /// Applies the next event, waiting for it until `until`; false if none came by then.
+    pub async fn next_event(&mut self, until: Instant) -> bool {
+        let until = tokio::time::Instant::from_std(until);
+        let Ok(Some(ev)) = tokio::time::timeout_at(until, self.rx.recv()).await else {
+            return false;
+        };
+        let cmds = self.model.apply(ev);
+        self.run(cmds);
+        true
     }
 
     /// Applies the events that came, without waiting.

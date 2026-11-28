@@ -139,10 +139,8 @@ impl Follow {
             .clamp(floor, own);
         let big = want.abs_diff(self.kbps) * 100 > self.kbps * STEP_PERCENT;
         let bound = want == floor || want == own;
-        if want < self.kbps && (big || bound) {
-            self.kbps = want;
-            self.up_from = now + UP_EVERY;
-        } else if want > self.kbps && (big || bound) && now >= self.up_from {
+        let allowed = want < self.kbps || now >= self.up_from;
+        if want != self.kbps && (big || bound) && allowed {
             self.kbps = want;
             self.up_from = now + UP_EVERY;
         }

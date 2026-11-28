@@ -482,16 +482,19 @@ async fn stretch(
     let mut last = a.model.call.mine.and_then(|m| m.figures);
     let mut kbps = vec![];
     let until = Instant::now() + Duration::from_secs(secs);
+    // Each event as it comes (a picture for bob, figures for ann) until the stretch is over.
     while Instant::now() < until {
-        a.pump();
-        b.pump();
+        tokio::select! {
+            _ = a.next_event(until) => {}
+            _ = b.next_event(until) => {}
+        }
+        // A copy: the next picture comes only once this one is dropped, as the view does.
         b.model.call.take_frames().remove(ann);
         let now = a.model.call.mine.and_then(|m| m.figures);
         if now != last {
             kbps.extend(now.map(|f| f.3));
             last = now;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     Stretch {
         kbps,
