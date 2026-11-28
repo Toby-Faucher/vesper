@@ -16,6 +16,8 @@ Vesper for Linux (early test build)
 4. Push to talk works while a game has focus only under X11 (or a game running through XWayland). On a Wayland
    session the push to talk key works while the Vesper window has focus.
 5. Staying signed in needs a Secret Service keyring (GNOME Keyring or KWallet). Without one you sign in each time.
+6. Lowering other apps while people talk (Settings > Voice, off by default) needs pactl, version 16 or newer. Most
+   desktops with PulseAudio or PipeWire have it (Arch: libpulse; Debian and Ubuntu: pulseaudio-utils).
 
 Updates: Vesper checks GitHub for a new version every few hours. It downloads a new version in the background and
 keeps it only if it carries the release key's signature. Then it shows "Restart to update"; nothing is installed

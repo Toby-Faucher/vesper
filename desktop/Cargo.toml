@@ -70,6 +70,8 @@ tokio = { version = "1", features = ["net"] }
 tauri-winrt-notification = "0.8"
 # The toasts' app id under HKCU (src/notify.rs). Already in the tree through gpui's own manifest.
 windows-registry = "0.5"
+# Lowering other apps during a call (src/duck/windows.rs): WASAPI audio sessions, on the windows crate cpal uses.
+wasapi = "0.27"
 
 # The exe's icon (build.rs). Already in the tree through gpui's own manifest.
 [target.'cfg(windows)'.build-dependencies]
@@ -160,4 +162,6 @@ gpui-component = { path = "vendor/gpui-component" }
 env-libvpx-sys = { path = "vendor/env-libvpx-sys" }
 # vpx-rs 0.2.1 with one fix: it passed cpu-used to libvpx as a pointer, so the encoder's speed was never set.
 vpx-rs = { path = "vendor/vpx-rs" }
+# wasapi 0.27.0 with a safe wrapper of a session's volume (ISimpleAudioVolume), which it does not have.
+wasapi = { path = "vendor/wasapi" }
 

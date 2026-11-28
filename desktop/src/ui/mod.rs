@@ -183,9 +183,19 @@ pub fn run() {
     let os = crate::notify::Os::start(move |room| {
         let _ = click_tx.send(room);
     });
+    // Its thread also puts back what a crash left lowered, so it starts whether the setting is on or not.
+    let duck = crate::duck::Ducker::start_system();
     let app = Application::new().with_assets(icons::Assets);
     app.run(move |cx: &mut App| {
         init(cx);
+        // Quitting puts the other apps back first.
+        if let Some(d) = duck.clone() {
+            cx.on_app_quit(move |_| {
+                d.finish(std::time::Duration::from_secs(1));
+                async {}
+            })
+            .detach();
+        }
         let screens: Vec<_> = cx.displays().iter().map(|d| d.bounds()).collect();
         let window_bounds = match saved.window {
             Some(w) => {
@@ -229,6 +239,7 @@ pub fn run() {
                     (v.settings_file, v.ptt_tx) = (file, Some(keys));
                     v.ptt_note = ptt::global_note();
                     v.os = Some(os);
+                    v.duck = duck.clone();
                     v.watch_key();
                     if let Some(l) = &link {
                         v.open_link(l, window, cx);
@@ -437,6 +448,8 @@ pub struct Vesper {
     _tray: Option<tray_icon::TrayIcon>,
     /// The sound devices, for the ring (none in tests).
     audio: Option<Arc<dyn crate::voice::AudioDevices>>,
+    /// Lowers the other apps during a call (`duck`). Real app only: tests never touch the system's mixer.
+    pub duck: Option<crate::duck::Ducker>,
     /// The ring sound repeating, for the ring shown.
     ring_sound: Option<(i64, Task<()>)>,
     /// The window was minimised by its close button, so nothing of it is on screen until it is active again.
@@ -627,6 +640,7 @@ impl Vesper {
             watch_timer: None,
             _tray: None,
             audio: None,
+            duck: None,
             ring_sound: None,
             minimised: false,
             draws: 0,
@@ -871,6 +885,10 @@ impl Vesper {
             let _ = self.cmds.send(c);
         }
         self.watch_key(); // a call started or ended
+        // Who speaks, mute, deafen, the settings or the call changed: the other apps follow. Sent only on a change.
+        if let Some(d) = &self.duck {
+            d.want(self.model.duck());
+        }
     }
 
     fn submit_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {

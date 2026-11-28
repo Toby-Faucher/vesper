@@ -30,7 +30,7 @@ use super::theme::{self, Scheme, TEXT_BASE, TEXT_SM, TEXT_XL, TEXT_XS, TextStepE
 use super::{Vesper, account, admin, motion};
 use crate::model::{Hint, Phase};
 use crate::net::{Cmd, Fail, Json};
-use crate::settings::{self, Denoise, Settings};
+use crate::settings::{self, Denoise, DuckWhen, Settings};
 use crate::voice::ptt::{self, KeyMsg};
 
 pub const APPLIES_NEXT_CALL: &str =
@@ -109,6 +109,7 @@ pub enum Group {
     Noise,
     Quality,
     Ptt,
+    Duck,
 }
 
 impl Group {
@@ -118,6 +119,7 @@ impl Group {
             Group::Noise => "Noise and echo",
             Group::Quality => "Quality",
             Group::Ptt => "Talk mode",
+            Group::Duck => "Other apps",
         }
     }
     /// What Reset puts back: never the devices.
@@ -128,6 +130,10 @@ impl Group {
             Group::Noise => (s.denoise, s.echo_cancel) = (d.denoise, d.echo_cancel),
             Group::Quality => s.bitrate_kbps = d.bitrate_kbps,
             Group::Ptt => (s.push_to_talk, s.muted_notice) = (d.push_to_talk, d.muted_notice),
+            Group::Duck => {
+                (s.duck, s.duck_amount, s.duck_when) = (d.duck, d.duck_amount, d.duck_when);
+                (s.duck_down_ms, s.duck_up_ms) = (d.duck_down_ms, d.duck_up_ms);
+            }
         }
     }
 }
@@ -1263,10 +1269,120 @@ impl Vesper {
             text(self.settings_error.clone(), t.danger_fg, false)
                 .debug_selector(|| "settings-error".into())
         });
+        let others = self.render_duck(&s, cx);
         v_flex().gap(px(16.)).children(error).child(sections(
-            vec![input, noise, output, quality, talk, keys],
+            vec![input, noise, output, quality, talk, others, keys],
             cx,
         ))
+    }
+
+    /// Other apps: lowered while people talk (`duck`).
+    fn render_duck(&mut self, s: &Settings, cx: &mut Context<Self>) -> Div {
+        let t = theme::tokens(cx).clone();
+        let mut part = section()
+            .child(self.voice_head("Other apps", Some(Group::Duck), cx))
+            .child(
+                div().debug_selector(|| "settings-duck".into()).child(
+                    Switch::new("settings-duck", "Lower other apps while people talk", s.duck)
+                        .help("Music, videos and games on this computer get quieter while someone in the call speaks, and come back after. Vesper itself is not changed.")
+                        .on_change(on_bool(cx, |this, on, _, cx| {
+                            this.change_settings(|s| s.duck = on, cx)
+                        })),
+                ),
+            );
+        if !s.duck {
+            return part;
+        }
+        let when = match s.duck_when {
+            DuckWhen::Others => 0,
+            DuckWhen::Me => 1,
+            DuckWhen::Both => 2,
+        };
+        let pick = self.select(
+            "settings-duck-when",
+            vec![
+                "Someone else talks".into(),
+                "I talk".into(),
+                "Anyone talks".into(),
+            ],
+            Some(when),
+            640.,
+            cx,
+            |this, i, _, cx| {
+                let w = [DuckWhen::Others, DuckWhen::Me, DuckWhen::Both][i.min(2)];
+                this.change_settings(|s| s.duck_when = w, cx);
+            },
+        );
+        let (lo, hi) = settings::DUCK_AMOUNT;
+        let amount = self.page_slider(
+            "duck-amount",
+            (lo as f32, hi as f32, 5.),
+            s.duck_amount as f32,
+            cx,
+            |this, v, cx| {
+                let n = v.round() as u32;
+                if n != this.model.settings.duck_amount {
+                    this.change_settings(|s| s.duck_amount = n, cx);
+                }
+            },
+        );
+        let down = self.page_slider(
+            "duck-down",
+            (0., settings::DUCK_DOWN_MAX as f32, 50.),
+            s.duck_down_ms as f32,
+            cx,
+            |this, v, cx| {
+                let n = v.round() as u32;
+                if n != this.model.settings.duck_down_ms {
+                    this.change_settings(|s| s.duck_down_ms = n, cx);
+                }
+            },
+        );
+        let up = self.page_slider(
+            "duck-up",
+            (0., settings::DUCK_UP_MAX as f32, 100.),
+            s.duck_up_ms as f32,
+            cx,
+            |this, v, cx| {
+                let n = v.round() as u32;
+                if n != this.model.settings.duck_up_ms {
+                    this.change_settings(|s| s.duck_up_ms = n, cx);
+                }
+            },
+        );
+        let range = |id: &'static str, state| {
+            div()
+                .debug_selector(move || id.into())
+                .child(c::range(state, cx))
+        };
+        part = part
+            .child(Field::new("When").child(pick))
+            .child(
+                Field::new("How much quieter")
+                    .value(format!("{} %", s.duck_amount))
+                    .child(range("settings-duck-amount", &amount)),
+            )
+            .child(
+                Field::new("Fade down")
+                    .value(format!("{} ms", s.duck_down_ms))
+                    .child(range("settings-duck-down", &down)),
+            )
+            .child(
+                Field::new("Fade back up")
+                    .value(format!("{} ms", s.duck_up_ms))
+                    .help("They come back once the talking has stopped for a moment.")
+                    .child(range("settings-duck-up", &up)),
+            );
+        let problem = match &self.duck {
+            Some(d) => d.problem(),
+            None if cfg!(any(windows, target_os = "linux")) => String::new(),
+            None => "Lowering other apps works on Windows and Linux only.".into(),
+        };
+        part.when(!problem.is_empty(), |d| {
+            d.child(
+                text(problem, t.warn_fg, true).debug_selector(|| "settings-duck-problem".into()),
+            )
+        })
     }
 
     fn render_notifications(&mut self, cx: &mut Context<Self>) -> Div {

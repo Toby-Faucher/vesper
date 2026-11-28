@@ -1324,6 +1324,27 @@ impl Model {
         !self.call.muted && (!self.settings.push_to_talk || self.ptt_open)
     }
 
+    /// What the other apps on this computer should do (`duck`): lowered while someone I can hear speaks (or I speak and
+    /// send, as the setting says), during a call with media flowing, not deafened. Back up otherwise.
+    pub fn duck(&self) -> crate::duck::Want {
+        use crate::settings::DuckWhen;
+        let (s, c) = (&self.settings, &self.call);
+        let in_call = c.phase == Phase::Joined && c.connected && !c.deafened;
+        let others = c.speaking.iter().any(|id| self.volume(id) > 0.0);
+        let me = c.me_speaking && self.live() && !c.force_muted;
+        let trigger = match s.duck_when {
+            DuckWhen::Others => others,
+            DuckWhen::Me => me,
+            DuckWhen::Both => others || me,
+        };
+        crate::duck::Want {
+            active: s.duck && in_call && trigger,
+            amount: s.duck_amount as f32 / 100.0,
+            down: Duration::from_millis(s.duck_down_ms.into()),
+            up: Duration::from_millis(s.duck_up_ms.into()),
+        }
+    }
+
     /// The engine's side of `live`.
     fn sending(&self) -> Cmd {
         Cmd::Voice(VoiceCmd::Muted(!self.live()))
@@ -2417,6 +2438,65 @@ mod tests {
         );
         assert_eq!(m.call.phase, Phase::Joined);
         m
+    }
+
+    #[test]
+    fn other_apps_lower_while_someone_i_hear_speaks() {
+        use crate::settings::DuckWhen;
+        let mut m = in_call();
+        let speak = |m: &mut Model, me: bool, peers: &[&str]| {
+            let peers = peers.iter().map(|p| p.to_string()).collect();
+            voice(m, VoiceEvent::Speaking { me, peers });
+            m.duck().active
+        };
+        voice(&mut m, VoiceEvent::Connected);
+        assert!(!speak(&mut m, false, &["b"]), "off by default");
+        let on = Settings {
+            duck: true,
+            duck_amount: 60,
+            duck_down_ms: 100,
+            duck_up_ms: 900,
+            ..m.settings.clone()
+        };
+        m.set_settings(on);
+        let w = m.duck();
+        assert!(w.active, "b speaks");
+        assert_eq!(
+            (w.amount, w.down.as_millis(), w.up.as_millis()),
+            (0.6, 100, 900)
+        );
+        assert!(!speak(&mut m, true, &[]), "only others by default");
+        assert!(speak(&mut m, false, &["b"]));
+        m.set_volume("b", 0.0);
+        assert!(
+            !m.duck().active,
+            "someone I turned all the way down does not count"
+        );
+        m.set_volume("b", 100.0);
+        m.toggle_deafen();
+        assert!(!m.duck().active, "deafened: back up");
+        m.toggle_deafen();
+        assert!(m.duck().active);
+
+        let mut s = m.settings.clone();
+        s.duck_when = DuckWhen::Me;
+        m.set_settings(s.clone());
+        assert!(!speak(&mut m, false, &["b"]));
+        assert!(speak(&mut m, true, &[]), "I speak");
+        m.toggle_mute();
+        assert!(!m.duck().active, "muted: I send nothing");
+        m.toggle_mute();
+        s.duck_when = DuckWhen::Both;
+        m.set_settings(s.clone());
+        assert!(speak(&mut m, false, &["b"]) && speak(&mut m, true, &[]));
+        s.duck = false;
+        m.set_settings(s.clone());
+        assert!(!m.duck().active, "turned off: back up");
+        s.duck = true;
+        m.set_settings(s);
+        assert!(m.duck().active);
+        m.leave_voice();
+        assert!(!m.duck().active, "left: back up");
     }
 
     #[test]

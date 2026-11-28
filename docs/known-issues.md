@@ -159,6 +159,11 @@ Last updated 2026-11-26. Nothing here was run in a headed browser or a real depl
   frames is one way for the rest of the call, as on the web. The noise gate has no threshold setting (fixed at -50 dBFS).
 - RNNoise (Settings > Voice) is built into the app and needs no download. It falls back to the noise gate the same way.
   Nobody has listened to it on a real call, on the web or the desktop; only the unit tests on synthetic noise ran.
+- Lowering other apps (Settings > Voice > Other apps) is unit-tested with a fake mixer only. Not verified: a real
+  PulseAudio or PipeWire session, a real Windows volume mixer, and a crash with apps lowered. The mixer may remember a
+  lowered volume for an app whose stream ended while lowered (PulseAudio's and WirePlumber's stream restore, the Windows
+  volume mixer); Vesper puts such an app back when it plays again within 10 minutes, or at the next start, and not after
+  that. Linux needs `pactl` 16 or newer; without it Settings says so and nothing is lowered.
 - Push to talk needs X11 for a global key on Linux; on Wayland it works only while the window has focus. On macOS it needs
   Accessibility access. A game running as administrator on Windows may hide its keys from the app (not tried).
 - Settings > App says what the close button does: quit but keep a call going (the default), always go to the tray, or always
