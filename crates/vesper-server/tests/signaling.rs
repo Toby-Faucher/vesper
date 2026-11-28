@@ -1117,31 +1117,6 @@ async fn timed_force_mute_lifts_on_its_own() {
     );
 }
 
-/// A newer force-mute replaces a timed one: the old timer does not lift it.
-#[tokio::test]
-async fn untimed_force_mute_replaces_a_timed_one() {
-    let server = TestServer::new().await;
-    let room = general(&server).await;
-    let moder = server.account("moder", Role::Moderator).await;
-    let alice = server.account("alice", Role::Member).await;
-    let (mut a, a_id, _) = Conn::joined(&server, &alice, room).await;
-    let path = format!("/api/users/{a_id}/force-mute");
-    for body in [
-        json!({ "muted": true, "seconds": 1 }),
-        json!({ "muted": true }),
-    ] {
-        let (status, _, _) = server.call(post(&path, body, &moder)).await;
-        assert_eq!(status, StatusCode::NO_CONTENT);
-        assert!(matches!(
-            a.next().await,
-            ServerMsg::ForceMuted { muted: true, .. }
-        ));
-    }
-    tokio::time::sleep(Duration::from_millis(1_500)).await;
-    let held = server.state.voice.peers(|_| true);
-    assert!(held[0].force_muted, "{held:?}");
-}
-
 /// The SFU enforces a force-mute: audio from a client that keeps sending is not forwarded.
 #[tokio::test(flavor = "multi_thread")]
 async fn force_mute_stops_forwarding_in_the_sfu() {

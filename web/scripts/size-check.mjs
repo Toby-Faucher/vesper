@@ -47,7 +47,9 @@ export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 200, cssFirst: 12, css
 // notice and the selection token); measured 62.0 on the dev machine, so CI is expected near 62.2.
 // 2026-11-16: 62.4 to 62.9 for v2.4 resume (the heartbeat in signaling.ts, the resume path in voice.svelte.ts and the
 // banner's call check, all in the shell's socket and call store); measured 62.4 on the dev machine and 62.6 in CI.
-export const RATCHET_GZIP_KB = { first: 62.9 };
+// 2026-11-28: 62.9 to 63.1 for the timed force-mute (its end time in the call flags and the call store); measured 62.8 on
+// the dev machine and 63.0 in CI. The person card's lengths and the notice text are in a lazy chunk (force-mute.ts).
+export const RATCHET_GZIP_KB = { first: 63.1 };
 
 // Static imports and re-exports in a built chunk: `import{a as b}from"./x.js"`, `import"./x.js"`, `export*from"./x.js"`.
 // import("./x.js") is dynamic and left out: the `(` cannot follow `import` here.

@@ -41,6 +41,8 @@ webauthn-rs = { version = "0.6.2", features = ["conditional-ui", "resident-key-s
 
 [dev-dependencies]
 tempfile = "3"
+# test-util: tokio::time::pause and advance, for timers in unit tests.
+tokio = { workspace = true, features = ["test-util"] }
 futures-util = { workspace = true, features = ["sink"] }
 tokio-tungstenite.workspace = true
 vesper-sfu = { workspace = true, features = ["test-support"] }

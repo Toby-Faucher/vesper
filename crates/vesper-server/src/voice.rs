@@ -1009,6 +1009,42 @@ mod tests {
         assert_eq!(granted_kbps(30_000, 0, 0), Some(30_000), "nobody to watch");
     }
 
+    /// Runs the tasks that the clock woke, so a timer that fired has done its work.
+    async fn settle() {
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_timed_force_mute_lifts_and_a_newer_one_cancels_its_timer() {
+        let sfu = Sfu::spawn(SfuConfig {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            ..Default::default()
+        })
+        .unwrap();
+        let voice = Voice::new(sfu, Hub::default(), 12, Duration::from_secs(30));
+        tokio::time::pause();
+        let held = |u: &str| voice.lock().force_muted.contains_key(u);
+
+        voice.force_mute("a", true, Some(Duration::from_secs(60)));
+        settle().await; // the timer task starts its sleep
+        tokio::time::advance(Duration::from_secs(59)).await;
+        settle().await;
+        assert!(held("a"), "held before its time");
+        tokio::time::advance(Duration::from_secs(2)).await;
+        settle().await;
+        assert!(!held("a"), "lifted when its time is up");
+
+        voice.force_mute("b", true, Some(Duration::from_secs(60)));
+        settle().await;
+        voice.force_mute("b", true, None);
+        settle().await; // the timer task starts its sleep
+        tokio::time::advance(Duration::from_secs(61)).await;
+        settle().await;
+        assert!(held("b"), "the old timer does not lift a newer mute");
+    }
+
     #[tokio::test]
     async fn stale_session_offers_are_not_forwarded() {
         let sfu = Sfu::spawn(SfuConfig {
