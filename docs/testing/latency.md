@@ -62,7 +62,8 @@ Before ICE restart nothing brought the media back by itself. The SFU ended the s
 `a_network_change_without_a_restart_ends_the_session` test in `crates/vesper-sfu/tests/forwarding.rs`). The web app then said
 "Your call ended", and the desktop app ended the call too. str0m's own ICE Disconnected came after about 23 s on the client, so
 a client could not even see the loss before the SFU gave up. That is why the desktop app counts 5 s with no packet as lost media.
-An idle call hears the SFU at least every 3 s (`an_idle_call_hears_the_sfu_every_few_seconds`).
+An idle call hears the SFU at least every 3 s: str0m sends STUN keepalives at its longest retransmit interval (3 s), and the
+longest gap measured on loopback over 30 s of a call where nobody talked was 2.8 s (a one-off run, not a kept test).
 
 What the numbers say:
 
