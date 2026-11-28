@@ -248,6 +248,61 @@ impl Client {
         }
     }
 
+    /// Like `start`, keeping pictures under `media` between runs as the app does (`media.rs`). Returns, waiting
+    /// for the hello when signed in, the events that came on the way (when, and `Debug` of each).
+    pub async fn start_with_media(
+        store: Arc<MemStore>,
+        media: std::path::PathBuf,
+    ) -> (Client, Vec<(Instant, String)>) {
+        let audio = FakeAudio::default();
+        let (tx, rx) = net::start_with_media(store.clone(), Arc::new(audio.clone()), Some(media));
+        let mut c = Client {
+            tx,
+            rx,
+            model: Model::default(),
+            store,
+            audio,
+        };
+        c.model.settings.denoise = Denoise::Off;
+        c.run(vec![Cmd::Restore]);
+        let mut seen = vec![];
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while c.model.screen == Screen::Starting
+            || (c.model.screen == Screen::Main && !c.model.online)
+        {
+            assert!(Instant::now() < deadline, "timed out starting");
+            if let Ok(Some(ev)) = tokio::time::timeout(Duration::from_millis(50), c.rx.recv()).await
+            {
+                seen.push((Instant::now(), format!("{ev:?}")));
+                let cmds = c.model.apply(ev);
+                c.run(cmds);
+            }
+        }
+        (c, seen)
+    }
+
+    /// Waits for an event `pick` takes, applying every event to the model, and returns it with when it came.
+    pub async fn event<T>(
+        &mut self,
+        what: &str,
+        mut pick: impl FnMut(&Event) -> Option<T>,
+    ) -> (Instant, T) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            if let Ok(Some(ev)) =
+                tokio::time::timeout(Duration::from_millis(50), self.rx.recv()).await
+            {
+                let got = pick(&ev);
+                let cmds = self.model.apply(ev);
+                self.run(cmds);
+                if let Some(v) = got {
+                    return (Instant::now(), v);
+                }
+            }
+        }
+    }
+
     /// Feeds events into the model until `done` holds, as the GPUI event pump does.
     pub async fn until(&mut self, what: &str, done: impl Fn(&Model) -> bool) {
         let wait = async {

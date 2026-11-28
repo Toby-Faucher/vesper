@@ -1982,6 +1982,54 @@ fn profile_pictures_follow_their_version(cx: &mut TestAppContext) {
     assert!(fetches(&mut rx).is_empty());
 }
 
+/// A profile picture kept on disk (`media.rs`) comes before the hello: it waits for the users, shows with them, and is
+/// not fetched again. One whose user has a newer version by then is dropped and the new one fetched.
+#[gpui::test]
+fn a_kept_profile_picture_shows_with_the_first_hello(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    let came = |user: &str, version: &str| Event::Avatar {
+        user_id: user.into(),
+        version: version.into(),
+        picture: Some(crate::files::Picture {
+            width: 1,
+            height: 1,
+            bgra: vec![255; 4],
+            delays: vec![],
+        }),
+    };
+    apply(&view, cx, came("b", "v1"));
+    apply(&view, cx, came("c", "v1"));
+    apply(
+        &view,
+        cx,
+        Event::SignedIn {
+            me: Box::new(me()),
+            server: "https://v.example".into(),
+        },
+    );
+    let mut b = user("b", "Bob");
+    b["avatar"] = json!("v1");
+    let mut c = user("c", "Cat");
+    c["avatar"] = json!("v2");
+    let hello: ServerMsg = serde_json::from_value(json!({ "type": "hello", "me": me(),
+        "users": [user("a", "Ann"), b, c], "rooms": [], "voice": [], "unread": [] }))
+    .unwrap();
+    apply(&view, cx, Event::Server(Box::new(hello)));
+    let ready = |cx: &mut VisualTestContext, id: &str| {
+        cx.update(|_, cx| cx.global::<super::c::Pictures>().ready(id).is_some())
+    };
+    assert!(ready(cx, "b"), "shown with the first hello");
+    assert!(!ready(cx, "c"), "an old version is not shown");
+    let fetched: Vec<String> = drain(&mut rx)
+        .into_iter()
+        .filter_map(|c| match c {
+            Cmd::FetchAvatar { user_id, version } => Some(format!("{user_id}@{version}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fetched, ["c@v2"], "only the one not kept is fetched");
+}
+
 /// Ctrl+K opens the switcher over a focused composer, the typed text ranks the rows, Enter opens the room; the `r `
 /// chip scopes it and Backspace removes the chip; Esc closes.
 #[gpui::test]

@@ -702,13 +702,43 @@ impl Pictures {
         (fetch, gone)
     }
 
-    /// A picture came: kept only when it is still the version wanted for that user.
-    pub fn loaded(&mut self, user_id: &str, version: &str, image: Option<Arc<RenderImage>>) {
-        if let Some((v, pic)) = self.0.get_mut(user_id)
-            && v == version
-        {
-            *pic = image.map_or(Pic::Failed, Pic::Ready);
+    /// A picture came: kept when it is the version wanted for that user, or, before the users are known (a picture
+    /// kept on disk, read while the app connects), for a user not seen yet; [`Pictures::sync`] drops it then if that
+    /// user is gone or has a newer one. Returns an image it did not keep, to let go.
+    pub fn loaded(
+        &mut self,
+        user_id: &str,
+        version: &str,
+        image: Option<Arc<RenderImage>>,
+    ) -> Option<Arc<RenderImage>> {
+        match self.0.get_mut(user_id) {
+            Some((v, pic)) if v == version => {
+                if let Pic::Ready(_) = pic {
+                    return image; // the first one stays: no redraw for the same picture
+                }
+                *pic = image.map_or(Pic::Failed, Pic::Ready);
+                None
+            }
+            Some(_) => image,
+            None => {
+                if let Some(i) = image {
+                    self.0
+                        .insert(user_id.to_string(), (version.to_string(), Pic::Ready(i)));
+                }
+                None
+            }
         }
+    }
+
+    /// Lets go of every picture (the session ended).
+    pub fn clear(&mut self) -> Vec<Arc<RenderImage>> {
+        self.0
+            .drain()
+            .filter_map(|(_, (_, p))| match p {
+                Pic::Ready(i) => Some(i),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The picture to draw for a user, once it is there.

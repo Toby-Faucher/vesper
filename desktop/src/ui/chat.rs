@@ -49,6 +49,8 @@ use crate::uploads::UpState;
 
 /// Decoded pictures kept for the timeline; the oldest goes first.
 pub const IMAGE_CACHE: usize = 64;
+/// Shown sizes kept past `IMAGE_CACHE` (a few bytes each); past this many they start over.
+const IMAGE_SIZES: usize = 4096;
 pub(super) const IMAGE_FAILED: &str = "The image did not load.";
 /// The New row goes this long after the room is read (`FADE_AFTER_MS`).
 const FADE_AFTER: Duration = Duration::from_millis(4000);
@@ -1396,12 +1398,25 @@ impl Vesper {
                 Img::Ready(i) => {
                     let s = i.size(0);
                     let (w, h) = fit(s.width.0 as u32, s.height.0 as u32);
+                    let (w, h) = (w as f32, h as f32);
+                    if self.image_sizes.len() >= IMAGE_SIZES {
+                        self.image_sizes.clear();
+                    }
+                    self.image_sizes.insert(a.id.clone(), (w, h));
                     // Loaded: no fill behind it, so a transparent picture blends in.
-                    boxed(w as f32, h as f32)
-                        .bg(gpui::transparent_black())
-                        .child(picture(i, format!("pic-{}", a.id), w as f32, h as f32, cx))
+                    boxed(w, h).bg(gpui::transparent_black()).child(picture(
+                        i,
+                        format!("pic-{}", a.id),
+                        w,
+                        h,
+                        cx,
+                    ))
                 }
-                Img::Loading => boxed(BOX.0 as f32, BOX.1 as f32),
+                // Drawn before and let go: its own size while it comes back (from the disk, `media.rs`).
+                Img::Loading => match self.image_sizes.get(&a.id) {
+                    Some(&(w, h)) => boxed(w, h),
+                    None => boxed(BOX.0 as f32, BOX.1 as f32),
+                },
                 Img::Failed => boxed(BOX.0 as f32, 48.)
                     .flex()
                     .items_center()

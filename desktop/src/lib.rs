@@ -7,6 +7,7 @@ pub mod highlight;
 pub mod link;
 pub mod logfile;
 pub mod markdown;
+pub mod media;
 pub mod model;
 pub mod net;
 pub mod notify;

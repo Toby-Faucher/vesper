@@ -166,7 +166,8 @@ pub fn run() {
     // The parity harness's calls run on fake devices (dev.rs).
     #[cfg(debug_assertions)]
     let audio = dev::audio().unwrap_or(audio);
-    let (cmds, events) = net::start(Arc::new(Keyring), audio.clone());
+    let media = Some(crate::files::cache_dir("media"));
+    let (cmds, events) = net::start_with_media(Arc::new(Keyring), audio.clone(), media);
     crate::files::clean_pasted();
     let file = crate::settings::path();
     let saved = file
@@ -400,6 +401,9 @@ pub struct Vesper {
     /// Inline pictures by upload id, and the order they came in.
     images: HashMap<String, chat::Img>,
     image_order: VecDeque<String>,
+    /// The shown size of each picture drawn once, kept after the picture is let go: when it is drawn again its box
+    /// already has that size while it reloads, so the list does not move.
+    image_sizes: HashMap<String, (f32, f32)>,
     /// A press on a top bar's empty space: the next move drags the window (`chrome.rs`).
     drag_armed: bool,
     /// The `@` being typed (its byte offset and the text after it), the highlighted person, and an `@` whose list
@@ -609,6 +613,7 @@ impl Vesper {
             heads: vec![],
             images: HashMap::new(),
             image_order: VecDeque::new(),
+            image_sizes: HashMap::new(),
             drag_armed: false,
             mention: None,
             mention_ix: 0,
@@ -764,8 +769,12 @@ impl Vesper {
                 picture,
             } => {
                 let image = picture.clone().and_then(chat::render_image);
-                cx.default_global::<c::Pictures>()
+                let unused = cx
+                    .default_global::<c::Pictures>()
                     .loaded(user_id, version, image);
+                if let Some(i) = unused {
+                    let _ = window.drop_image(i);
+                }
             }
             Event::Downloaded { path, open: true } if main => chat::open_file(path, cx),
             Event::Latest { room, .. } => drop(self.tl.loaded.insert(*room)),
@@ -867,6 +876,10 @@ impl Vesper {
 
     /// Profile pictures follow the users: a new or changed one is fetched, an old one let go.
     fn sync_pictures(&mut self, window: &mut Window, cx: &mut App) {
+        // Before the first hello there are no users: the pictures read from disk wait for them (`Pictures::loaded`).
+        if self.model.state.users.is_empty() {
+            return;
+        }
         let users = self.model.state.users.values();
         let (fetch, gone) = cx
             .default_global::<c::Pictures>()
@@ -955,6 +968,10 @@ impl Vesper {
             }
         }
         self.image_order.clear();
+        self.image_sizes.clear();
+        for i in cx.default_global::<c::Pictures>().clear() {
+            let _ = window.drop_image(i);
+        }
         self.composer
             .update(cx, |i, cx| i.set_value("", window, cx));
         cx.notify();

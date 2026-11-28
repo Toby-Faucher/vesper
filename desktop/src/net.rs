@@ -25,6 +25,7 @@ use vesper_protocol::{
 };
 
 use crate::files::{self, IMAGE_MAX, Picture};
+use crate::media::{self, Media};
 use crate::settings::Denoise;
 use crate::store::{Saved, SessionStore};
 use crate::voice::check::Check;
@@ -418,6 +419,8 @@ pub struct Api {
     pub origin: String,
     /// The server's largest upload, once signed in: no download is larger.
     pub upload_max: u64,
+    /// This server's pictures kept on disk, if any.
+    pub media: Option<Media>,
 }
 
 impl Api {
@@ -456,6 +459,7 @@ impl Api {
             base,
             origin,
             upload_max: u64::MAX,
+            media: None,
         }
     }
 
@@ -621,6 +625,58 @@ impl Api {
             }
             bytes.extend_from_slice(&chunk);
         }
+        Ok(bytes)
+    }
+
+    /// An inline picture, decoded: from the disk when kept there, else downloaded (at most `IMAGE_MAX`), decoded and
+    /// kept at its decoded size.
+    pub async fn picture(&self, id: &str) -> (Result<(), Fail>, Option<Picture>) {
+        let Some(m) = self.media.clone() else {
+            return decoded(self.download(id, IMAGE_MAX).await, None).await;
+        };
+        let (m2, key) = (m.clone(), id.to_string());
+        let kept = tokio::task::spawn_blocking(move || {
+            m2.upload(&key, IMAGE_MAX)
+                .and_then(|b| files::decode_picture(&b))
+        })
+        .await;
+        if let Ok(Some(p)) = kept {
+            return (Ok(()), Some(p));
+        }
+        let bytes = match self.download(id, IMAGE_MAX).await {
+            Ok(b) => b,
+            Err(f) => return (Err(f), None),
+        };
+        // Kept before it is sent on: a first load waits for the encode too (a few ms beside the download), and the
+        // next run finds it.
+        let key = id.to_string();
+        let picture = tokio::task::spawn_blocking(move || {
+            let p = files::decode_picture(&bytes)?;
+            match files::kept_form(&p) {
+                Some(small) => m.put_upload(&key, &small),
+                None => m.put_upload(&key, &bytes), // animated: as it came
+            }
+            Some(p)
+        })
+        .await
+        .ok()
+        .flatten();
+        (Ok(()), picture)
+    }
+
+    /// [`Api::avatar`] through the disk, as [`Api::picture`].
+    pub async fn cached_avatar(&self, user_id: &str, version: &str) -> Result<Vec<u8>, Fail> {
+        let Some(m) = self.media.clone() else {
+            return self.avatar(user_id, version).await;
+        };
+        let (m2, u, v) = (m.clone(), user_id.to_string(), version.to_string());
+        let kept = tokio::task::spawn_blocking(move || m2.avatar(&u, &v)).await;
+        if let Ok(Some(bytes)) = kept {
+            return Ok(bytes);
+        }
+        let bytes = self.avatar(user_id, version).await?;
+        let (keep, u, v) = (bytes.clone(), user_id.to_string(), version.to_string());
+        let _ = tokio::task::spawn_blocking(move || m.put_avatar(&u, &v, &keep)).await;
         Ok(bytes)
     }
 
@@ -843,6 +899,15 @@ pub fn start(
     store: Arc<dyn SessionStore>,
     devices: Arc<dyn AudioDevices>,
 ) -> (UnboundedSender<Cmd>, UnboundedReceiver<Event>) {
+    start_with_media(store, devices, None)
+}
+
+/// [`start`], keeping pictures under `media` between runs (`media.rs`); the app passes `<cache dir>/Vesper/media`.
+pub fn start_with_media(
+    store: Arc<dyn SessionStore>,
+    devices: Arc<dyn AudioDevices>,
+    media: Option<PathBuf>,
+) -> (UnboundedSender<Cmd>, UnboundedReceiver<Event>) {
     let (cmd_tx, cmd_rx) = unbounded_channel();
     let (tx, ev_rx) = unbounded_channel();
     std::thread::Builder::new()
@@ -862,6 +927,7 @@ pub fn start(
                     check: None,
                     uploads: HashMap::new(),
                     warned: false,
+                    media,
                 }
                 .run(cmd_rx),
             );
@@ -893,12 +959,17 @@ struct Net {
     uploads: HashMap<u64, JoinHandle<()>>,
     /// NotRemembered was sent.
     warned: bool,
+    /// Where pictures are kept between runs, if anywhere.
+    media: Option<PathBuf>,
 }
 
 const SESSION_ENDED: &str = "Your session ended. Sign in again.";
 
 impl Net {
     async fn run(mut self, mut rx: UnboundedReceiver<Cmd>) {
+        if let Some(root) = self.media.clone() {
+            tokio::task::spawn_blocking(move || media::prune(&root, media::CAP));
+        }
         while let Some(cmd) = rx.recv().await {
             self.handle(cmd).await;
         }
@@ -961,6 +1032,7 @@ impl Net {
     fn signed_in(&mut self, mut api: Api, me: Me) {
         self.drop_conn();
         api.upload_max = me.upload_max.try_into().unwrap_or(0);
+        api.media = self.media_of(&api.origin);
         let (out, out_rx) = unbounded_channel();
         let retry = Arc::new(tokio::sync::Notify::new());
         let socket = tokio::spawn(socket(api.clone(), self.tx.clone(), out_rx, retry.clone()));
@@ -1043,6 +1115,9 @@ impl Net {
                 let api = self.drop_conn();
                 if let Some(api) = &api {
                     let _ = api.logout().await; // signed out here either way
+                    if let Some(m) = api.media.clone() {
+                        let _ = tokio::task::spawn_blocking(move || m.clear()).await;
+                    }
                 }
                 self.store(|s| s.clear()).await;
                 self.emit(Event::SignedOut {
@@ -1207,6 +1282,10 @@ impl Net {
         }
     }
 
+    fn media_of(&self, origin: &str) -> Option<Media> {
+        self.media.as_deref().map(|root| Media::new(root, origin))
+    }
+
     async fn restore(&mut self) {
         let signed_out = |server: Option<String>, notice: &str| Event::SignedOut {
             server,
@@ -1220,7 +1299,16 @@ impl Net {
             return self.emit(signed_out(None, ""));
         };
         let api = Api::new(base, Some(&saved.cookie));
-        match api.me().await {
+        // The kept profile pictures are read while the session is checked, and come before it (up to
+        // `PRELOAD_WAIT`), so the first frame with the users has their pictures.
+        let preload = self
+            .media_of(&api.origin)
+            .map(|m| tokio::spawn(preload_avatars(m, self.tx.clone())));
+        let me = api.me().await;
+        if let Some(p) = preload {
+            let _ = tokio::time::timeout(PRELOAD_WAIT, p).await;
+        }
+        match me {
             Ok(me) => self.signed_in(api, me),
             Err(f) if f.unauthorized() => {
                 self.store(|s| s.clear()).await;
@@ -1262,6 +1350,31 @@ fn changed(
 
 /// Downloaded bytes decoded off the UI thread (to fit `max`, else the timeline's size): the request's outcome and
 /// the picture, `None` when it did not load or decode.
+/// The longest a restored session waits for the kept profile pictures before it shows; the rest still come after.
+const PRELOAD_WAIT: Duration = Duration::from_millis(200);
+
+/// Every profile picture kept for this server, read and decoded side by side off the UI thread, each sent as an
+/// `Event::Avatar`.
+async fn preload_avatars(m: Media, tx: UnboundedSender<Event>) {
+    let kept = tokio::task::spawn_blocking(move || m.avatars())
+        .await
+        .unwrap_or_default();
+    let each = kept.into_iter().map(|(user_id, version, path)| {
+        let tx = tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let picture = Media::read_avatar(&path).and_then(|b| files::decode_picture(&b));
+            if picture.is_some() {
+                let _ = tx.send(Event::Avatar {
+                    user_id,
+                    version,
+                    picture,
+                });
+            }
+        })
+    });
+    futures_util::future::join_all(each).await;
+}
+
 async fn decoded(
     r: Result<Vec<u8>, Fail>,
     max: Option<(u32, u32)>,
@@ -1390,7 +1503,7 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
             )
         }
         Cmd::FetchImage(id) => {
-            let (res, picture) = decoded(api.download(&id, IMAGE_MAX).await, None).await;
+            let (res, picture) = api.picture(&id).await;
             (res, Event::Image { id, picture })
         }
         Cmd::FetchFull(id) => {
@@ -1399,7 +1512,7 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
             (res, Event::Full { id, picture })
         }
         Cmd::FetchAvatar { user_id, version } => {
-            let r = api.avatar(&user_id, &version).await;
+            let r = api.cached_avatar(&user_id, &version).await;
             let (res, picture) = decoded(r, None).await;
             let ev = Event::Avatar {
                 user_id,
