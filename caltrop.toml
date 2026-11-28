@@ -71,7 +71,6 @@
 "crates/vesper-store/tests/calls.rs" = 3
 "crates/vesper-store/tests/messages.rs" = 1
 "crates/vesper-store/tests/rooms.rs" = 1
-"desktop/src/update.rs" = 2
 "desktop/src/voice/capture.rs" = 1
 "desktop/src/voice/denoise.rs" = 4
 "desktop/src/voice/ptt.rs" = 6

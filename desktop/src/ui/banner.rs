@@ -146,15 +146,51 @@ impl Vesper {
         )
     }
 
-    /// A newer release (`update.rs`): the web's calm bar, with Update and restart. Nothing installs without the click.
+    /// A newer release (`update.rs`): the web's calm bar. A downloaded and checked build offers Restart to update;
+    /// a copy that can not replace itself only says the version is out. Nothing installs without the click.
     pub(super) fn render_update(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         use crate::model::Update;
         let t = tokens(cx).clone();
-        let (text, busy) = match &self.model.update {
-            Update::None => return None,
-            Update::Offered(o) => (format!("Vesper {} is ready.", o.version), false),
-            Update::Installing(o) => (format!("Downloading Vesper {}.", o.version), true),
-            Update::Failed(_, why) => (why.clone(), false),
+        let (text, busy, notes) = match &self.model.update {
+            Update::None | Update::Downloading(_) => return None,
+            Update::Ready(s) => (format!("Vesper {} is ready.", s.offer.version), false, None),
+            Update::Installing(s) => (
+                format!("Installing Vesper {}.", s.offer.version),
+                true,
+                None,
+            ),
+            Update::Failed(_, why) => (why.clone(), false, None),
+            Update::Out(o) => (
+                format!(
+                    "Vesper {} is out. Update it the way you installed it.",
+                    o.version
+                ),
+                false,
+                Some(o.notes.clone()).filter(|n| !n.is_empty()),
+            ),
+        };
+        let out = matches!(self.model.update, Update::Out(_));
+        let button = if out {
+            notes.map(|url| {
+                div().debug_selector(|| "update-notes".into()).child(
+                    c::Button::new("update-notes", "What's new")
+                        .small()
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                )
+            })
+        } else {
+            Some(
+                div().debug_selector(|| "update-restart".into()).child(
+                    c::Button::new("update-restart", "Restart to update")
+                        .small()
+                        .loading(busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let cmds = this.model.install_update();
+                            this.run(cmds);
+                            cx.notify();
+                        })),
+                ),
+            )
         };
         Some(
             div()
@@ -172,18 +208,7 @@ impl Vesper {
                 .text_color(t.fg_2)
                 .child(div().flex().child(icon("info").text_color(t.fg_3)))
                 .child(div().min_w_0().child(text))
-                .child(
-                    div().debug_selector(|| "update-restart".into()).child(
-                        c::Button::new("update-restart", "Update and restart")
-                            .small()
-                            .loading(busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let cmds = this.model.install_update();
-                                this.run(cmds);
-                                cx.notify();
-                            })),
-                    ),
-                ),
+                .children(button),
         )
     }
 

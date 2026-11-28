@@ -40,6 +40,7 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
 - **v2.4.0** (not released yet): a benchmark suite for each minor and major release. `just bench` runs `vesper-loadtest` at 4, 8 and 12 speakers and with 2 and 4 screen shares, steps the packet rate up for forwarding throughput, times joins and `resume`, works out the cost per participant and per forwarded packet, and times the two denoisers natively. Every case runs 3 times and the report gives the median and the range, with the machine, the CPU governor, the commit and the settings. It checks fixed limits and compares against the last minor release's report, flagging regressions ([benchmarks/README.md](benchmarks/README.md)). Reports live in `docs/benchmarks/`: [v2.3.0](benchmarks/v2.3.0.md) is backfilled as the baseline, and [main after v2.3.2](benchmarks/v2.3.2-33-g61e6cfb.md) is measured against it. The release pull request carries the report (step 2 below). `vesper-loadtest` gains latency, jitter, memory, join and resume times, `--packet-ms`, `--reconnects` and `--json`. No migration, no wire change.
 - **v2.3.2**: calls survive a dropped socket, and desktop fixes. The clients ping every 10 s and count a socket dead after 25 s of silence; a socket that ends without `leave` keeps its call for 60 s, and the next socket sends `resume` to take it back with the same peer connection, so nobody hears a leave or join (wire change, additive: `ping`, `pong`, `resume`, `resumed`, `resume_failed`, `joined.session`, close code 4004; older clients keep the old rejoin). Desktop: share sending converts with SIMD and encodes with libvpx in realtime mode (about 6 to 7 ms a frame at 1440p and 4K, was 39 to 51 ms), with a static libvpx built by `scripts/build-libvpx.sh`; a file drag that never ended no longer swallows every click (a sixth change to the vendored gpui); the window buttons hide in full screen share; a second launch brings the window forward with an activation token on Wayland (a seventh change). No migration. Not verified: a real Cloudflare stall, resume in real browsers, the desktop app on Windows outside CI, share sending speed on Windows.
 - **v2.4.0** (not released yet), the SFU keeps up with heavy video: the media socket asks for a 4 MiB receive buffer (`VESPER_UDP_RECV_BUFFER_KB`, logged with what the kernel granted, and a warning when `net.core.rmem_max` capped it) and reads up to 32 packets per system call on Linux (`recvmmsg`). The host needs `net.core.rmem_max` raised to 4194304 ([deploy.md](deploy.md#network)); without it nothing changes. New dependencies `socket2` (already in the tree) and `nix` (Linux only). No migration, no wire change. Not verified: the Dockge VM and a real network.
+- **v2.4.0** (not released yet), signed desktop updates: the release workflow signs each desktop build and a manifest, `vesper-desktop.json`, with minisign (Ed25519); the app checks the manifest's signature against the key built into it, then each download's size, SHA-256 and signature, so TLS alone is never trusted. A new version downloads in the background and the bar offers "Restart to update". The old build starts the new one and watches it: if it crashes or does not open its window within 90 s, the old file goes back and that version is never offered again. A failed check retries after 15 minutes, doubling up to 6 hours. A copy that can not replace itself (Flatpak, a system folder, a folder it can not write, a build with `VESPER_UPDATES=notify`) only says a version is out. `publish` attaches the release files on a `v*` tag. Apps up to v2.3.2 update to it through `SHA256SUMS` as before. New dependencies `minisign-verify` (and `minisign` for tests). No migration, no wire change. Not verified: a real update from GitHub, the rollback on Windows (renaming the running `.old` exe back), the AppImage swap on a real desktop.
 
 ## How a release is cut
 
@@ -54,14 +55,25 @@ The desktop client (`desktop/`, v2) has its own lockfile that records the server
 `cd desktop && cargo update -p vesper-protocol -p vesper-server -p vesper-sfu -p vesper-store -p vesper-dsp` (only those, never a
 blanket update), or the desktop CI jobs fail with `--locked`.
 
-A release from v2.1.0 on also attaches the desktop builds. The `desktop-package` workflow runs on the tag. Its last job,
-`release-files`, puts every file in one artifact: `vesper-desktop-windows-x64.zip`, `vesper-desktop-windows-x64-setup.exe`,
-`vesper-desktop-linux-x64.tar.gz`, `vesper-desktop-linux-x64.AppImage` and `SHA256SUMS`. Then
-`gh run download <run> -n vesper-desktop-release-<commit> -D <dir>` and `gh release upload vX.Y.Z <dir>/*`. Attach all five,
-`SHA256SUMS` too: from v2.3.0 the desktop app updates itself only from a release that has it, and only when the file's
-hash matches (`desktop/src/update.rs`). Never edit `SHA256SUMS` by hand. Keep the names: Settings > Desktop app links to
-`releases/latest/download/<name>` (`web/src/lib/desktop.ts`), and the app's updater looks for them. A release without
-the desktop files is not offered to the desktop app.
+A release from v2.1.0 on also attaches the desktop builds. The `desktop-package` workflow runs on the tag. Its job
+`release-files` puts every file in one artifact: `vesper-desktop-windows-x64.zip`, `vesper-desktop-windows-x64-setup.exe`,
+`vesper-desktop-linux-x64.tar.gz`, `vesper-desktop-linux-x64.AppImage`, `SHA256SUMS`, a `.minisig` signature for each
+build, and the updater's manifest `vesper-desktop.json` with its signature `vesper-desktop.json.minisig`
+(`desktop/scripts/release-manifest.sh`). It signs with the `DESKTOP_MINISIGN_KEY` Actions secret and checks each
+signature against `desktop/package/minisign.pub`, the key built into the app; a tag that is not the desktop version, or
+a missing secret, fails the job. Its last job, `publish`, attaches all of them to the release, so create the release
+(step 4) before the workflow ends, or re-run `publish` after. Keep `SHA256SUMS`: apps before v2.4.0 update only from a
+release that has it. From v2.4.0 the app reads only the signed manifest (`desktop/src/update.rs`). Never edit these
+files by hand. Keep the names: Settings > Desktop app links to `releases/latest/download/<name>`
+(`web/src/lib/desktop.ts`), and the updater looks for them. A release without the manifest is not offered to the
+desktop app.
+
+The release key: minisign, Ed25519, made 2026-11-28 with `minisign -G -W` (no password; the secret is its protection).
+To replace it, make a new pair, set the secret with `gh secret set DESKTOP_MINISIGN_KEY < <secret key file>`, put the
+public half in `desktop/package/minisign.pub`, sign the fixture again
+(`desktop/scripts/release-manifest.sh` over the four `test build <name>` files, see the test in `update.rs`), then shred
+the secret key file. Apps with the old key do not take a release signed with the new one: they need one release signed
+with the old key that carries the new key first, or a manual download.
 
 Each release with a change people can see adds an entry to `web/src/lib/release-notes.ts` in its release pull request: the version and one short line per change, written for the people who use Vesper (no wire, migration or code detail). The "What's new" popup shows those lines once, on the first load after the update. A release without an entry shows no popup.
 

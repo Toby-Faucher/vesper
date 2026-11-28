@@ -1,9 +1,9 @@
 name: desktop-package
 # Builds of the desktop client people can download, kept as workflow artifacts for 30 days: Windows (a zip and an
-# installer) and Linux (a tarball with install.sh, and an AppImage). The last job puts them together with SHA256SUMS,
-# which the app's updater checks a download against. Runs on pushes to the v2 branch, on release and desktop tags, or
-# by hand. A release attaches its tag's `vesper-desktop-release-<commit>` files to the GitHub release by hand
-# (docs/versions.md).
+# installer) and Linux (a tarball with install.sh, and an AppImage). `release-files` puts them together with
+# SHA256SUMS, a minisign signature for each, and the updater's signed manifest vesper-desktop.json
+# (desktop/scripts/release-manifest.sh, desktop/src/update.rs). On a `v*` tag, `publish` attaches them all to the
+# tag's GitHub release. Runs on pushes to the v2 branch, on release and desktop tags, or by hand.
 on:
   push:
     branches: [v2/desktop]
@@ -133,12 +133,14 @@ jobs:
             dist/vesper-desktop-linux-x64.AppImage
           retention-days: 30
 
-  # Every file a release attaches, and SHA256SUMS over them (the updater needs it, see desktop/src/update.rs).
+  # Every file a release attaches: the builds, SHA256SUMS (what apps before v2.4.0 update from), a minisign signature
+  # for each build, and the signed manifest the updater reads (desktop/src/update.rs).
   release-files:
     needs: [windows, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: vesper-desktop-*-x64-${{ github.sha }}
@@ -149,8 +151,57 @@ jobs:
           sha256sum vesper-desktop-* > SHA256SUMS
           cat SHA256SUMS
           test "$(wc -l < SHA256SUMS)" -eq 4 # the four builds; SHA256SUMS itself makes the fifth file
+      # The secret key never leaves this step: written with mode 600 to the runner's temp folder and removed after.
+      # A `v*` tag must be signed; a branch build without the secret is left unsigned with a warning.
+      - name: Sign
+        env:
+          MINISIGN_KEY: ${{ secrets.DESKTOP_MINISIGN_KEY }}
+        run: |
+          version=$(grep -m1 '^version = ' desktop/Cargo.toml | cut -d'"' -f2)
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME is not desktop/Cargo.toml's version $version"
+            exit 1
+          fi
+          if [ -z "$MINISIGN_KEY" ]; then
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::the DESKTOP_MINISIGN_KEY secret is not set: a release must be signed"
+              exit 1
+            fi
+            echo "::warning::DESKTOP_MINISIGN_KEY is not set: these builds are not signed"
+            exit 0
+          fi
+          command -v minisign || (sudo apt-get update && sudo apt-get install -y minisign)
+          key="$RUNNER_TEMP/minisign.key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$MINISIGN_KEY" > "$key")
+          desktop/scripts/release-manifest.sh release "$version" "$key"
+          ls -la release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vesper-desktop-release-${{ github.sha }}
           path: release
           retention-days: 30
+
+  # On a `v*` tag: attaches every file to the tag's GitHub release, which must exist (docs/versions.md, "How a
+  # release is cut", step 4). Once the release is published the updater offers it.
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release-files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vesper-desktop-release-${{ github.sha }}
+          path: release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f release/vesper-desktop.json && test -f release/vesper-desktop.json.minisig
+          if ! gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" > /dev/null; then
+            echo "::error::no release $GITHUB_REF_NAME yet: run gh release create $GITHUB_REF_NAME --generate-notes, then re-run this job"
+            exit 1
+          fi
+          gh release upload "$GITHUB_REF_NAME" release/* --clobber -R "$GITHUB_REPOSITORY"

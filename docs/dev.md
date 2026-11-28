@@ -120,7 +120,7 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
 - Builds to try: the `desktop-package` workflow uploads `vesper-desktop-windows-x64-<commit>` (the zip with `Vesper.exe` and
   the per-user installer made with Inno Setup from `desktop/package/windows/vesper.iss`), `vesper-desktop-linux-x64-<commit>`
   (the tarball with `install.sh`, and an AppImage, built on Ubuntu 24.04, glibc 2.39 or newer) and
-  `vesper-desktop-release-<commit>` (all of them with `SHA256SUMS`) for every push to `v2/desktop`. Download them from the
+  `vesper-desktop-release-<commit>` (all of them with `SHA256SUMS`, and signed when the secret is there) for every push to `v2/desktop`. Download them from the
   workflow run's Artifacts. `desktop/package/README.txt` and `README-linux.txt` are what each package's README says.
   The tests start a real `vesper-server` in process (a path dev-dependency, so the first build compiles the server too) on a free
   loopback port over plain http, and draw the views in GPUI's headless test window. No display, keyring or network is needed.
@@ -131,7 +131,11 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   with the files in a temp folder.
 - The app icon: `desktop/package/icons/<size>.png` and `desktop/package/windows/vesper.ico` are made from
   `web/public/icon-512.png`. Make them again if that changes. On Windows `desktop/build.rs` puts the `.ico` into the exe.
-- Updates: a release build checks GitHub's latest release (`desktop/src/update.rs`); debug builds never do.
+- Updates: a release build fetches the latest release's signed manifest (`desktop/src/update.rs`, how it works is at the
+  top of that file); debug builds never do. The release key's public half is `desktop/package/minisign.pub`; the secret
+  half is only the `DESKTOP_MINISIGN_KEY` Actions secret. `desktop/tests/update.rs` runs the check, download, install and
+  rollback against a fake release server with a key made in the test. A package that its own manager updates (a distro
+  package, AUR) builds with `VESPER_UPDATES=notify` ([env.md](env.md#build-and-tooling)).
 - `vesper://` links: `vesper://room/<id>` and `vesper://invite/<code>?server=<address>`. To try one with a debug build, run
   `cargo run -- 'vesper://room/1'` while another debug build runs: it hands the link over and exits.
 - Files from chat: Save opens the system's save dialog in the Downloads folder. Open (images, audio and video only) downloads

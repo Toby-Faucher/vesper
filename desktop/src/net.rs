@@ -132,10 +132,12 @@ pub enum Cmd {
     OpenDm(String),
     /// Offline: try the socket now, not at the end of the wait.
     RetryNow,
-    /// Ask GitHub for a newer release (`update.rs`); `Event::UpdateOffered` if there is one, else nothing.
+    /// Fetch the signed manifest of the latest release (`update.rs`): `Event::UpdateChecked`.
     CheckUpdate,
-    /// Download, check and swap in the offer: `Event::UpdateInstalled` or `Event::UpdateFailed`.
-    InstallUpdate(crate::update::Offer),
+    /// Download and check the offer's build into the update folder: `Event::UpdateDownloaded`.
+    DownloadUpdate(crate::update::Offer),
+    /// Check the waiting build again and swap it in: `Event::UpdateInstalled` or `Event::UpdateFailed`.
+    InstallUpdate(crate::update::Staged),
     /// Any other JSON route (the Settings and admin pages). The answer comes back as `Event::Http` with `tag`.
     Http {
         tag: String,
@@ -277,9 +279,14 @@ pub enum Event {
     },
     /// From the mic test started with `Cmd::MicTest`: `Level` or `Failed`.
     MicTest(VoiceEvent),
-    UpdateOffered(crate::update::Offer),
-    /// The new build is in place: start it and quit.
-    UpdateInstalled(PathBuf),
+    /// A newer release, `None` when there is none, or why the check failed.
+    UpdateChecked(Result<Option<crate::update::Offer>, String>),
+    UpdateDownloaded(Result<crate::update::Staged, String>),
+    /// The new build is in place: start the watcher, which starts it, and quit.
+    UpdateInstalled {
+        target: PathBuf,
+        version: String,
+    },
     UpdateFailed(String),
     /// From the call started with `VoiceCmd::Start { call, .. }`.
     Voice {
@@ -1054,18 +1061,61 @@ impl Net {
             Cmd::CheckUpdate => {
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
-                    if let Some(o) = crate::update::check().await {
-                        let _ = tx.send(Event::UpdateOffered(o));
+                    use crate::update as u;
+                    let target = u::target();
+                    let replace = u::can_replace(target.as_deref(), |k| std::env::var_os(k));
+                    let platform = u::platform(std::env::var_os("APPIMAGE").is_some());
+                    let bad = u::bad_versions(&u::dir());
+                    let r = u::check(
+                        &u::Source::release(),
+                        vesper_protocol::VERSION,
+                        platform,
+                        replace,
+                        &bad,
+                    )
+                    .await
+                    .map_err(|e| e.to_string());
+                    if let Err(e) = &r {
+                        log::warn!("update check: {e}");
                     }
+                    let _ = tx.send(Event::UpdateChecked(r));
                 });
             }
-            Cmd::InstallUpdate(o) => {
+            Cmd::DownloadUpdate(o) => {
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
-                    let _ = tx.send(match crate::update::install(o).await {
-                        Ok(path) => Event::UpdateInstalled(path),
-                        Err(e) => Event::UpdateFailed(e),
-                    });
+                    use crate::update as u;
+                    let r = u::download(&u::Source::release(), o, &u::dir())
+                        .await
+                        .map_err(|e| e.to_string());
+                    if let Err(e) = &r {
+                        log::warn!("update download: {e}");
+                    }
+                    let _ = tx.send(Event::UpdateDownloaded(r));
+                });
+            }
+            Cmd::InstallUpdate(s) => {
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let done = tokio::task::spawn_blocking(move || {
+                        let target =
+                            crate::update::target().ok_or("Vesper could not find its own file.")?;
+                        crate::update::install(&s, &target, crate::update::KEY)?;
+                        Ok::<_, String>(Event::UpdateInstalled {
+                            target,
+                            version: s.offer.version.clone(),
+                        })
+                    })
+                    .await;
+                    let ev = match done {
+                        Ok(Ok(ev)) => ev,
+                        Ok(Err(e)) => Event::UpdateFailed(e),
+                        Err(_) => Event::UpdateFailed("The update could not be installed.".into()),
+                    };
+                    if let Event::UpdateFailed(e) = &ev {
+                        log::warn!("update install: {e}");
+                    }
+                    let _ = tx.send(ev);
                 });
             }
             Cmd::RetryNow => {
