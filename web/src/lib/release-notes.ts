@@ -16,6 +16,18 @@ export function whatsNew(seen: string | null, current: string, notes: readonly N
 
 export const RELEASE_NOTES: readonly Note[] = [
   {
+    version: '2.4.0',
+    items: [
+      'Screen share asks what you share: Sharp for text and code, Smooth for video.',
+      'Calls come back faster after a network change, with no leave or join.',
+      'Moderators can mute someone for 15 minutes or an hour.',
+      'Talk while muted and Vesper tells you.',
+      'Desktop: updates are signed and download in the background.',
+      'Desktop: other apps can get quieter while people talk.',
+      'Icons take the colour of their meaning; a restricted room shows a lock.',
+    ],
+  },
+  {
     version: '2.3.2',
     items: [
       'Calls ride out a short network drop: nobody leaves and voice keeps going.',
