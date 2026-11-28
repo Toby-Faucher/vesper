@@ -595,11 +595,12 @@ const MARKER_MS = 3000;
 let cutAt = 0; // when the server last cut my share
 let before: Mine | null | undefined; // my share before my last share_start (null: it started one), for a refusal
 
-/** The bitrate to send: the setting, or the suggestion when none is set, never above the browser's ceiling for this size. */
-function shareKbps(code: NonNullable<typeof stack>, kbps: number | null, track: MediaStreamTrack): number {
+/** The bitrate to send: the setting, or the preset's when none is set, never above the browser's ceiling for the size sent. */
+function shareKbps(code: NonNullable<typeof stack>, s: ShareSettings, track: MediaStreamTrack): number {
   const { width = 0, height = 0 } = track.getSettings();
-  const ceiling = code.ceilingKbps(code.engineOf(navigator.userAgent), width, height);
-  return Math.min(kbps ?? code.suggestKbps(null, ceiling), ceiling);
+  const { w, h } = code.fitted(width, height, s.size);
+  const ceiling = code.ceilingKbps(code.engineOf(navigator.userAgent), w, h);
+  return Math.min(s.kbps ?? code.suggestKbps(null, ceiling, code.presetKbps(s.prefer, s.fps)), ceiling);
 }
 function applyMine(): Promise<unknown> {
   const m = shares.mine;
@@ -667,7 +668,7 @@ export async function startShare(s: ShareSettings): Promise<void> {
     if (!track) return;
     if (video !== sender || shares.mine) return void track.stop(); // the call ended, or another start won, during the picker
     const t = track;
-    shares.mine = { track: t, fps: s.fps, kbps: shareKbps(code, s.kbps, t), prefer: s.prefer, watchers: 0 };
+    shares.mine = { track: t, fps: s.fps, kbps: shareKbps(code, s, t), prefer: s.prefer, size: s.size, watchers: 0 };
     t.addEventListener('ended', () => shares.mine?.track === t && stopShare()); // the browser's own Stop sharing
     await code.applyShare(sender, shares.mine, false);
     await sender.replaceTrack(t);
@@ -689,7 +690,7 @@ export async function updateShare(s: ShareSettings): Promise<void> {
   const m = shares.mine;
   if (!m) return;
   if (s.fps !== m.fps) void m.track.applyConstraints({ frameRate: s.fps }).catch(() => {});
-  shares.mine = { ...m, fps: s.fps, kbps: shareKbps(stack!, s.kbps, m.track), prefer: s.prefer };
+  shares.mine = { ...m, fps: s.fps, kbps: shareKbps(stack!, s, m.track), prefer: s.prefer, size: s.size };
   before = m;
   session.sig?.send({ type: 'share_start', fps: s.fps, bitrate_kbps: shares.mine.kbps });
   await applyMine();

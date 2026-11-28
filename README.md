@@ -25,7 +25,7 @@ It exists because the other Discord replacements sound bad. Discord's edge is it
 | **Clean mic** | DeepFilterNet3 in an AudioWorklet and a Worker. If it fails to load or falls behind, the call keeps going on the browser's own suppression and the UI says so. |
 | **Your bitrate** | Pick 32 to 510 kbps per person. Opus at 48 kHz, in-band FEC on, optional DTX. |
 | **Voice controls** | Mute, deafen, per-person volume up to 400 %, a speaking ring, push to talk, a mic test with a level meter. |
-| **Screen share** | In group rooms. 30 or 60 fps at a bitrate you pick, with an upload test. A panel with Grid, Focus and Dock layouts. A share only sends while someone watches it. |
+| **Screen share** | In group rooms. Sharp for text (up to 1440p, 15 fps) or Smooth for video and games (up to 1080p, 60 fps), each with its frame rate, size and bitrate open to change, and an upload test. A panel with Grid, Focus and Dock layouts. A share only sends while someone watches it. |
 | **Text chat** | Rooms with markdown, replies, reactions, pins, file uploads, search and mentions. Web Push for mentions and for voice starting. |
 | **Direct messages** | A locked two-person chat. Only its two members can see it, and a voice join rings the other person. |
 | **A Rust SFU** | One UDP port carries all audio and video. The server forwards each person's Opus stream and each VP8 share and never decodes them. |

@@ -1,12 +1,12 @@
 //! Sharing my screen from the call bar, as the web's `CallBar.svelte`, `ShareCard.svelte` and `ShareDialog.svelte`:
-//! the Share screen button (group rooms only), its dialog (frame rate, bitrate, what to keep when the connection
-//! struggles), and while sharing the card with the figures sent, the settings and Stop.
+//! the Share screen button (group rooms only), its dialog (Sharp or Smooth, then the frame rate, size and bitrate they
+//! set, each of which can be changed), and while sharing the card with the figures sent, the settings and Stop.
 //!
 //! On Windows and X11 the dialog also lists the screens and windows to share (the browser's own picker does that on
 //! the web, the system's on Wayland). The last choice is kept until the app quits.
 //!
-//! Not here: the web's upload measurement and "Check your speed" link (the bitrate starts at the web's unmeasured
-//! suggestion, 8 Mbps), the Firefox ceiling note, and the card's live preview of the screen.
+//! Not here: the web's upload measurement and "Check your speed" link (the bitrate starts at the preset's, the web's
+//! unmeasured suggestion), the Firefox ceiling note, and the card's live preview of the screen.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -20,19 +20,33 @@ use super::Vesper;
 use super::c::{self, Ellipsis, IconButton};
 use super::theme::{TEXT_XS, TextStepExt, tokens};
 use crate::model::{Model, Phase};
-use crate::settings::{MAX_KBPS, MIN_KBPS, SUGGEST_KBPS};
+use crate::settings::{MAX_KBPS, MIN_KBPS};
 use crate::voice::capture::{self, Choice, Source};
+use crate::voice::share::{FPS, Size, preset, preset_kbps};
 
 /// The open share dialog: the choices so far. `edit`: the running share's settings, else a new share.
 pub struct Dialog {
     edit: bool,
-    fps: u8,
-    sharp: bool,
-    kbps: Entity<SliderState>,
+    pub(super) fps: u8,
+    pub(super) sharp: bool,
+    pub(super) size: Size,
+    pub(super) kbps: Entity<SliderState>,
+    /// The bitrate is the person's own (saved, or the slider moved), else it follows the preset.
+    own: bool,
     /// The screens and windows to choose from (none under Wayland, where the system asks), and the one chosen.
     pub(super) sources: Vec<Choice>,
     pub(super) pick: Option<Source>,
     _sub: Subscription,
+}
+
+impl Dialog {
+    /// A changed preset or frame rate: the bitrate follows unless it is the person's own.
+    fn follow(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
+        if !self.own {
+            let kbps = preset_kbps(self.sharp, self.fps) as f32;
+            self.kbps.update(cx, |s, cx| s.set_value(kbps, window, cx));
+        }
+    }
 }
 
 /// The line chosen when the dialog opens: the last choice while it is still there, else the first (the primary
@@ -66,14 +80,14 @@ impl Vesper {
     /// Opens the dialog: for a new share with the last choice, or for the running one with its settings.
     pub(super) fn open_share(&mut self, cx: &mut Context<Self>) {
         let s = &self.model.settings;
-        let (edit, fps, kbps, sharp) = match self.model.call.mine {
-            Some(m) => (true, m.fps, m.kbps, m.sharp),
-            None => (
-                false,
-                if s.share_fps == 30 { 30 } else { 60 },
-                s.share_kbps.unwrap_or(SUGGEST_KBPS),
-                s.share_sharp,
-            ),
+        let own = s.share_kbps.is_some();
+        let (edit, fps, kbps, sharp, size) = match self.model.call.mine {
+            Some(m) => (true, m.fps, m.kbps, m.sharp, m.size),
+            None => {
+                let fps = u8::try_from(s.share_fps).unwrap_or(preset(s.share_sharp).0);
+                let kbps = s.share_kbps.unwrap_or(preset_kbps(s.share_sharp, fps));
+                (false, fps, kbps, s.share_sharp, s.share_size)
+            }
         };
         let kbps = cx.new(|_| {
             SliderState::new()
@@ -82,14 +96,22 @@ impl Vesper {
                 .step(500.)
                 .default_value(kbps as f32)
         });
-        let sub = cx.subscribe(&kbps, |_, _, _: &SliderEvent, cx| cx.notify());
+        // Only a drag emits: `set_value` (a preset's bitrate) does not.
+        let sub = cx.subscribe(&kbps, |this, _, _: &SliderEvent, cx| {
+            if let Some(d) = this.send.as_mut() {
+                d.own = true;
+            }
+            cx.notify();
+        });
         let sources = if edit { vec![] } else { capture::sources() };
         let pick = first_pick(&sources, self.share_source);
         self.send = Some(Dialog {
             edit,
             fps,
             sharp,
+            size,
             kbps,
+            own,
             sources,
             pick,
             _sub: sub,
@@ -108,15 +130,17 @@ impl Vesper {
         let Some(d) = self.send.take() else { return };
         self.page.select = None;
         let kbps = (d.kbps.read(cx).value().start().round() as u32).clamp(MIN_KBPS, MAX_KBPS);
-        let (fps, sharp, pick) = (d.fps, d.sharp, d.pick);
+        let (fps, sharp, size, pick) = (d.fps, d.sharp, d.size, d.pick);
+        let saved = d.own.then_some(kbps);
         self.share_source = pick.or(self.share_source);
         self.change_settings(
             |s| {
-                (s.share_fps, s.share_kbps, s.share_sharp) = (u32::from(fps), Some(kbps), sharp);
+                (s.share_fps, s.share_kbps) = (u32::from(fps), saved);
+                (s.share_sharp, s.share_size) = (sharp, size);
             },
             cx,
         );
-        self.act(|m| m.share(fps, kbps, sharp, pick), cx);
+        self.act(|m| m.share(fps, kbps, (sharp, size), pick), cx);
     }
 
     /// The call bar's share control: the button, or my running share's card.
@@ -181,31 +205,53 @@ impl Vesper {
     /// The share dialog, over the whole window.
     pub(super) fn share_dialog(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let d = self.send.as_ref()?;
-        let (edit, fps, sharp, slider) = (d.edit, d.fps, d.sharp, d.kbps.clone());
+        let (edit, fps, sharp, size, slider) = (d.edit, d.fps, d.sharp, d.size, d.kbps.clone());
         let (sources, pick) = (d.sources.clone(), d.pick);
         let kbps = slider.read(cx).value().start();
         let mbps: SharedString = format!("{} Mbps", (kbps / 100.).round() / 10.).into();
-        let fps_select = self.select(
-            "share-fps",
-            vec!["30 fps".into(), "60 fps".into()],
-            Some(usize::from(fps == 60)),
-            400.,
-            cx,
-            |this, i, _, _| {
-                if let Some(d) = this.send.as_mut() {
-                    d.fps = if i == 0 { 30 } else { 60 };
-                }
-            },
-        );
         let prefer = self.select(
             "share-prefer",
-            vec!["Keep text sharp".into(), "Keep motion smooth".into()],
+            vec![
+                "Text, code or slides: sharp".into(),
+                "Video or games: smooth".into(),
+            ],
             Some(usize::from(!sharp)),
             400.,
             cx,
-            |this, i, _, _| {
+            |this, i, window, cx| {
                 if let Some(d) = this.send.as_mut() {
                     d.sharp = i == 0;
+                    (d.fps, d.size) = preset(d.sharp);
+                    d.follow(window, cx);
+                }
+            },
+        );
+        let fps_select = self.select(
+            "share-fps",
+            FPS.iter().map(|f| format!("{f} fps").into()).collect(),
+            FPS.iter().position(|&f| f == fps),
+            200.,
+            cx,
+            |this, i, window, cx| {
+                if let Some(d) = this.send.as_mut() {
+                    d.fps = FPS[i];
+                    d.follow(window, cx);
+                }
+            },
+        );
+        let size_select = self.select(
+            "share-size",
+            vec![
+                "Up to 1080p".into(),
+                "Up to 1440p".into(),
+                "The screen's own size".into(),
+            ],
+            Size::ALL.iter().position(|&s| s == size),
+            200.,
+            cx,
+            |this, i, _, _| {
+                if let Some(d) = this.send.as_mut() {
+                    d.size = Size::ALL[i];
                 }
             },
         );
@@ -247,7 +293,22 @@ impl Vesper {
             .flex_col()
             .gap(px(16.))
             .children(picker)
-            .child(c::Field::new("Frame rate").child(fps_select))
+            .child(c::Field::new("What are you sharing?").child(prefer))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(c::Field::new("Frame rate").child(fps_select)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(c::Field::new("Size").child(size_select)),
+                    ),
+            )
             .child(
                 c::Field::new("Bitrate").value(mbps).child(
                     div()
@@ -255,7 +316,6 @@ impl Vesper {
                         .child(c::range(&slider, cx)),
                 ),
             )
-            .child(c::Field::new("When the connection struggles").child(prefer))
             .when(!edit && sources.is_empty(), |d| {
                 d.child(
                     div()

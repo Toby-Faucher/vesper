@@ -17,16 +17,18 @@ describe('ceilingKbps', () => {
 });
 
 describe('suggestKbps', () => {
-  it('is half the upload, rounded to 500, within the limits', () => {
-    expect(suggestKbps(20_000, 30_000)).toBe(10_000);
-    expect(suggestKbps(500_000, 5_000)).toBe(5_000);
-    expect(suggestKbps(500_000, 30_000)).toBe(10_000); // four 10 Mbps shares fit the room cap
-    expect(suggestKbps(700, 30_000)).toBe(500);
-    expect(suggestKbps(9_300, 30_000)).toBe(4_500);
+  it('is half the upload, rounded to 500, within the preset and the limits', () => {
+    expect(suggestKbps(20_000, 30_000, 8_000)).toBe(8_000);
+    expect(suggestKbps(500_000, 5_000, 8_000)).toBe(5_000);
+    expect(suggestKbps(500_000, 30_000, 30_000)).toBe(10_000); // four 10 Mbps shares fit the room cap
+    expect(suggestKbps(700, 30_000, 8_000)).toBe(500);
+    expect(suggestKbps(9_300, 30_000, 8_000)).toBe(4_500);
+    expect(suggestKbps(9_300, 30_000, 4_000)).toBe(4_000);
   });
-  it('falls back to 8 Mbps under the ceiling when unmeasured', () => {
-    expect(suggestKbps(null, 30_000)).toBe(8_000);
-    expect(suggestKbps(null, 5_000)).toBe(5_000);
+  it('is the preset under the ceiling when unmeasured', () => {
+    expect(suggestKbps(null, 30_000, 8_000)).toBe(8_000);
+    expect(suggestKbps(null, 30_000, 4_000)).toBe(4_000);
+    expect(suggestKbps(null, 5_000, 8_000)).toBe(5_000);
   });
 });
 

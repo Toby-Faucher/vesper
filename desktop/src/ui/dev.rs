@@ -568,7 +568,7 @@ impl Vesper {
                     && self.model.call.connected =>
             {
                 self.dev.shared = true;
-                self.act(|m| m.share(60, 8_000, true, None), cx);
+                self.act(|m| m.share(60, 8_000, (true, share::Size::P1440), None), cx);
             }
             Step::Voice
                 if self.model.call.phase == Phase::Joined

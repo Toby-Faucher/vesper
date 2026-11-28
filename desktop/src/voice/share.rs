@@ -13,6 +13,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 /// One captured picture: `height` rows of `stride` bytes, each pixel `bpp` bytes with red, green and blue at `rgb`.
 pub struct Shot {
     pub width: u32,
@@ -36,21 +38,66 @@ pub type OpenScreen = Box<dyn FnOnce(u32) -> Result<Box<dyn Screen>, String> + S
 /// How my share is sent, from the model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShareSetup {
-    /// 30 or 60.
+    /// 5, 15, 30 or 60.
     pub fps: u32,
     pub kbps: u32,
-    /// Keep text sharp (up to 1080p) rather than motion smooth (up to 720p, cheaper to encode).
-    pub sharp: bool,
+    /// The most a picture is sent at; a bigger screen is scaled down.
+    pub size: Size,
     /// Someone watches: encode and send. Otherwise the encoder is off.
     pub active: bool,
     /// What to share, chosen in the share dialog; none for the system's picker or the primary monitor.
     pub source: Option<super::capture::Source>,
 }
 
-/// The most pixels sent: 1080p for sharp text, 720p for smooth motion. A bigger screen is scaled down to fit.
-/// share_bench on an i7-12700: a 1080p frame from a 4K screen takes about 8 ms in all, so 60 fps has room.
-pub const SHARP_PIXELS: u32 = 1920 * 1080;
-pub const SMOOTH_PIXELS: u32 = 1280 * 720;
+/// What Sharp and Smooth mean, as the web's `web/src/lib/share/presets.ts` (ADR 0013): Sharp is text, code and
+/// slides, up to 1440p at 15 fps in 4 Mbps; Smooth is video and games, up to 1080p at 60 fps in 8 Mbps (5 Mbps at
+/// 30 fps or less). The frame rate, size and bitrate can each be changed in the share dialog.
+pub const FPS: [u8; 4] = [5, 15, 30, 60];
+
+/// The most a picture is sent at, in pixels of any shape: up to 1080p or 1440p, or the screen's own size. Saved by
+/// the web's names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Size {
+    #[serde(rename = "1080")]
+    P1080,
+    #[default]
+    #[serde(rename = "1440")]
+    P1440,
+    #[serde(rename = "full")]
+    Full,
+}
+
+impl Size {
+    pub const ALL: [Size; 3] = [Size::P1080, Size::P1440, Size::Full];
+
+    /// The most pixels sent; none for the screen's own size.
+    pub fn pixels(self) -> Option<u32> {
+        match self {
+            Size::P1080 => Some(1920 * 1080),
+            Size::P1440 => Some(2560 * 1440),
+            Size::Full => None,
+        }
+    }
+}
+
+/// A preset's frame rate and size.
+pub fn preset(sharp: bool) -> (u8, Size) {
+    if sharp {
+        (15, Size::P1440)
+    } else {
+        (60, Size::P1080)
+    }
+}
+
+/// The bitrate a preset starts at (kbps): Sharp about LiveKit's 1080p15 (2.5 Mbps) scaled to 1440p, Smooth LiveKit's
+/// 1080p30 (5 Mbps), 8 Mbps at 60 fps. The web's `presetKbps`.
+pub fn preset_kbps(sharp: bool, fps: u8) -> u32 {
+    match (sharp, fps) {
+        (true, _) => 4_000,
+        (false, f) if f > 30 => 8_000,
+        _ => 5_000,
+    }
+}
 
 /// From the share's threads to the engine.
 #[derive(Debug, PartialEq)]
@@ -213,7 +260,7 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         let now = Instant::now();
         due = now + Duration::from_secs(1) / setup.fps.max(1);
         fresh = false;
-        let (w, h) = fit(shot.width, shot.height, setup.sharp);
+        let (w, h) = fit(shot.width, shot.height, setup.size);
         let i420 = to_i420(shot, w, h);
         // A new size or bitrate starts a new encoder (libvpx through vpx-rs cannot change its bitrate), so the
         // share dialog's change costs one keyframe.
@@ -311,12 +358,13 @@ impl Vp8 {
     }
 }
 
-/// The size to send `w` x `h` at: as it is up to the preference's pixels, else scaled down to fit. Always even, as
-/// I420 wants: an odd edge is cropped.
-pub fn fit(w: u32, h: u32, sharp: bool) -> (u32, u32) {
-    let most = if sharp { SHARP_PIXELS } else { SMOOTH_PIXELS };
+/// The size to send `w` x `h` at: as it is up to the size's pixels, else scaled down to fit. Always even, as I420
+/// wants: an odd edge is cropped.
+pub fn fit(w: u32, h: u32, size: Size) -> (u32, u32) {
     let px = u64::from(w) * u64::from(h);
-    let k = (f64::from(most) / px.max(1) as f64).sqrt().min(1.);
+    let k = size.pixels().map_or(1., |most| {
+        (f64::from(most) / px.max(1) as f64).sqrt().min(1.)
+    });
     let even = |n: u32| ((f64::from(n) * k) as u32 & !1).max(2);
     (even(w), even(h))
 }
@@ -480,13 +528,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn big_screens_are_scaled_to_the_preference() {
-        assert_eq!(fit(1920, 1080, true), (1920, 1080));
-        assert_eq!(fit(1280, 720, false), (1280, 720));
-        let (w, h) = fit(2560, 1440, true);
-        assert!(w * h <= SHARP_PIXELS && w % 2 == 0 && h % 2 == 0, "{w}x{h}");
-        assert!((f64::from(w) / f64::from(h) - 16. / 9.).abs() < 0.01);
-        assert_eq!(fit(1920, 1080, false), (1280, 720));
+    fn big_screens_are_scaled_to_the_size() {
+        assert_eq!(fit(1920, 1080, Size::P1080), (1920, 1080));
+        assert_eq!(fit(1280, 720, Size::P1440), (1280, 720));
+        assert_eq!(fit(2560, 1440, Size::P1440), (2560, 1440));
+        assert_eq!(fit(3840, 2160, Size::P1440), (2560, 1440));
+        assert_eq!(fit(3840, 2160, Size::P1080), (1920, 1080));
+        assert_eq!(fit(3840, 2160, Size::Full), (3840, 2160));
+        assert_eq!(fit(1440, 2560, Size::P1080), (1080, 1920), "portrait");
+        let (w, h) = fit(3440, 1440, Size::P1440);
+        assert!(w * h <= 2560 * 1440 && w % 2 == 0 && h % 2 == 0, "{w}x{h}");
+        assert!((f64::from(w) / f64::from(h) - 3440. / 1440.).abs() < 0.01);
+    }
+
+    #[test]
+    fn presets_match_the_web() {
+        // web/src/lib/share/presets.test.ts
+        assert_eq!(
+            (preset(true), preset(false)),
+            ((15, Size::P1440), (60, Size::P1080))
+        );
+        assert_eq!(
+            (preset_kbps(true, 15), preset_kbps(true, 60)),
+            (4_000, 4_000)
+        );
+        let smooth: Vec<_> = [60, 30, 15].map(|f| preset_kbps(false, f)).into();
+        assert_eq!(smooth, [8_000, 5_000, 5_000]);
+        let names: Vec<_> = Size::ALL
+            .iter()
+            .map(|s| serde_json::to_string(s).unwrap())
+            .collect();
+        assert_eq!(names, [r#""1080""#, r#""1440""#, r#""full""#]);
     }
 
     #[test]
@@ -537,7 +609,7 @@ mod tests {
                 rgb,
                 data,
             };
-            assert_eq!(fit(w, h, true), (32, 16), "an odd edge is cropped");
+            assert_eq!(fit(w, h, Size::P1440), (32, 16), "an odd edge is cropped");
             for (tw, th) in [(32, 16), (16, 8)] {
                 let i420 = to_i420(&shot, tw, th);
                 let (n, c) = ((tw * th) as usize, (tw * th / 4) as usize);
@@ -562,7 +634,7 @@ mod tests {
         let mut setup = ShareSetup {
             fps: 30,
             kbps: 500,
-            sharp: true,
+            size: Size::P1440,
             active: false,
             source: None,
         };
@@ -602,7 +674,7 @@ mod tests {
         let setup = ShareSetup {
             fps: 30,
             kbps: 500,
-            sharp: true,
+            size: Size::P1440,
             active: true,
             source: None,
         };
@@ -613,8 +685,49 @@ mod tests {
         );
     }
 
-    /// Where a share's time goes, on a real picture (web/e2e/parity/image-viewer-side.png, from
-    /// `desktop/scripts/parity.sh image-viewer`). `cargo test --release --lib -- --ignored share_bench --nocapture`.
+    /// A page of text, as code in an editor: dark strokes in words on a light background, `w` x `h` RGBA.
+    fn text_page(w: usize, h: usize) -> image::RgbaImage {
+        let mut img =
+            image::RgbaImage::from_pixel(w as u32, h as u32, image::Rgba([250, 250, 248, 255]));
+        let hash =
+            |a: usize, b: usize| (a.wrapping_mul(2_654_435_761) ^ b.wrapping_mul(40_503)) % 997;
+        for line in 0..h / 18 {
+            let (y0, indent) = (line * 18 + 4, (hash(line, 1) % 5) * 24);
+            let mut x = 8 + indent;
+            for word in 0..(hash(line, 2) % 14) {
+                let len = 2 + hash(line, word) % 9;
+                for ch in 0..len {
+                    // A glyph: 7 x 11 strokes chosen by the hash.
+                    for gy in 0..11 {
+                        for gx in 0..7 {
+                            if hash(line * 131 + word * 17 + ch, gy * 7 + gx) % 3 == 0 && x + gx < w
+                            {
+                                let c = if word % 3 == 0 {
+                                    [30, 60, 160, 255]
+                                } else {
+                                    [20, 20, 20, 255]
+                                };
+                                img.put_pixel(
+                                    (x + gx) as u32,
+                                    (y0 + gy).min(h - 1) as u32,
+                                    image::Rgba(c),
+                                );
+                            }
+                        }
+                    }
+                    x += 8;
+                }
+                x += 8;
+            }
+        }
+        img
+    }
+
+    /// Each preset on 1080p, 1440p and 4K screens: the size sent, the time a frame takes (convert and scale, then
+    /// encode), the most frames a second one core keeps up with, the bitrate libvpx really sent at the preset's
+    /// frame rate, and the quality. The picture is web/e2e/parity/image-viewer-side.png (`desktop/scripts/parity.sh
+    /// image-viewer`) when it is there, else a page of made-up text. Run:
+    /// `cargo test --release --lib -- --ignored share_bench --nocapture --test-threads 1`.
     #[test]
     #[ignore]
     fn share_bench() {
@@ -622,24 +735,31 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../web/e2e/parity/image-viewer-side.png"
         );
-        let src = image::open(png)
-            .expect("run desktop/scripts/parity.sh image-viewer first")
-            .to_rgba8();
+        let src = match image::open(png) {
+            Ok(i) => i.to_rgba8(),
+            Err(_) => {
+                println!("BENCH no {png}: a page of made-up text");
+                text_page(1920, 2400)
+            }
+        };
         let (iw, ih) = (src.width() as usize, src.height() as usize);
         for (sw, sh) in [(1920u32, 1080u32), (2560, 1440), (3840, 2160)] {
-            for sharp in [true, false] {
-                // Scrolling 8 px a frame, or still but for a blinking block; and a scroll on a tight budget.
-                for (motion, step, kbps) in [
-                    ("scroll", 8usize, 8_000),
-                    ("still", 0, 8_000),
-                    ("scroll", 8, 2_000),
-                ] {
-                    let (w, h) = fit(sw, sh, sharp);
+            for (name, sharp, fps) in [
+                ("sharp", true, 15u8),
+                ("smooth", false, 60),
+                ("smooth", false, 30),
+            ] {
+                let (size, kbps) = (preset(sharp).1, preset_kbps(sharp, fps));
+                // Scrolling 8 px a frame, or still but for a blinking block.
+                for (motion, step) in [("scroll", 8usize), ("still", 0)] {
+                    let (w, h) = fit(sw, sh, size);
                     let mut enc = Vp8::new(w, h, kbps).unwrap();
                     let mut dec = vp8_decoder::Decoder::new();
+                    let ticks = 90_000 / u64::from(fps);
+                    let frames = usize::from(fps) * 4; // 4 s of the share
                     let (mut conv, mut code, mut bytes, mut psnr, mut n, mut key) =
                         (Duration::ZERO, Duration::ZERO, 0, 0., 0., 0);
-                    for f in 0..40 {
+                    for f in 0..frames {
                         let mut data = vec![0u8; sw as usize * sh as usize * 4];
                         for (y, row) in data.chunks_exact_mut(sw as usize * 4).enumerate() {
                             let sy = (y + f * step) % ih;
@@ -661,17 +781,16 @@ mod tests {
                         let t = Instant::now();
                         let i420 = to_i420(&s, w, h);
                         let t2 = Instant::now();
-                        let out = enc.encode(&i420, f as u64 * 3000, 3000, f == 0);
+                        let out = enc.encode(&i420, f as u64 * ticks, ticks, f == 0);
                         let t3 = Instant::now();
-                        if f >= 5 {
-                            (conv, code) = (conv + (t2 - t), code + (t3 - t2));
-                        }
                         let Some(out) = out else { continue };
-                        (bytes, n) = (bytes + out.len(), n + f64::from(f >= 5));
+                        let d = dec.decode(&out).unwrap().unwrap();
                         if f == 0 {
                             key = out.len();
+                            continue;
                         }
-                        let d = dec.decode(&out).unwrap().unwrap();
+                        (conv, code) = (conv + (t2 - t), code + (t3 - t2));
+                        (bytes, n) = (bytes + out.len(), n + 1.);
                         let (wu, hu) = (w as usize, h as usize);
                         let mut se = 0f64;
                         for y in 0..hu {
@@ -681,21 +800,17 @@ mod tests {
                                 se += e * e;
                             }
                         }
-                        if f >= 5 {
-                            psnr +=
-                                10. * (255f64 * 255. / (se / (wu * hu) as f64).max(1e-9)).log10();
-                        }
+                        psnr += 10. * (255f64 * 255. / (se / (wu * hu) as f64).max(1e-9)).log10();
                     }
                     let (c, e) = (
-                        conv.as_secs_f64() * 1000. / 35.,
-                        code.as_secs_f64() * 1000. / 35.,
+                        conv.as_secs_f64() * 1000. / n,
+                        code.as_secs_f64() * 1000. / n,
                     );
                     println!(
-                        "BENCH {sw}x{sh} -> {w}x{h} {motion:6} {kbps:4} kbps convert+scale {c:5.1} ms  encode {e:5.1} ms  max fps {:5.1}  \
-                         avg frame {:4} KB (budget at 30 fps {} KB, keyframe {} KB)  Y PSNR {:4.1} dB",
+                        "BENCH {sw}x{sh} {name:6} {fps:2} fps {kbps:4} kbps -> {w}x{h} {motion:6} convert+scale {c:5.1} ms  \
+                         encode {e:5.1} ms  max fps {:5.1}  sent {:5.0} kbps  keyframe {:3} KB  Y PSNR {:4.1} dB",
                         1000. / (c + e),
-                        bytes / 40 / 1024,
-                        kbps / 8 / 30 * 1000 / 1024,
+                        bytes as f64 / n * 8. * f64::from(fps) / 1000.,
                         key / 1024,
                         psnr / n
                     );

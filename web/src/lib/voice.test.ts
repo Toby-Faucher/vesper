@@ -646,7 +646,7 @@ describe('screen share', () => {
     send.capture.mockReset();
     send.applyShare.mockReset().mockResolvedValue(undefined);
   });
-  async function sharing(s = { fps: 60 as const, kbps: 8000, prefer: 'sharp' as const }) {
+  async function sharing(s = { fps: 60 as const, kbps: 8000, prefer: 'sharp' as const, size: '1440' as const }) {
     const call = await joined();
     const track = screen();
     send.capture.mockResolvedValue(track);
@@ -670,10 +670,30 @@ describe('screen share', () => {
     try {
       await joined();
       send.capture.mockResolvedValue(screen(1280, 720));
-      await v.startShare({ fps: 30, kbps: null, prefer: 'smooth' });
+      await v.startShare({ fps: 30, kbps: null, prefer: 'smooth', size: '1080' });
       expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 30, bitrate_kbps: 5000 }]);
-      await v.updateShare({ fps: 30, kbps: 9000, prefer: 'smooth' });
+      await v.updateShare({ fps: 30, kbps: 9000, prefer: 'smooth', size: '1080' });
       expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 30, bitrate_kbps: 5000 });
+    } finally {
+      delete nav.userAgent;
+    }
+  });
+
+  it('no bitrate set: the preset bitrate, and the ceiling of the size sent, not the size captured', async () => {
+    const nav = navigator as unknown as { userAgent?: string };
+    nav.userAgent = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0';
+    try {
+      await joined();
+      send.capture.mockResolvedValue(screen(3840, 2160));
+      await v.startShare({ fps: 15, kbps: null, prefer: 'sharp', size: '1440' });
+      expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 15, bitrate_kbps: 4000 }]);
+      // Smooth at 60 fps wants 8 Mbps; Firefox sends a 1080p picture at most 5 Mbps.
+      await v.updateShare({ fps: 60, kbps: null, prefer: 'smooth', size: '1080' });
+      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 5000 });
+      expect(shares.mine).toMatchObject({ prefer: 'smooth', size: '1080' });
+      // The screen's own size: 4K, so Firefox's highest ceiling.
+      await v.updateShare({ fps: 60, kbps: null, prefer: 'smooth', size: 'full' });
+      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 8000 });
     } finally {
       delete nav.userAgent;
     }
@@ -682,7 +702,7 @@ describe('screen share', () => {
   it('cancelled_picker_sends_nothing', async () => {
     await joined();
     send.capture.mockResolvedValue(null);
-    await v.startShare({ fps: 60, kbps: 8000, prefer: 'sharp' });
+    await v.startShare({ fps: 60, kbps: 8000, prefer: 'sharp', size: '1440' });
     expect(shareMsgs()).toEqual([]);
     expect(voice.error).toBe('');
     expect(shares.mine).toBeNull();
@@ -718,7 +738,7 @@ describe('screen share', () => {
   it('new settings while sharing: applied with the encoder still on, and sent', async () => {
     const { video, track } = await sharing();
     sig.emit({ type: 'watchers', count: 2 });
-    await v.updateShare({ fps: 30, kbps: 4000, prefer: 'smooth' });
+    await v.updateShare({ fps: 30, kbps: 4000, prefer: 'smooth', size: '1080' });
     expect(track.applyConstraints).toHaveBeenCalledWith({ frameRate: 30 });
     expect(send.applyShare).toHaveBeenLastCalledWith(video, expect.objectContaining({ fps: 30, kbps: 4000, prefer: 'smooth' }), true);
     expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 30, bitrate_kbps: 4000 });
@@ -785,7 +805,7 @@ describe('screen share', () => {
     // A DM refuses with forbidden.
     const again = screen();
     send.capture.mockResolvedValue(again);
-    await v.startShare({ fps: 60, kbps: 8000, prefer: 'sharp' });
+    await v.startShare({ fps: 60, kbps: 8000, prefer: 'sharp', size: '1440' });
     onError(Object.assign(new Error('You cannot join this room.'), { code: 'forbidden' }));
     expect(again.stop).toHaveBeenCalled();
     expect(shares.mine).toBeNull();
@@ -795,7 +815,7 @@ describe('screen share', () => {
   it('refused_update_restores_the_previous_settings', async () => {
     const { video, track } = await sharing();
     sig.emit({ type: 'watchers', count: 2 });
-    await v.updateShare({ fps: 30, kbps: 20000, prefer: 'smooth' });
+    await v.updateShare({ fps: 30, kbps: 20000, prefer: 'smooth', size: '1080' });
     joinRoom.mock.calls.at(-1)![1].onError(capped());
     await vi.advanceTimersByTimeAsync(0);
     expect(shares.mine).toMatchObject({ track, fps: 60, kbps: 8000, prefer: 'sharp', watchers: 2 });

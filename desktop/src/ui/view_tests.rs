@@ -9,6 +9,7 @@ use vesper_protocol::{ForceMute, Me, MessagePage, ServerMsg};
 use super::Vesper;
 use crate::model::{HEADPHONES, Phase, Screen};
 use crate::net::{Cmd, Event};
+use crate::voice::share::Size;
 use crate::voice::{VoiceCmd, VoiceEvent};
 use vesper_protocol::ClientMsg;
 
@@ -2348,8 +2349,23 @@ fn the_call_bar_shares_my_screen(cx: &mut TestAppContext) {
 
     click(cx, "call-share");
     assert!(cx.debug_bounds("share-dialog").is_some());
+    // Sharp to start: 15 fps, up to 1440p, 4 Mbps.
+    let chosen = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let d = v.send.as_ref().unwrap();
+            (d.fps, d.sharp, d.size, d.kbps.read(cx).value().start())
+        })
+    };
+    assert_eq!(chosen(cx), (15, true, Size::P1440, 4_000.));
+    // Smooth: 60 fps, up to 1080p, 8 Mbps; at 30 fps the bitrate follows, to 5 Mbps.
+    click(cx, "share-prefer");
+    click(cx, "share-prefer-1");
+    assert_eq!(chosen(cx), (60, false, Size::P1080, 8_000.));
     click(cx, "share-fps");
-    click(cx, "share-fps-0");
+    click(cx, "share-fps-2");
+    assert_eq!(chosen(cx), (30, false, Size::P1080, 5_000.));
+    click(cx, "share-size");
+    click(cx, "share-size-2");
     click(cx, "share-go");
     // (debug_bounds keeps what a frame drew once, so what went away is read from the view.)
     view.read_with(cx, |v, _| assert!(v.send.is_none(), "the dialog closes"));
@@ -2357,10 +2373,18 @@ fn the_call_bar_shares_my_screen(cx: &mut TestAppContext) {
     assert!(
         cmds.iter().any(|c| matches!(
             c,
-            Cmd::Voice(VoiceCmd::Share(Some(s))) if s.fps == 30 && s.kbps == 8_000 && s.sharp && !s.active
+            Cmd::Voice(VoiceCmd::Share(Some(s))) if s.fps == 30 && s.kbps == 5_000 && s.size == Size::Full && !s.active
         )),
         "{cmds:?}"
     );
+    view.read_with(cx, |v, _| {
+        let s = &v.model.settings;
+        assert_eq!(
+            (s.share_fps, s.share_kbps, s.share_sharp, s.share_size),
+            (30, None, false, Size::Full),
+            "kept for next time; the bitrate stays the preset's, as the slider was not moved"
+        );
+    });
     assert!(
         !cmds.iter().any(|c| matches!(c, Cmd::Signal(_))),
         "nothing before the screen is open"
@@ -2370,7 +2394,7 @@ fn the_call_bar_shares_my_screen(cx: &mut TestAppContext) {
         drain(&mut rx).as_slice(),
         [Cmd::Signal(ClientMsg::ShareStart {
             fps: 30,
-            bitrate_kbps: 8_000
+            bitrate_kbps: 5_000
         })]
     ));
     assert!(cx.debug_bounds("share-card").is_some());

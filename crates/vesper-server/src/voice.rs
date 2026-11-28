@@ -206,9 +206,9 @@ fn granted_kbps(asked: u32, others: u64, viewers: u64) -> Option<u32> {
 /// The lowest bitrate a share may ask for (kbps).
 const MIN_SHARE_KBPS: u32 = 500;
 
-/// The frame rates and bitrates a share may ask for.
+/// The frame rates and bitrates a share may ask for. The clients offer 5, 15, 30 and 60 fps (Sharp starts at 15).
 fn valid_share(info: &ShareInfo) -> bool {
-    matches!(info.fps, 30 | 60) && (MIN_SHARE_KBPS..=30_000).contains(&info.bitrate_kbps)
+    (1..=60).contains(&info.fps) && (MIN_SHARE_KBPS..=30_000).contains(&info.bitrate_kbps)
 }
 
 fn sfu_error(who: &str, e: JoinError) -> ErrorCode {
@@ -1131,7 +1131,7 @@ mod tests {
     #[test]
     fn share_settings_are_checked() {
         let ok = |fps, bitrate_kbps| valid_share(&ShareInfo { fps, bitrate_kbps });
-        assert!(ok(30, 500) && ok(60, 30000));
-        assert!(!ok(45, 8000) && !ok(60, 499) && !ok(60, 30001) && !ok(0, 8000));
+        assert!(ok(30, 500) && ok(60, 30000) && ok(5, 4000) && ok(15, 4000));
+        assert!(!ok(61, 8000) && !ok(60, 499) && !ok(60, 30001) && !ok(0, 8000));
     }
 }
