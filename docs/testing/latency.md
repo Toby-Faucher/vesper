@@ -131,6 +131,38 @@ What this shows:
 
 To repeat it: build `vesper-server` and `vesper-loadtest` as in section 1, start the server with `taskset -c 16,17` and the `VESPER_UDP_RECV_BUFFER_KB` to test, read the `drops` column of `/proc/net/udp` for the server's port, run `taskset -c 4-11 target/release/vesper-loadtest ... --speakers 4 --sharers 4 --share-mbps 20 --seconds 30 --pid $SERVER`, and read the drops again.
 
+### A web sender on a squeezed upload
+
+`web/e2e/share-squeeze.mjs` (part of `npm run e2e`) measures what a browser sharer does when its upload gets slow, and what a
+viewer sees. Alice shares a fake 1280x720 screen that changes every frame; bob watches. Alice's upload goes through a UDP relay in
+the script (`e2e/relay.mjs`, a rate limit behind a 200 ms queue; the server advertises the relay with `VESPER_PUBLIC_HOST` and
+`VESPER_UDP_PORT_PUBLIC`): free for 10 s, 1 Mbps for 15 s, free for 15 s, once with Sharp and once with Smooth. It prints both
+sides' WebRTC stats every second and a summary of each stretch. It fails only if no video gets through. `SENDER=firefox` shares
+from Playwright's Firefox, where it is installed (CI installs Chromium only). Locally, `E2E_CHROMIUM` can point at a Chromium
+Playwright did not download.
+
+One run on the dev machine, 2026-11-28, headless Chromium (Playwright's 1217 build) and the v2.4.0 server, load average 40 to 50.
+Chromium's encoder was short of CPU even on the free link (7 to 17 fps where 15 and 30 were asked for), so take the frame rates
+as rough; the bitrates, sizes and QP are what the encoder chose.
+
+| | Free (10 s) | Squeezed to 1 Mbps (15 s) | Free again (15 s) |
+|---|---|---|---|
+| Sharp: sent, bob's fps, QP, size | 1674 kbps, 10.6 fps, QP 15, 1280x720 | 419 kbps, 5.3 fps (1 in the first second), QP 91 to 106, 1280x720 | 563 kbps, 4.5 fps, QP back to 15 after 14 s |
+| Sharp: freezes, keyframes | 1 (324 ms) | 2 (1131 ms), in the first 2 s; no keyframe asked | 1 (668 ms) |
+| Smooth: sent, bob's fps, QP, size | 887 kbps, 15.8 fps, QP 69, 1280x720 | 562 kbps, 21.7 fps, QP 70 to 106, 960x540 then 640x360 | 775 kbps, 20.5 fps, still 640x360 after 15 s |
+| Smooth: freezes, keyframes | 3 (686 ms) | 1 (280 ms); 2 keyframes, one per size change | 7 (1942 ms) |
+
+What it shows, for Chromium:
+
+- The browser's own estimate reacts within about a second (target 4 Mbps to 300 to 500 kbps). The relay dropped 56 datagrams
+  in that second with Sharp, none with Smooth. No keyframe requests (PLI) in any stretch: the picture does not break up and wait
+  for a keyframe.
+- Sharp keeps the size and the frame rate it can, so the picture turns blocky: QP goes to its maximum (106 here) at 1280x720,
+  and text stops being readable. Smooth keeps the frame rate and halves the size twice.
+- Recovery is slow: the estimate climbs a few percent a second. Sharp's QP took about 14 s to come back; Smooth was still at
+  640x360 after 15 s.
+- Not measured: Firefox (its stats have no `targetBitrate` or `qualityLimitationReason`), a real network, and an unloaded machine.
+
 ## 2. Mouth-to-ear latency: acoustic loopback
 
 This measures the whole path including capture, DeepFilterNet, Opus, network, jitter buffer and playback, which WebRTC stats cannot see.
