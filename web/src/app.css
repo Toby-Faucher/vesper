@@ -14,7 +14,7 @@
   --color-focus: var(--focus);
   --color-danger: var(--danger-fg); --color-danger-solid: var(--danger-solid); --color-on-danger: var(--on-danger);
   --color-danger-subtle: var(--danger-subtle); --color-warn: var(--warn-fg); --color-warn-subtle: var(--warn-subtle);
-  --color-ok: var(--ok-fg); --color-ok-subtle: var(--ok-subtle);
+  --color-ok: var(--ok-fg); --color-ok-subtle: var(--ok-subtle); --color-info: var(--info-fg);
   --color-avatar-1: var(--avatar-1); --color-avatar-2: var(--avatar-2); --color-avatar-3: var(--avatar-3);
   --color-avatar-4: var(--avatar-4); --color-avatar-5: var(--avatar-5); --color-avatar-6: var(--avatar-6);
   --color-avatar-7: var(--avatar-7); --color-avatar-8: var(--avatar-8); --color-on-avatar: var(--on-avatar);

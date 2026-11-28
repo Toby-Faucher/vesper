@@ -312,6 +312,7 @@ impl Vesper {
                 .child(
                     div().debug_selector(|| "ring-accept".into()).child(
                         c::Button::new("ring-accept", "Accept")
+                            .icon("phone")
                             .primary()
                             .small()
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -324,6 +325,7 @@ impl Vesper {
                 .child(
                     div().debug_selector(|| "ring-decline".into()).child(
                         c::Button::new("ring-decline", "Decline")
+                            .icon("phoneOff")
                             .variant(c::Variant::Danger)
                             .small()
                             .on_click(cx.listener(move |this, _, _, cx| {

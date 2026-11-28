@@ -528,7 +528,7 @@ impl Vesper {
         .with_priority(1)
     }
 
-    /// One room: the row (name, shield, pills, the fold chevron) and the people in voice under it.
+    /// One room: the row (name, lock, pills, the fold chevron) and the people in voice under it.
     fn room_row(
         &self,
         r: &RoomInfo,
@@ -626,7 +626,7 @@ impl Vesper {
                             .gap(px(6.))
                             .child(div().min_w_0().ellipsis().child(r.name.clone()))
                             .when(r.kind == RoomKind::Room && r.restricted, |d| {
-                                d.child(icon("shield").text_color(meta))
+                                d.child(icon("lock").text_color(t.info_fg))
                             }),
                     )
                     .child(

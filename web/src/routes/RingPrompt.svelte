@@ -2,6 +2,8 @@
   import { onMount } from 'svelte';
   import Avatar from '../lib/ui/c/Avatar.svelte';
   import Button from '../lib/ui/c/Button.svelte';
+  import Icon from '../lib/ui/c/Icon.svelte';
+  import * as I from '../lib/ui/icons';
   import { href } from '../lib/route';
   import { RING_EVERY_MS, ring, stopRing } from '../lib/ring.svelte';
   import { navigate, session } from '../lib/session.svelte';
@@ -70,8 +72,8 @@
       <p id="ring-title" class="truncate text-base font-medium text-fg">{who.display_name}</p>
       <p id="ring-body" class="text-xs text-fg-2">is calling you in a direct message</p>
     </div>
-    <Button variant="primary" size="sm" bind:el={accept} onclick={onAccept}>Accept</Button>
-    <Button variant="danger" size="sm" onclick={onDecline}>Decline</Button>
+    <Button variant="primary" size="sm" bind:el={accept} onclick={onAccept}><Icon d={I.phone} />Accept</Button>
+    <Button variant="danger" size="sm" onclick={onDecline}><Icon d={I.phoneOff} />Decline</Button>
   </div>
 {/if}
 

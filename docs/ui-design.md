@@ -26,7 +26,7 @@ Written 2026-11-01, after the visual check of every screen.
 **The shell.** One left sidebar, the main pane, and nothing on the right. The sidebar is 248 px wide. Its header holds the
 logo and the switcher button (Ctrl+K). Under it is the Rooms list. Each row is 28 px and shows the room name,
 an unread count and an amber `@n` pill for mentions. People in voice are listed under their room, with avatar, name, a mute or
-deafen icon and the speaking cue. In your own call each row also ends in a connection icon: three bars good, two fair, one in
+deafen icon and the speaking cue. In your own call each row also ends in a connection icon: three green bars good, two fair, one in
 the warning colour poor, all faint while measuring. Its name says "Connection to alice: good"; the tooltip and the person card
 give the figures in words. Your own row with Settings sits at the bottom. The sidebar hides fully with `Ctrl+\`. It never
 shrinks to a row of icons. The main pane has a 48 px header with the room name, Pins, Search and Join voice. Join voice is the amber primary only when you are in no call. While you are in a
@@ -56,6 +56,11 @@ tabular figures.
   There are no role colours.
 - Room names have no `#` in front.
 - Colour is never the only cue. Speaking also shows a static bar icon, and muted shows an icon.
+- Icons are grey, except the few whose meaning has a colour (2026-11-28, Toby: "Yeah that is good, let's work on
+  that… the colored icons"): green (`--ok-fg`) for a good connection, red (`--danger-fg`) for muted, deafened and Leave, and blue
+  (`--info-fg`) for the lock on a restricted room. An icon on a filled button (Join voice, Accept, Decline) takes the button's
+  text colour. Icons are never amber, so the accent keeps its five meanings. Each icon means one thing: the shield is Admin,
+  a restricted room has the lock, and a direct message has no icon (it is not end-to-end encrypted, and a shield would say it is).
 
 **The accent choice.** Per account: `accounts.ui_accent`, sent in `UserInfo`, so it follows the person to every device and
 paints from `/api/me` before the shell renders (the last value is kept in `vesper.accent` for the sign in page). It is one

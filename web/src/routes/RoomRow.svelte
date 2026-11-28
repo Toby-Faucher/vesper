@@ -31,7 +31,7 @@
       {@attach intent(() => { prefetchRoom(room.id); import('./Chat.svelte').catch(() => {}); }, { cue: true })} class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2">
       {#if dmUser}<Avatar user={dmUser} size={20} />{/if}
       <span class="name min-w-0 truncate">{room.name}</span>
-      {#if room.kind === 'room' && room.restricted}<span class="meta flex shrink-0"><Icon d={I.shield} /></span>{/if}
+      {#if room.kind === 'room' && room.restricted}<span class="flex shrink-0 text-info"><Icon d={I.lock} /></span>{/if}
       <span class="ml-auto flex shrink-0 items-center gap-1 pl-1">
         {#if u?.unread}<Badge kind="count" n={u.unread} pop />{/if}
         {#if u?.mentions}<Badge kind="mention" n={u.mentions} pop />{/if}
