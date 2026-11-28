@@ -466,6 +466,7 @@ async fn a_desktop_client_shares_its_screen_with_another() {
 struct Stretch {
     kbps: Vec<f32>,
     pictures: u64,
+    /// Datagrams the relay's upload dropped.
     dropped: u64,
 }
 
@@ -506,8 +507,8 @@ async fn stretch(
 /// The desktop sender under a bitrate drop. Ann shares faint noise (it takes every bit the encoder is given) at
 /// 2.5 Mbps through a relay. Squeezed to 1 Mbps, her encoder follows str0m's estimate of the upload down within
 /// seconds, so the link stops dropping and bob keeps getting pictures. Let go, the estimate climbs again.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_desktop_share_follows_a_squeezed_upload() {
+/// Ann shares faint noise at 30 fps and `kbps` through a relayed server, and bob watches it.
+async fn noise_share(kbps: u32) -> (common::Server, Client, Client, String) {
     let (s, mut a, mut b) = common::two_on(common::Server::start_relayed().await).await;
     a.audio
         .noise
@@ -524,7 +525,7 @@ async fn a_desktop_share_follows_a_squeezed_upload() {
     .await;
     let cmds = a.model.share(
         30,
-        2500,
+        kbps,
         (false, vesper_desktop::voice::share::Size::P1080),
         None,
     );
@@ -537,7 +538,12 @@ async fn a_desktop_share_follows_a_squeezed_upload() {
     let mut cmds = b.model.set_share_visible(true, now);
     cmds.extend(b.model.sync_watches(now));
     b.run(cmds);
+    (s, a, b, ann)
+}
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_desktop_share_follows_a_squeezed_upload() {
+    let (s, mut a, mut b, ann) = noise_share(2500).await;
     let squeeze = |kbps| {
         if let Some(r) = s.relay.as_ref() {
             r.set_up_kbps(kbps);
@@ -572,8 +578,10 @@ async fn a_desktop_share_follows_a_squeezed_upload() {
         "squeezed: {:?}",
         settled.kbps
     );
+    // Temporal layers (ADR 0016) make the frames burstier (a layer 0 frame is the biggest), so the 200 ms queue still
+    // drops a little now and then.
     assert!(
-        settled.dropped <= 30,
+        settled.dropped <= 120,
         "the squeezed link still drops: {} datagrams",
         settled.dropped
     );

@@ -9,6 +9,8 @@
 
 pub mod link;
 
+use link::Link;
+
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,6 +23,11 @@ use str0m::format::Codec;
 pub use str0m::media::MediaKind;
 use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
+use str0m::rtp::Extension;
+use str0m::rtp::dependency_descriptor::{
+    self as dd, DecodeTargetIndication, DependencyDescriptor, ParsedDependencyDescriptor,
+    SharedStructure, SharedStructureTemplate,
+};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
 /// Opus at 48 kHz, 20 ms frames.
@@ -73,7 +80,11 @@ struct State {
     /// When the packet of each entry of `received` reached this client's socket, same order.
     received_at: Vec<Instant>,
     received_video: Vec<Vec<u8>>,
+    /// When each entry of `received_video` came out of str0m, same order.
+    received_video_at: Vec<Instant>,
     video: Option<VideoOut>,
+    /// The download is this slow ([`FakeClient::set_download_kbps`]); none for loopback's own speed.
+    download: Option<Link>,
     /// Keyframe requests (PLI or FIR) that arrived for the video we send.
     keyframe_requests: usize,
 }
@@ -85,6 +96,8 @@ struct VideoOut {
     bytes: usize,
     next_send: Instant,
     sent: u64,
+    /// L1T3: each frame's temporal layer goes in a dependency descriptor, as the desktop client sends it.
+    layers: Option<SharedStructure>,
 }
 
 impl FakeClient {
@@ -106,6 +119,10 @@ impl FakeClient {
             .clear_codecs()
             .enable_opus(true, false)
             .enable_vp8(video)
+            .set_extension(
+                crate::room::DD_EXTENSION_ID,
+                Extension::with_serializer(dd::URI, dd::Serializer),
+            )
             .build(Instant::now());
         let candidate = Candidate::host(addr, "udp").map_err(std::io::Error::other)?;
         rtc.add_local_candidate(candidate);
@@ -117,6 +134,7 @@ impl FakeClient {
             bytes: 0,
             next_send: Instant::now(),
             sent: 0,
+            layers: None,
         });
         let (offer, pending) = change.apply().expect("adding media is a change");
 
@@ -143,7 +161,9 @@ impl FakeClient {
             received: vec![],
             received_at: vec![],
             received_video: vec![],
+            received_video_at: vec![],
             video,
+            download: None,
             keyframe_requests: 0,
         }));
         let stop = Arc::new(AtomicBool::new(false));
@@ -239,6 +259,30 @@ impl FakeClient {
         video.bytes = bytes;
     }
 
+    /// Send video in three temporal layers (L1T3: layers 0, 2, 1, 2 frame by frame), each frame's layer in a
+    /// dependency descriptor as the desktop client marks it. The first frame is a keyframe, the others are not.
+    pub fn set_video_layers(&self) {
+        let mut s = self.state();
+        let video = s.video.as_mut().expect("client built with_video");
+        video.layers = Some(l1t3_structure());
+    }
+
+    /// Squeeze this client's download to `kbps` behind a 200 ms queue, as a slow link would ([`link::Link`]); 0 for
+    /// loopback's own speed again.
+    pub fn set_download_kbps(&self, kbps: u64) {
+        let mut s = self.state();
+        match (&mut s.download, kbps) {
+            (_, 0) => s.download = None,
+            (Some(l), k) => l.set_kbps(k),
+            (None, k) => s.download = Some(Link::new(k, link::RELAY_QUEUE)),
+        }
+    }
+
+    /// Datagrams the squeezed download dropped so far.
+    pub fn download_dropped(&self) -> u64 {
+        self.state().download.as_ref().map_or(0, |l| l.dropped)
+    }
+
     /// Audio payloads sent so far, in order.
     pub fn sent(&self) -> Vec<Vec<u8>> {
         self.state().sent.clone()
@@ -270,9 +314,24 @@ impl FakeClient {
             .collect()
     }
 
+    /// Video frames sent so far.
+    pub fn video_sent(&self) -> u64 {
+        self.state().video.as_ref().map_or(0, |v| v.sent)
+    }
+
     /// Video frames received so far (from any video track), in arrival order.
     pub fn received_video(&self) -> Vec<Vec<u8>> {
         self.state().received_video.clone()
+    }
+
+    /// Like [`received_video`](Self::received_video), with the time each frame was whole.
+    pub fn received_video_timed(&self) -> Vec<(Instant, Vec<u8>)> {
+        let s = self.state();
+        s.received_video_at
+            .iter()
+            .copied()
+            .zip(s.received_video.iter().cloned())
+            .collect()
     }
 
     /// Keyframe requests received so far for this client's video (as a sharer).
@@ -339,7 +398,14 @@ fn drive(mut socket: UdpSocket, shared: Arc<Mutex<State>>, stop: Arc<AtomicBool>
             s.poll(&socket)
         };
         // Short cap so SDP changes made through the API take effect promptly.
+        let link_next = shared
+            .lock()
+            .unwrap()
+            .download
+            .as_ref()
+            .and_then(Link::next_at);
         let wait = timeout
+            .min(link_next.unwrap_or(timeout))
             .saturating_duration_since(Instant::now())
             .clamp(Duration::from_millis(1), Duration::from_millis(5));
         socket
@@ -352,9 +418,25 @@ fn drive(mut socket: UdpSocket, shared: Arc<Mutex<State>>, stop: Arc<AtomicBool>
         };
 
         let mut s = shared.lock().unwrap();
-        if let Some((n, source)) = received
-            && let Ok(contents) = buf[..n].try_into()
-        {
+        let now = Instant::now();
+        // Through the squeezed download, if any: what has left it by now goes in.
+        let mut arrived = vec![];
+        match (&mut s.download, received) {
+            (Some(link), Some((n, source))) => {
+                link.push(now, buf[..n].to_vec(), source);
+            }
+            (None, Some((n, source))) => arrived.push((buf[..n].to_vec(), source)),
+            _ => {}
+        }
+        if let Some(link) = &mut s.download {
+            while let Some((_, data, source)) = link.pop(now) {
+                arrived.push((data, source));
+            }
+        }
+        for (data, source) in arrived {
+            let Ok(contents) = data.as_slice().try_into() else {
+                continue;
+            };
             s.heard = Some(Instant::now());
             let input = Input::Receive(
                 Instant::now(),
@@ -420,6 +502,7 @@ impl State {
                         match track {
                             Some((_, MediaKind::Video)) => {
                                 self.received_video.push(d.data.to_vec());
+                                self.received_video_at.push(Instant::now());
                             }
                             _ => {
                                 self.received.push(d.data.to_vec());
@@ -458,12 +541,22 @@ impl State {
             return;
         };
         let seq = video.sent;
-        // Same tag layout as audio: a fixed first byte, then a tag unique to client + frame.
-        let mut payload = vec![0xF8];
+        // Same tag layout as audio: a fixed first byte, then a tag unique to client + frame. With layers the frames
+        // after the first are not keyframes: bit 0 of a VP8 frame's first byte set (RFC 6386).
+        let first = if video.layers.is_some() && seq > 0 {
+            0xF9
+        } else {
+            0xF8
+        };
+        let mut payload = vec![first];
         payload.extend_from_slice(&self.tag.to_be_bytes());
         payload.extend_from_slice(&seq.to_be_bytes());
         payload.resize(video.bytes.max(payload.len()), (seq % 251) as u8);
         let time = MediaTime::new(seq * VIDEO_FRAME_TICKS, Frequency::NINETY_KHZ);
+        let writer = match &video.layers {
+            Some(structure) => writer.user_extension_value(l1t3_descriptor(structure, seq)),
+            None => writer,
+        };
         if writer.write(pt, now, time, payload).is_ok() {
             video.sent += 1;
             video.to_send -= 1;
@@ -500,6 +593,52 @@ impl State {
             self.next_send = now + self.audio_interval;
         }
     }
+}
+
+/// L1T3's dependency structure: decode targets for layer 0, layers 0 and 1, and all three. Frame by frame the
+/// layers go 0, 2, 1, 2; a layer 0 frame refers to the layer 0 frame before it, the layer 1 frame and the first layer
+/// 2 frame to the layer 0 frame before them, and the second layer 2 frame to the two frames before it. So the layer 1
+/// frames and the first layer 2 frames are switch points.
+pub fn l1t3_structure() -> SharedStructure {
+    use DecodeTargetIndication::{Discardable as D, NotPresent as N, Required as R, Switch as S};
+    let t = |layer, dti: [DecodeTargetIndication; 3], diffs: &[u16]| SharedStructureTemplate {
+        spatial_layer_id: 0,
+        temporal_layer_id: layer,
+        decode_target_indications: dti.to_vec(),
+        frame_diffs: diffs.to_vec(),
+        chain_diffs: vec![],
+    };
+    let templates = vec![
+        t(0, [S, S, S], &[]),
+        t(0, [S, S, S], &[4]),
+        t(1, [N, S, R], &[2]),
+        t(2, [N, N, S], &[1]),
+        t(2, [N, N, D], &[1, 3]),
+    ];
+    SharedStructure::new(0, templates, &[], None).expect("a valid L1T3 structure")
+}
+
+/// The dependency descriptor of frame `n` of an L1T3 stream ([`l1t3_structure`]) that starts with a keyframe at 0,
+/// which attaches the structure.
+pub fn l1t3_descriptor(structure: &SharedStructure, n: u64) -> DependencyDescriptor {
+    let template = match n % 4 {
+        _ if n == 0 => 0,
+        0 => 1,
+        1 => 3,
+        2 => 2,
+        _ => 4,
+    };
+    let mut d = ParsedDependencyDescriptor::for_frame(
+        structure,
+        &structure.templates()[template],
+        n as u16,
+        0b111,
+    )
+    .expect("a frame of the structure");
+    if n == 0 {
+        d.attached_structure = Some(structure.clone());
+    }
+    d.serialize(Some(structure)).expect("a valid descriptor")
 }
 
 /// The first `a=ice-ufrag` of an SDP.

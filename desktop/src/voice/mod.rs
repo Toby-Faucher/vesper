@@ -14,6 +14,7 @@ mod device;
 pub mod echo;
 mod engine;
 pub mod jitter;
+pub mod layers;
 pub mod mix;
 pub mod ptt;
 pub mod share;

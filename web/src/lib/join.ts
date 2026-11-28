@@ -39,8 +39,10 @@ export async function joinRoom(
   const report = (e: unknown) => opts.onError?.(e instanceof Error ? e : new Error(String(e)));
   const pc = new RTCPeerConnection();
   opts.stream.getAudioTracks().forEach((t) => pc.addTrack(t, opts.stream));
-  // The screen share's sender, with no track: a share is replaceTrack, so it never renegotiates.
-  const video = pc.addTransceiver('video', { direction: 'sendonly' }).sender;
+  // The screen share's sender, with no track: a share is replaceTrack, so it never renegotiates. VP8 in three temporal
+  // layers (L1T3), so the SFU can send a viewer on a slow link a half or a quarter of the frames (ADR 0016). A browser
+  // without that mode refuses it: one layer, as before.
+  const video = addShareSender(pc);
 
   // Each sender's current track per kind, keyed `kind:user_id` (the SFU labels MSID with the user_id). Every new track gets
   // a stream of its own: after a rejoin Firefox reuses the MediaStream with that id and keeps the old, ended track in it.
@@ -140,5 +142,16 @@ export async function joinRoom(
     off();
     pc.close();
     throw e;
+  }
+}
+
+/** The share's send-only video transceiver, in L1T3 where the browser takes it. */
+export function addShareSender(pc: RTCPeerConnection): RTCRtpSender {
+  try {
+    // TypeScript's DOM types do not have scalabilityMode yet (WebRTC-SVC).
+    const l1t3 = { scalabilityMode: 'L1T3' } as RTCRtpEncodingParameters;
+    return pc.addTransceiver('video', { direction: 'sendonly', sendEncodings: [l1t3] }).sender;
+  } catch {
+    return pc.addTransceiver('video', { direction: 'sendonly' }).sender;
   }
 }

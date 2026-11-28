@@ -79,6 +79,11 @@ What the numbers say:
 
 Voice and video share one SFU thread, so a screen share must never make voice break up. `vesper-loadtest` can add sharers: `--sharers N` (default 0) makes the first N speakers share a screen, and `--share-mbps M` (default 10, 1 to 30) sets the rate. Every speaker watches every sharer. Sharers send 60 frames a second of `M * 1_000_000 / 8 / 60` bytes each. The readiness gate counts audio tracks only. PASS is still the audio rule (95% in aggregate and from each peer); video delivery is printed per viewer and sharer and does not decide PASS. The "video" figure is frames received out of frames queued (`seconds * 60`); the fake sender paces at about 57 frames a second in practice, so a pair that lost nothing still shows about 93 to 95%.
 
+`--layers 1` makes the sharers send three temporal layers (L1T3), each frame's layer in a dependency descriptor as the desktop app
+sends it. `--squeeze-kbps K` squeezes the last speaker's download to K kbps behind a 200 ms queue, in the fake client (no root, no
+tc). Each viewer then prints its frame rate from the first sharer over the run's second half, the gaps between frames, and what
+the squeezed link dropped; the JSON has them as `video_rates`. [ADR 0016](../decisions/0016-share-follows-the-link.md) has a run.
+
 Run it as in section 1, with the server and the load test pinned to separate cores (`taskset -c SERVERCPUS target/release/vesper-server`, `taskset -c 4-11 target/release/vesper-loadtest ...`) and extra flags, for example `--speakers 4 --sharers 2 --share-mbps 10 --seconds 30 --pid $SERVER`.
 
 Measured 2026-11-10, release build, loopback, 30 s, 4 speakers. CPU: Intel Core i7-12700. "E-cores" is `taskset -c 16,17` (the closer proxy for the 2 vCPU Ryzen 7 3700X VM); "P-cores" is `taskset -c 0,2` (two physical cores). Server CPU is percent of one core.

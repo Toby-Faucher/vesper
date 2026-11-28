@@ -14,6 +14,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, warn};
 
 use crate::keyframe::{KeyframeCounters, KeyframeLimiter, Verdict};
+use crate::layers::{Chooser, LayerFilter, LayerRates, LayerReader, Layered};
 use crate::meter::RateMeter;
 use crate::stats::{Counters, MediaDrop, classify};
 use crate::{SfuConfig, SfuEvent};
@@ -35,6 +36,11 @@ pub(crate) struct TrackIn {
 struct TrackOut {
     track_in: Weak<TrackIn>,
     state: TrackOutState,
+    /// The temporal layers this viewer gets of a video track, and how they are chosen.
+    layers: LayerFilter,
+    chooser: Chooser,
+    /// The sharer's highest temporal layer at the last frame (0 for a stream without layers).
+    top: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +83,8 @@ pub(crate) enum Propagated {
     Noop,
     Timeout(std::time::Instant),
     TrackOpen(ClientId, Weak<TrackIn>),
-    MediaData(ClientId, MediaData),
+    /// A frame, and for a video frame with temporal layers its layer and the track's layer bitrates.
+    MediaData(ClientId, MediaData, Option<Layered>),
     /// A viewer asked for a keyframe on one of its outgoing (forwarded) m-lines.
     KeyframeRequest(ClientId, Mid, KeyframeRequestKind),
 }
@@ -119,6 +126,9 @@ pub(crate) struct Client {
     ice_restart_timeout: Duration,
     /// The SFU's counts; a client made alone (in a unit test) counts on its own.
     pub keyframe_counters: Arc<KeyframeCounters>,
+    /// The temporal layer of each frame of this client's own video, and each layer's bitrate.
+    layer_reader: LayerReader,
+    layer_rates: LayerRates,
 }
 
 impl Client {
@@ -157,6 +167,8 @@ impl Client {
             restart: Restart::None,
             ice_restart_timeout: cfg.ice_restart_timeout,
             keyframe_counters: Arc::default(),
+            layer_reader: LayerReader::default(),
+            layer_rates: LayerRates::default(),
         }
     }
 
@@ -330,8 +342,27 @@ impl Client {
                             stats.media_dropped(MediaKind::Video, why);
                             return Propagated::Noop;
                         }
+                        let layered = self.layer_reader.read(&data).map(|frame| {
+                            self.layer_rates
+                                .add(frame.layer, data.data.len(), data.network_time);
+                            Layered {
+                                frame,
+                                cumulative: self.layer_rates.cumulative(),
+                                top: self.layer_rates.top(),
+                            }
+                        });
+                        return Propagated::MediaData(self.id, data, layered);
                     }
-                    Propagated::MediaData(self.id, data)
+                    Propagated::MediaData(self.id, data, None)
+                }
+                // The viewer's receiver reports for a forwarded video track: its loss picks the layers it gets.
+                Event::MediaEgressStats(s) => {
+                    if let Some(loss) = s.loss
+                        && let Some(t) = self.tracks_out.iter_mut().find(|t| t.mid() == Some(s.mid))
+                    {
+                        t.chooser.report(loss, t.top, s.timestamp);
+                    }
+                    Propagated::Noop
                 }
                 Event::KeyframeRequest(r) => Propagated::KeyframeRequest(self.id, r.mid, r.kind),
                 _ => Propagated::Noop,
@@ -524,6 +555,9 @@ impl Client {
         self.tracks_out.push(TrackOut {
             track_in,
             state: TrackOutState::ToOpen,
+            layers: LayerFilter::default(),
+            chooser: Chooser::default(),
+            top: 0,
         });
     }
 
@@ -532,20 +566,35 @@ impl Client {
         origin: ClientId,
         data: &MediaData,
         kind: MediaKind,
+        layered: Option<&Layered>,
         stats: &Counters,
     ) {
-        let Some(mid) = self
-            .tracks_out
-            .iter()
-            .find(|o| {
-                o.track_in
-                    .upgrade()
-                    .is_some_and(|i| i.origin == origin && i.mid == data.mid)
-            })
-            .and_then(|o| o.mid())
-        else {
+        let Some(at) = self.tracks_out.iter().position(|o| {
+            o.track_in
+                .upgrade()
+                .is_some_and(|i| i.origin == origin && i.mid == data.mid)
+        }) else {
             return;
         };
+        let Some(mid) = self.tracks_out[at].mid() else {
+            return;
+        };
+        if let Some(l) = layered {
+            let track = &mut self.tracks_out[at];
+            track.top = l.top;
+            let was = track.layers.target;
+            track.layers.target = track.chooser.target(l.top, Instant::now());
+            if track.layers.target != was {
+                debug!(
+                    "client {} layers {was} -> {} (layer bitrates {:?})",
+                    self.user, track.layers.target, l.cumulative
+                );
+            }
+            if !track.layers.forward(l.frame) {
+                stats.media_dropped(kind, MediaDrop::Layer);
+                return;
+            }
+        }
         let Some(writer) = self.rtc.writer(mid) else {
             return;
         };

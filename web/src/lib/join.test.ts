@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { joinRoom } from './join';
+import { addShareSender, joinRoom } from './join';
 import type { Signaling } from './signaling';
 import type { ServerMsg } from './gen/ServerMsg';
 
@@ -101,7 +101,10 @@ describe('joinRoom', () => {
     const stream = { ...t.stream, getAudioTracks: () => [mic] } as unknown as MediaStream;
     const p = joinRoom(t.sig, { roomId: 1, stream, bitrateKbps: 64 });
     await tick();
-    expect(FakePC.last.offered).toEqual([['track', 'audio'], ['transceiver', 'video', { direction: 'sendonly' }]]);
+    expect(FakePC.last.offered).toEqual([
+      ['track', 'audio'],
+      ['transceiver', 'video', { direction: 'sendonly', sendEncodings: [{ scalabilityMode: 'L1T3' }] }],
+    ]);
     t.emit(joined);
     expect((await p).video).toBe(FakePC.last.video);
   });
@@ -274,5 +277,26 @@ describe('joinRoom', () => {
     ice('connected');
     ice('failed');
     expect(t2.sent).toHaveLength(1);
+  });
+});
+
+describe('addShareSender', () => {
+  it('asks for three temporal layers, and one where the browser refuses them', () => {
+    const asked: unknown[] = [];
+    const pc = (refuse: boolean) =>
+      ({
+        addTransceiver(_kind: string, init: { sendEncodings?: unknown }) {
+          asked.push(init);
+          if (refuse && init.sendEncodings) throw new DOMException('no', 'OperationError');
+          return { sender: 'sender' };
+        },
+      }) as unknown as RTCPeerConnection;
+    expect(addShareSender(pc(false))).toBe('sender');
+    expect(addShareSender(pc(true))).toBe('sender');
+    expect(asked).toEqual([
+      { direction: 'sendonly', sendEncodings: [{ scalabilityMode: 'L1T3' }] },
+      { direction: 'sendonly', sendEncodings: [{ scalabilityMode: 'L1T3' }] },
+      { direction: 'sendonly' },
+    ]);
   });
 });

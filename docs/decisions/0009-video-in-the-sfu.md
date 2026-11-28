@@ -1,6 +1,6 @@
 # 0009. The SFU forwards one VP8 screen per person
 
-Status: accepted, 2026-11-09. Design: [the screen share spec](../superpowers/specs/2026-11-09-screen-share-design.md).
+Status: accepted, 2026-11-09; one layer for every viewer superseded by [ADR 0016](0016-share-follows-the-link.md) (temporal layers). Design: [the screen share spec](../superpowers/specs/2026-11-09-screen-share-design.md).
 
 Context: The SFU was audio only. A join offer had to carry exactly one audio m-line, and anything else was refused. Screen share
 needs video to go through the same SFU, to the people in the same call, without hurting voice. Every room's media runs on the one SFU

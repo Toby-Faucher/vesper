@@ -70,14 +70,17 @@ pub enum MediaDrop {
     OverCeiling,
     /// Writing to a receiving session failed; that session is closed.
     WriteFailed,
+    /// A video frame of a temporal layer above what the viewer's link takes (`layers.rs`). Counted per viewer.
+    Layer,
 }
 
 impl MediaDrop {
-    pub const ALL: [MediaDrop; 4] = [
+    pub const ALL: [MediaDrop; 5] = [
         MediaDrop::Muted,
         MediaDrop::NotSharing,
         MediaDrop::OverCeiling,
         MediaDrop::WriteFailed,
+        MediaDrop::Layer,
     ];
 
     pub fn label(self) -> &'static str {
@@ -86,6 +89,7 @@ impl MediaDrop {
             MediaDrop::NotSharing => "not_sharing",
             MediaDrop::OverCeiling => "over_ceiling",
             MediaDrop::WriteFailed => "write_failed",
+            MediaDrop::Layer => "layer",
         }
     }
 }
@@ -116,7 +120,7 @@ pub struct SfuStats {
     /// Datagrams whose `send_to` failed.
     pub dropped_send_error: ByKind,
     /// Media not forwarded, by reason: `[audio, video]` for each [`MediaDrop`] in [`MediaDrop::ALL`] order.
-    pub media_dropped: [[u64; 2]; 4],
+    pub media_dropped: [[u64; 2]; MediaDrop::ALL.len()],
 }
 
 impl SfuStats {
@@ -155,7 +159,7 @@ pub(crate) struct Counters {
     packets_out: KindCounters,
     dropped_no_session: KindCounters,
     dropped_send_error: KindCounters,
-    media_dropped: [[AtomicU64; 2]; 4],
+    media_dropped: [[AtomicU64; 2]; MediaDrop::ALL.len()],
 }
 
 impl Counters {
