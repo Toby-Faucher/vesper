@@ -150,6 +150,8 @@ Last updated 2026-11-26. Nothing here was run in a headed browser or a real depl
 
 ## Desktop client (v2, in progress)
 
+- The jitter buffer takes 20 ms Opus packets only. A sender on 10 ms packets would sound chopped: two packets share one slot
+  and half of them are dropped. Vesper's web app and desktop app both send 20 ms ([ADR 0014](decisions/0014-opus-packets-stay-20-ms.md)).
 - Echo cancellation (AEC3 through `sonora`) was only tested on a synthetic room, not with real speakers and a real mic. If it
   falls behind it turns off for the rest of the call. There is no input gain yet.
 - A lost device is noticed by a cpal stream error, or for a mic, 2 s without samples. Which errors WASAPI and ALSA give on a
