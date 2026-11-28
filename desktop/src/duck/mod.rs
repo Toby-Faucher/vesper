@@ -3,7 +3,7 @@
 //!
 //! The parts, outside in:
 //! - `Model::duck` (model.rs) says what is wanted: lowered or not, by how much, and the fade times.
-//! - [`Ducker`] runs a thread that a [`Want`] goes to. Its [`Runner`] turns wants into volumes: an [`Envelope`]
+//! - [`Ducker`] runs a thread that a [`Want`] goes to. Its [`Ducking`] turns wants into volumes: an [`Envelope`]
 //!   fades a level between 1 (as the user set them) and `1 - amount`, and a [`Tracker`] applies the level to each
 //!   other app's stream through a [`Backend`].
 //! - A backend reads and sets the streams of the system's mixer: `pactl` on Linux (PulseAudio or PipeWire,
@@ -436,64 +436,30 @@ fn write_journal(path: &Path, saved: &[Saved]) {
     }
 }
 
-/// The ducking loop without its thread: tests drive it with a fake backend and their own clock.
-pub struct Runner<B: Backend> {
-    backend: B,
+/// The ducking logic without the mixer or a thread: it is told the time and the streams, and says what to set. The
+/// thread (`tick`) reads and sets the real mixer; tests hand it streams as plain data.
+pub struct Ducking {
     envelope: Envelope,
     tracker: Tracker,
     journal: Option<PathBuf>,
     saved: Vec<Saved>,
-    /// The last backend error, for Settings. Empty when it works.
+    /// What the crash file held at the start, until the streams are read once.
+    recovering: Vec<Saved>,
+    /// The last mixer error, for Settings. Empty when it works.
     pub problem: String,
 }
 
-impl<B: Backend> Runner<B> {
-    /// Puts back what a crash left lowered (from `journal`), then waits for wants. An app in the file with no stream
-    /// now is watched for a while, like one that ended while lowered.
-    pub fn new(mut backend: B, own_pid: u32, journal: Option<PathBuf>, now: Instant) -> Runner<B> {
-        let mut problem = String::new();
-        let mut tracker = Tracker::new(own_pid);
-        let mut saved = vec![];
-        if let Some(path) = &journal {
-            let left = read_journal(path);
-            if !left.is_empty() {
-                match backend.streams() {
-                    Ok(streams) => {
-                        let back = recover(&left, &streams, own_pid);
-                        for (k, v) in &back {
-                            if let Err(e) = backend.set(k, v) {
-                                log::warn!("duck: could not put back a stream: {e}");
-                            }
-                        }
-                        log::info!(
-                            "duck: put back {} streams the last run left lowered",
-                            back.len()
-                        );
-                        let apps: HashSet<&str> = streams.iter().map(|s| s.app.as_str()).collect();
-                        for s in left.iter().filter(|s| !apps.contains(s.app.as_str())) {
-                            tracker.remember(s.clone(), now);
-                        }
-                        saved = tracker.saved();
-                        write_journal(path, &saved);
-                    }
-                    // Kept for the next try.
-                    Err(e) => {
-                        problem = e;
-                        for s in left {
-                            tracker.remember(s, now);
-                        }
-                        saved = tracker.saved();
-                    }
-                }
-            }
-        }
-        Runner {
-            backend,
+impl Ducking {
+    /// Reads the crash file at `journal`: the first `plan` puts back what a crash left lowered.
+    pub fn new(own_pid: u32, journal: Option<PathBuf>) -> Ducking {
+        let recovering = journal.as_deref().map(read_journal).unwrap_or_default();
+        Ducking {
             envelope: Envelope::default(),
-            tracker,
+            tracker: Tracker::new(own_pid),
             journal,
-            saved,
-            problem,
+            saved: recovering.clone(),
+            recovering,
+            problem: String::new(),
         }
     }
 
@@ -506,40 +472,72 @@ impl<B: Backend> Runner<B> {
         self.envelope.level()
     }
 
-    /// Moves the level, sets the streams; returns when to step next (`None`: at the next want).
-    pub fn step(&mut self, now: Instant) -> Option<Instant> {
+    /// Moves the level to `now`. True when the mixer's streams are needed for `plan`.
+    pub fn wake(&mut self, now: Instant) -> bool {
         let level = self.envelope.advance(now);
-        if level >= 1.0 && self.tracker.idle() {
-            return self.envelope.next(now);
-        }
-        let streams = match self.backend.streams() {
+        !self.recovering.is_empty() || level < 1.0 || !self.tracker.idle()
+    }
+
+    /// The volumes to set, given the mixer's streams (or why it could not be read). The crash file is written before
+    /// this returns when something is newly lowered, so the originals are on disk before any of it is set.
+    pub fn plan(
+        &mut self,
+        streams: Result<Vec<Stream>, String>,
+        now: Instant,
+    ) -> Vec<(String, Vec<f32>)> {
+        let mut streams = match streams {
             Ok(s) => s,
             Err(e) => {
                 if e != self.problem {
                     log::warn!("duck: {e}");
                 }
                 self.problem = e;
-                // Nothing to set: try again later.
-                return Some(now + HELD_STEP);
+                return vec![];
             }
         };
         self.problem.clear();
-        let writes = self.tracker.step(level, &streams, now);
-        // The originals are on disk before anything is lowered, and the file goes only once all is back.
-        let saved = self.tracker.saved();
-        let changed = saved != self.saved;
-        if changed && !saved.is_empty() {
-            self.journal(&saved);
-        }
-        for (k, v) in &writes {
-            if let Err(e) = self.backend.set(k, v) {
-                log::warn!("duck: could not set a stream: {e}");
+        let mut out = vec![];
+        if !self.recovering.is_empty() {
+            let left = std::mem::take(&mut self.recovering);
+            out = recover(&left, &streams, self.tracker.own_pid);
+            log::info!(
+                "duck: put back {} streams the last run left lowered",
+                out.len()
+            );
+            // The tracker reads these streams at their originals, never at what the crash left.
+            for (k, v) in &out {
+                if let Some(s) = streams.iter_mut().find(|s| &s.key == k) {
+                    s.volume.clone_from(v);
+                }
+            }
+            let apps: HashSet<&str> = streams.iter().map(|s| s.app.as_str()).collect();
+            for s in left.into_iter().filter(|s| !apps.contains(s.app.as_str())) {
+                self.tracker.remember(s, now);
             }
         }
-        if changed && saved.is_empty() {
-            self.journal(&saved);
+        let level = self.envelope.level();
+        if level < 1.0 || !self.tracker.idle() {
+            out.extend(self.tracker.step(level, &streams, now));
         }
-        self.saved = saved;
+        let saved = self.tracker.saved();
+        if saved != self.saved && !saved.is_empty() {
+            self.write(&saved);
+            self.saved = saved;
+        }
+        out
+    }
+
+    /// After the volumes are set: the crash file goes once all is back. When to wake next (`None`: at the next want).
+    pub fn next(&mut self, now: Instant) -> Option<Instant> {
+        if self.tracker.saved().is_empty() && !self.saved.is_empty() {
+            self.write(&[]);
+            self.saved.clear();
+        }
+        // A mixer that failed is tried again while there is something to do.
+        let busy = self.envelope.level() < 1.0 || !self.tracker.idle();
+        if !self.recovering.is_empty() || (!self.problem.is_empty() && busy) {
+            return Some(now + HELD_STEP);
+        }
         match self.envelope.next(now) {
             Some(t) => Some(t),
             None if !self.tracker.idle() => Some(now + HELD_STEP),
@@ -547,22 +545,28 @@ impl<B: Backend> Runner<B> {
         }
     }
 
-    fn journal(&self, saved: &[Saved]) {
+    /// Ends any hold and fade: the next `plan` puts every stream back. For quitting.
+    pub fn release_now(&mut self, now: Instant) {
+        self.envelope.release_now(now);
+    }
+
+    fn write(&self, saved: &[Saved]) {
         if let Some(p) = &self.journal {
             write_journal(p, saved);
         }
     }
+}
 
-    /// Puts every stream back at once. For quitting.
-    pub fn finish(&mut self, now: Instant) {
-        self.envelope.release_now(now);
-        self.step(now);
+/// One turn on the real mixer: read it if needed, set what the plan says.
+fn tick<B: Backend>(d: &mut Ducking, b: &mut B, now: Instant) -> Option<Instant> {
+    if d.wake(now) {
+        for (k, v) in d.plan(b.streams(), now) {
+            if let Err(e) = b.set(&k, &v) {
+                log::warn!("duck: could not set a stream: {e}");
+            }
+        }
     }
-
-    #[cfg(test)]
-    pub fn backend(&mut self) -> &mut B {
-        &mut self.backend
-    }
+    d.next(now)
 }
 
 enum Msg {
@@ -592,10 +596,7 @@ impl Ducker {
         std::thread::Builder::new()
             .name("duck".into())
             .spawn(move || match make() {
-                Ok(b) => {
-                    let runner = Runner::new(b, std::process::id(), journal, Instant::now());
-                    run(runner, rx, &shown);
-                }
+                Ok(b) => run(Ducking::new(std::process::id(), journal), b, rx, &shown),
                 Err(e) => {
                     log::warn!("duck: {e}");
                     *shown.lock().unwrap_or_else(|p| p.into_inner()) = e;
@@ -651,8 +652,9 @@ impl Ducker {
     }
 }
 
-fn run<B: Backend>(mut r: Runner<B>, rx: Receiver<Msg>, problem: &Mutex<String>) {
-    let mut next: Option<Instant> = None;
+fn run<B: Backend>(mut d: Ducking, mut b: B, rx: Receiver<Msg>, problem: &Mutex<String>) {
+    // Puts back what a crash left, if anything.
+    let mut next = tick(&mut d, &mut b, Instant::now());
     loop {
         let msg = match next {
             Some(t) => match rx.recv_timeout(t.saturating_duration_since(Instant::now())) {
@@ -666,23 +668,30 @@ fn run<B: Backend>(mut r: Runner<B>, rx: Receiver<Msg>, problem: &Mutex<String>)
             },
         };
         let now = Instant::now();
-        match msg {
-            Some(Msg::Want(w)) => r.want(w, now),
-            Some(Msg::Finish(done)) => {
-                r.finish(now);
-                let _ = done.send(());
-                return;
+        let done = match msg {
+            Some(Msg::Want(w)) => {
+                d.want(w, now);
+                None
             }
-            None => {}
-        }
-        next = r.step(now);
+            Some(Msg::Finish(done)) => {
+                d.release_now(now);
+                Some(done)
+            }
+            None => None,
+        };
+        next = tick(&mut d, &mut b, now);
         let mut p = problem.lock().unwrap_or_else(|p| p.into_inner());
-        if *p != r.problem {
-            p.clone_from(&r.problem);
+        if *p != d.problem {
+            p.clone_from(&d.problem);
+        }
+        if let Some(done) = done {
+            let _ = done.send(());
+            return;
         }
     }
     // Every handle is gone: put the others back.
-    r.finish(Instant::now());
+    d.release_now(Instant::now());
+    tick(&mut d, &mut b, Instant::now());
 }
 
 #[cfg(test)]
