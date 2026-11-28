@@ -739,7 +739,7 @@ fn the_settings_view_changes_the_settings(cx: &mut TestAppContext) {
 
     let (view, cx, mut rx) = open(cx);
     // Tall enough for all of Settings > Voice without scrolling.
-    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(2400.)));
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(3000.)));
     signed_in(&view, cx);
     let (keys, watched) = std::sync::mpsc::channel();
     view.update(cx, |v, _| {
@@ -813,6 +813,33 @@ fn the_settings_view_changes_the_settings(cx: &mut TestAppContext) {
         assert!(!s.push_to_talk && s.input_device.is_some());
     });
     click(cx, "settings-ptt");
+
+    // Other apps: off, then on with its choices, then Reset puts it back off.
+    assert!(
+        cx.debug_bounds("settings-duck-amount").is_none(),
+        "off: no choices"
+    );
+    click(cx, "settings-duck");
+    for s in [
+        "settings-duck-when",
+        "settings-duck-amount",
+        "settings-duck-down",
+        "settings-duck-up",
+    ] {
+        assert!(cx.debug_bounds(s).is_some(), "{s} is drawn");
+    }
+    click(cx, "settings-duck-when");
+    click(cx, "settings-duck-when-2");
+    view.read_with(cx, |v, _| {
+        let s = &v.model.settings;
+        assert!(s.duck && s.duck_when == crate::settings::DuckWhen::Both);
+    });
+    click(cx, "reset-other-apps");
+    click(cx, "reset-confirm");
+    view.read_with(cx, |v, _| {
+        let s = &v.model.settings;
+        assert!(!s.duck && s.duck_when == crate::settings::DuckWhen::Others);
+    });
 
     // Out of the settings, the window's own V presses and releases push to talk (Wayland has only these).
     click(cx, "settings-close");

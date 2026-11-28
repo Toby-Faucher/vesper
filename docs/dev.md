@@ -105,9 +105,10 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
 - `VESPER_DEV_SHARE=1280x720` (debug builds, with `VESPER_DEV_VOICE`) shares moving colour bars in place of the screen through the
   real encoder and sender. `desktop/src/ui/dev.rs` lists the `VESPER_DEV_*` variables.
 - Check: `scripts/check-desktop.sh` (fmt, clippy `-D warnings`, tests). It is not part of `scripts/check.sh`; CI runs it as its own job.
-- `desktop/vendor/` holds patched copies of `gpui` 0.2.2, `gpui-component` 0.5.1, `vpx-rs` 0.2.1 and `env-libvpx-sys` 5.1.3
-  (`[patch.crates-io]` in `desktop/Cargo.toml`). Each `PATCHED.txt` says what changed and when to drop it. `vpx-rs` passed the
-  encoder's speed to libvpx as a pointer, so it was never set; `env-libvpx-sys` needs a newer bindgen for libclang 23. The GPUI
+- `desktop/vendor/` holds patched copies of `gpui` 0.2.2, `gpui-component` 0.5.1, `vpx-rs` 0.2.1, `env-libvpx-sys` 5.1.3 and
+  `wasapi` 0.27.0 (`[patch.crates-io]` in `desktop/Cargo.toml`). Each `PATCHED.txt` says what changed and when to drop it. `vpx-rs` passed the
+  encoder's speed to libvpx as a pointer, so it was never set; `env-libvpx-sys` needs a newer bindgen for libclang 23; `wasapi`
+  gains a wrapper of a session's volume, so the desktop crate itself stays free of unsafe code. The GPUI
   patches stop redraws in an idle
   window: GPUI's Wayland frame loop committed about 60 times a second, and an input that was not focused redrew the
   window on every caret blink. Measured in a headless sway with `WAYLAND_DEBUG=1` (surface commits per 10 idle seconds):
@@ -145,6 +146,16 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   after a day).
 - Voice uses the microphone and speakers chosen in Settings, by name, or the system defaults (cpal: ALSA on Linux, WASAPI on
   Windows). Echo cancellation is `sonora` (pure Rust AEC3), so neither Linux nor Windows needs a system package for it.
+- Other apps (Settings > Voice, off by default): while someone you can hear speaks in the call, or you speak, as the
+  setting says, the other apps on the computer play 20 to 80 % quieter, and fade back after a 400 ms hold
+  (`desktop/src/duck/`). Linux runs `pactl` (PulseAudio, or PipeWire's pulse server; `pactl -f json` needs version 16) and sets
+  each other app's sink input; Windows sets each other app's session volume in the volume mixer through WASAPI, on every
+  playback device. Vesper's own stream is never changed. Each app's volume is read once when it is first lowered and every
+  later value is that times the level, so lowering never stacks; an app you move while it is lowered is left where you put
+  it. Deafen, leaving the call, turning the setting off and quitting put the others back. The originals are kept in
+  `Vesper/ducked.json` in the config dir while anything is lowered, and the next start puts back what a crash left. The
+  logic is unit-tested against a fake mixer; the pactl parser against pactl's JSON. See
+  [known-issues.md](known-issues.md#desktop-client-v2-in-progress) for what was not tried.
 - Settings (the gear next to your name; Admin for staff and Log out are in the menu on your name; Settings > App holds Start with the computer, Start in the tray, what Close does and Copy diagnostics) are a JSON file, `Vesper/settings.json` in the OS config dir (`%APPDATA%`,
   `~/Library/Application Support`, `$XDG_CONFIG_HOME`). It holds no secrets. It also keeps whether the sidebar is hidden
   (the web keeps that in localStorage), the style and colour scheme, the ring's switch and volume, the notification switches, the mute and deafen keys, and the

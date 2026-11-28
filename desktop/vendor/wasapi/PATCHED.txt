@@ -1,0 +1,13 @@
+wasapi 0.27.0 from crates.io (MIT, LICENSE.txt, https://github.com/HEnquist/wasapi-rs), the safe WASAPI API that
+lowers other apps during a call on Windows (desktop/src/duck/windows.rs). Everything is the published crate: src/
+unchanged except the parts marked "vesper patch". Left out: README.md, AGENTS.md, Cargo.lock, Cargo.toml.orig,
+examples/ and tests/, and their entries (readme, [[example]], [[test]], dev-dependencies) in Cargo.toml.
+
+The addition (src/api.rs, AudioSessionControl::get_simpleaudiovolume and SimpleAudioVolume): 0.27.0 reaches a
+session's control but not its volume, ISimpleAudioVolume, the per-app slider of the Windows volume mixer. The wrapper
+gets and sets the master volume the way the crate wraps its other interfaces. vesper's own crates stay free of unsafe
+code; the two calls live here with the crate's other COM calls. src/lib.rs's crate doc pointed at README.md and is a
+line now.
+
+To update: drop this folder and its [patch.crates-io] entry in desktop/Cargo.toml once a release has a session volume
+wrapper (and move desktop/src/duck/windows.rs to it), or copy the new release here and apply the marked parts again.

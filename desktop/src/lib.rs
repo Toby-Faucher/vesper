@@ -1,6 +1,7 @@
 //! The Vesper desktop client. `net` talks to the server on its own thread, `model` holds what the app shows,
 //! `ui` draws it with GPUI, `voice` runs a call.
 
+pub mod duck;
 pub mod files;
 pub mod highlight;
 pub mod link;

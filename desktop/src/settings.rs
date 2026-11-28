@@ -19,6 +19,25 @@ pub enum Denoise {
     Off,
 }
 
+/// Who speaking lowers the other apps on this computer (Settings > Voice > Other apps).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DuckWhen {
+    /// Someone else in the call.
+    #[default]
+    Others,
+    /// Me.
+    Me,
+    /// Anyone.
+    Both,
+}
+
+/// How much lower the other apps play, in percent.
+pub const DUCK_AMOUNT: (u32, u32) = (20, 80);
+/// The longest fade down and back up, in ms.
+pub const DUCK_DOWN_MAX: u32 = 2_000;
+pub const DUCK_UP_MAX: u32 = 5_000;
+
 /// The share bitrate's range in kbps, the server's (`web/src/lib/share/ceiling.ts`).
 pub const MIN_KBPS: u32 = 500;
 pub const MAX_KBPS: u32 = 30_000;
@@ -51,6 +70,13 @@ pub struct Settings {
     pub bitrate_kbps: u32,
     /// The level marker, -100 to 0 dBFS (the web's `vad.thresholdDb`): the noise gate opens above it.
     pub gate_db: i32,
+    /// Lower the other apps on this computer while someone speaks in the call (`duck`), off by default: how much in
+    /// percent, who speaking does it, and how long fading down and back up take in ms.
+    pub duck: bool,
+    pub duck_amount: u32,
+    pub duck_when: DuckWhen,
+    pub duck_down_ms: u32,
+    pub duck_up_ms: u32,
     /// Device names; `None` or a name that is gone means the system default.
     pub input_device: Option<String>,
     pub output_device: Option<String>,
@@ -124,6 +150,11 @@ impl Default for Settings {
             muted_notice: true,
             bitrate_kbps: 64,
             gate_db: -50,
+            duck: false,
+            duck_amount: 50,
+            duck_when: DuckWhen::Others,
+            duck_down_ms: 150,
+            duck_up_ms: 800,
             input_device: None,
             output_device: None,
             start_with_computer: false,
@@ -155,6 +186,9 @@ impl Settings {
         self.bitrate_kbps = self.bitrate_kbps.clamp(32, 510);
         self.gate_db = self.gate_db.clamp(-100, 0);
         self.volume = self.volume.min(100);
+        self.duck_amount = self.duck_amount.clamp(DUCK_AMOUNT.0, DUCK_AMOUNT.1);
+        self.duck_down_ms = self.duck_down_ms.min(DUCK_DOWN_MAX);
+        self.duck_up_ms = self.duck_up_ms.min(DUCK_UP_MAX);
         if !matches!(self.share_fps, 30 | 60) {
             self.share_fps = 60;
         }
@@ -269,6 +303,11 @@ mod tests {
             muted_notice: false,
             bitrate_kbps: 96,
             gate_db: -42,
+            duck: true,
+            duck_amount: 70,
+            duck_when: DuckWhen::Both,
+            duck_down_ms: 0,
+            duck_up_ms: 1_500,
             input_device: Some("USB mic".into()),
             output_device: None,
             start_with_computer: true,
@@ -361,6 +400,28 @@ mod tests {
             (Denoise::DeepFilter, 64, true)
         );
         assert_eq!(s.volumes, HashMap::from([("a".into(), 50.0)]));
+
+        // Ducking: off unless the file says so, and its numbers kept in range.
+        std::fs::write(
+            &p,
+            r#"{"duck": true, "duck_amount": 95, "duck_when": "me", "duck_down_ms": 9000, "duck_up_ms": 9000}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&p);
+        assert!(!Settings::default().duck, "off by default");
+        assert_eq!(
+            (
+                s.duck,
+                s.duck_amount,
+                s.duck_when,
+                s.duck_down_ms,
+                s.duck_up_ms
+            ),
+            (true, 80, DuckWhen::Me, DUCK_DOWN_MAX, DUCK_UP_MAX)
+        );
+        std::fs::write(&p, r#"{"duck_amount": 5, "duck_when": "later"}"#).unwrap();
+        let s = Settings::load(&p);
+        assert_eq!((s.duck_amount, s.duck_when), (20, DuckWhen::Others));
 
         // Keys that are not keys go, a window too small to use is forgotten, an unknown close choice is the default.
         std::fs::write(
