@@ -792,9 +792,10 @@ impl Api {
             h.insert(COOKIE, c);
         }
         // A handshake that hangs would leave no Offline banner and nothing for Try now to cut short.
-        let Ok(r) =
-            tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(req)).await
-        else {
+        // TCP_NODELAY (the `true`): signaling is small frames, and Nagle would hold a second one
+        // back until the server's delayed ACK, about 40 ms on Linux.
+        let connect = tokio_tungstenite::connect_async_with_config(req, None, true);
+        let Ok(r) = tokio::time::timeout(CONNECT_TIMEOUT, connect).await else {
             return Err(Fail::Network);
         };
         match r {

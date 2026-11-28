@@ -354,6 +354,11 @@ pub(crate) async fn accept_loop(
                 continue;
             }
         };
+        // Signaling is small frames. With Nagle on, a small write waits for the peer's delayed ACK
+        // (about 40 ms on Linux): the load test's resume took 41.8 ms with it and 0.73 ms without.
+        if let Err(e) = tcp.set_nodelay(true) {
+            tracing::debug!("TCP_NODELAY for {peer}: {e}");
+        }
         let svc = app.clone().map_request(move |mut req: Request<Incoming>| {
             req.extensions_mut().insert(ConnectInfo(peer));
             req.map(Body::new)
