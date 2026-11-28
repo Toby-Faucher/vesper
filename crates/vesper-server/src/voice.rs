@@ -83,13 +83,24 @@ struct State {
     members: HashMap<String, Member>,
     /// The latest known version of each room, for `broadcast_room`. Set by joins and `refresh`.
     rooms: HashMap<i64, RoomInfo>,
-    /// Force-muted account ids. Kept across leave and rejoin until lifted (not across restarts).
-    force_muted: HashSet<String>,
+    /// Force-muted account ids. Kept across leave and rejoin until lifted or, for a timed one,
+    /// until it ends (not across restarts).
+    force_muted: HashMap<String, ForceMute>,
+    next_force_mute: u64,
     /// SFU ids of the connection checks that run.
     checks: HashSet<String>,
     /// The DM ring that is up, by room: one per call.
     rings: HashMap<i64, Ring>,
     next_ring: u64,
+}
+
+/// A force-mute that holds.
+#[derive(Clone, Copy)]
+struct ForceMute {
+    /// When a timed one lifts on its own (Unix ms).
+    until_ms: Option<i64>,
+    /// Its timer's token: a newer mute or a lift makes the old timer do nothing.
+    id: u64,
 }
 
 struct Ring {
@@ -291,7 +302,8 @@ impl Voice {
                 self.0.sfu.leave(user_id);
                 return Err(ErrorCode::Forbidden);
             }
-            let force_muted = st.force_muted.contains(user_id);
+            let force_mute = st.force_muted.get(user_id).copied();
+            let force_muted = force_mute.is_some();
             let member = Member {
                 room: room.id,
                 name: user.display_name.clone(),
@@ -320,8 +332,11 @@ impl Voice {
                 peers,
                 session,
             });
-            if force_muted {
-                tx.send(ServerMsg::ForceMuted { muted: true });
+            if let Some(f) = force_mute {
+                tx.send(ServerMsg::ForceMuted {
+                    muted: true,
+                    until_ms: f.until_ms,
+                });
             }
             let joined = ServerMsg::PeerJoined {
                 peer: member.peer(user_id),
@@ -504,7 +519,11 @@ impl Voice {
             .collect();
         tx.send(ServerMsg::Resumed { peers });
         // Always: a force mute may have been set or lifted meanwhile.
-        tx.send(ServerMsg::ForceMuted { muted: force_muted });
+        let until_ms = st.force_muted.get(user_id).and_then(|f| f.until_ms);
+        tx.send(ServerMsg::ForceMuted {
+            muted: force_muted,
+            until_ms,
+        });
         if let Some(sdp) = offer {
             tx.send(ServerMsg::Offer { sdp });
         }
@@ -763,21 +782,55 @@ impl Voice {
     }
 
     /// Set or lift a force-mute and tell the user's sockets with `ForceMuted`. It holds across
-    /// leave and rejoin until lifted. Lifting does not unmute: the user does that. The SFU drops
-    /// their audio while it holds, so a client that ignores it is not heard. True if the user is
-    /// in voice now.
-    pub fn force_mute(&self, user_id: &str, muted: bool) -> bool {
+    /// leave and rejoin until lifted, or with `for_time` until that much time has passed; a new
+    /// force-mute replaces the old one and its time. Lifting does not unmute: the user does that.
+    /// The SFU drops their audio while it holds, so a client that ignores it is not heard. True if
+    /// the user is in voice now.
+    pub fn force_mute(&self, user_id: &str, muted: bool, for_time: Option<Duration>) -> bool {
         let mut st = self.lock();
+        let mut until_ms = None;
         if muted {
-            st.force_muted.insert(user_id.into());
+            let id = st.next_force_mute;
+            st.next_force_mute += 1;
+            if let Some(d) = for_time {
+                let ms = i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
+                until_ms = Some(vesper_store::now_ms().saturating_add(ms));
+                let (voice, user) = (self.clone(), user_id.to_owned());
+                tokio::spawn(async move {
+                    tokio::time::sleep(d).await;
+                    voice.force_mute_ended(&user, id);
+                });
+            }
+            st.force_muted
+                .insert(user_id.into(), ForceMute { until_ms, id });
         } else {
             st.force_muted.remove(user_id);
         }
+        self.apply_force_mute(&mut st, user_id, muted, until_ms)
+    }
+
+    /// A timed force-mute's time is up: lift it, unless a newer mute or a lift came since.
+    fn force_mute_ended(&self, user_id: &str, id: u64) {
+        let mut st = self.lock();
+        if st.force_muted.get(user_id).is_none_or(|f| f.id != id) {
+            return;
+        }
+        st.force_muted.remove(user_id);
+        self.apply_force_mute(&mut st, user_id, false, None);
+    }
+
+    fn apply_force_mute(
+        &self,
+        st: &mut State,
+        user_id: &str,
+        muted: bool,
+        until_ms: Option<i64>,
+    ) -> bool {
         // Under the lock, so two force-mutes reach the SFU in the order they change `force_muted`.
         self.0.sfu.set_muted(user_id, muted);
         self.0
             .hub
-            .send_user(user_id, ServerMsg::ForceMuted { muted });
+            .send_user(user_id, ServerMsg::ForceMuted { muted, until_ms });
         let Some(m) = st.members.get_mut(user_id) else {
             return false;
         };

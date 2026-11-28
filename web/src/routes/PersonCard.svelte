@@ -2,6 +2,7 @@
   import * as I from '../lib/ui/icons';
   import type { ForceMute } from '../lib/gen/ForceMute';
   import { api, errorText } from '../lib/api';
+  import { FORCE_MUTE_CHOICES } from '../lib/call';
   import { navigate, session } from '../lib/session.svelte';
   import { href } from '../lib/route';
   import type { RoomInfo } from '../lib/gen/RoomInfo';
@@ -129,8 +130,18 @@
     {#if outranks}
       <div class="flex flex-col border-t border-subtle pt-2">
         {#if peer}
-          {@render action(peer.force_muted ? I.mic : I.micOff, peer.force_muted ? 'Allow to speak' : 'Mute for everyone', 'force-mute',
-            () => act('force-mute', { muted: !peer.force_muted }))}
+          {#if peer.force_muted}
+            {@render action(I.mic, 'Allow to speak', 'force-mute', () => act('force-mute', { muted: false }))}
+          {:else}
+            <!-- One row: the label, then how long. Each length is its own button. -->
+            <div class="act mute" role="group" aria-label="Mute for everyone" aria-busy={busy === 'force-mute' || undefined}>
+              <Icon d={I.micOff} /><span class="mr-auto truncate">Mute for everyone</span>
+              {#each FORCE_MUTE_CHOICES as c (c.label)}
+                <button type="button" class="len" aria-label="Mute for everyone {c.long}" aria-disabled={!!busy || undefined}
+                  onclick={() => busy || act('force-mute', { muted: true, seconds: c.seconds })}>{c.label}</button>
+              {/each}
+            </div>
+          {/if}
           {#if peer.share}{@render action(I.monitor, 'Stop share', 'stop-share', () => act('stop-share'))}{/if}
           {@render action(I.phoneOff, 'Remove from voice', 'kick', () => act('kick'))}
         {/if}
@@ -173,6 +184,18 @@
   .act.danger, .act.danger :global(svg) { color: var(--danger-fg); }
   .act[aria-busy] { cursor: progress; }
   .act:focus-visible { outline-offset: -2px; }
+  .act.mute:hover { background: none; }
+  .len {
+    flex: none;
+    height: 24px;
+    padding: 0 6px;
+    border-radius: var(--radius-sm);
+    color: var(--fg-2);
+    font-size: var(--text-xs, 12px);
+    transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+  }
+  .len:hover:not([aria-disabled]) { background: var(--bg-hover); color: var(--fg); }
+  .len:focus-visible { outline-offset: -2px; }
   .bio { overflow-wrap: anywhere; }
   .link { color: var(--fg-2); text-decoration: underline; text-underline-offset: 2px; }
   .link:hover { color: var(--fg); }

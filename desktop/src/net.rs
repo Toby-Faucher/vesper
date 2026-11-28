@@ -122,11 +122,11 @@ pub enum Cmd {
     PutAvatar(Png),
     /// A message on the socket. Dropped while it is down.
     Signal(ClientMsg),
-    /// `POST /api/users/{user_id}/{action}`: `force-mute` (with `muted`), `stop-share`, `kick` or `disconnect`.
+    /// `POST /api/users/{user_id}/{action}`: `force-mute` (with `mute`), `stop-share`, `kick` or `disconnect`.
     Moderate {
         user_id: String,
         action: &'static str,
-        muted: Option<bool>,
+        mute: Option<vesper_protocol::ForceMute>,
     },
     /// `POST /api/dms`: the DM with this person, made the first time.
     OpenDm(String),
@@ -1423,9 +1423,9 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
         Cmd::Moderate {
             user_id,
             action,
-            muted,
+            mute,
         } => {
-            let body = muted.map(|m| serde_json::json!({ "muted": m }));
+            let body = mute.map(|m| serde_json::to_value(m).expect("json"));
             let r = api
                 .call::<()>(
                     Method::POST,

@@ -4,7 +4,7 @@ use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext
 use gpui_component::Root;
 use serde_json::json;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use vesper_protocol::{Me, MessagePage, ServerMsg};
+use vesper_protocol::{ForceMute, Me, MessagePage, ServerMsg};
 
 use super::Vesper;
 use crate::model::{HEADPHONES, Phase, Screen};
@@ -480,7 +480,10 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
     apply(
         &view,
         cx,
-        Event::Server(Box::new(ServerMsg::ForceMuted { muted: true })),
+        Event::Server(Box::new(ServerMsg::ForceMuted {
+            muted: true,
+            until_ms: None,
+        })),
     );
     drain(&mut rx);
     click(cx, "call-mute");
@@ -1287,10 +1290,10 @@ fn the_person_card_opens_from_the_sidebar_and_moderates(cx: &mut TestAppContext)
             && (card.top() - row.top()).abs() < gpui::px(1.),
         "4 px right of the row, tops lined up: {card:?} {row:?}"
     );
-    click(cx, "person-force-mute");
+    click(cx, "person-mute-15m");
     let cmds = drain(&mut rx);
     assert!(
-        matches!(cmds.as_slice(), [Cmd::Moderate { user_id, action: "force-mute", muted: Some(true) }] if user_id == "b"),
+        matches!(cmds.as_slice(), [Cmd::Moderate { user_id, action: "force-mute", mute: Some(ForceMute { muted: true, seconds: Some(900) }) }] if user_id == "b"),
         "{cmds:?}"
     );
     apply(&view, cx, Event::Moderated(Err("Not allowed.".into())));
@@ -1304,7 +1307,7 @@ fn the_person_card_opens_from_the_sidebar_and_moderates(cx: &mut TestAppContext)
             cmds.as_slice(),
             [Cmd::Moderate {
                 action: "disconnect",
-                muted: None,
+                mute: None,
                 ..
             }]
         ),

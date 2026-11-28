@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use vesper_protocol::{ClientMsg, ErrorCode, Message, Role, RoomKind, ServerMsg};
+use vesper_protocol::{ClientMsg, ErrorCode, ForceMute, Message, Role, RoomKind, ServerMsg};
 
 use crate::net::{Cmd, Event};
 use crate::settings::Settings;
@@ -174,6 +174,8 @@ pub struct Call {
     pub muted: bool,
     pub deafened: bool,
     pub force_muted: bool,
+    /// When a timed force mute lifts on its own (Unix ms). None while one holds until lifted, or none holds.
+    pub force_muted_until: Option<i64>,
     /// The engine watches the muted mic for speech (`Model::listen`).
     listening: bool,
     /// The mic heard speech while muted by hand: the call bar says "You are muted".
@@ -247,6 +249,7 @@ impl Default for Call {
             muted: false,
             deafened: false,
             force_muted: false,
+            force_muted_until: None,
             listening: false,
             muted_speech: false,
             me_speaking: false,
@@ -1004,9 +1007,10 @@ impl Model {
             {
                 self.end_call(CALL_ENDED, false)
             }
-            ServerMsg::ForceMuted { muted } => {
-                // Lifting a force mute does not unmute.
+            ServerMsg::ForceMuted { muted, until_ms } => {
+                // Lifting a force mute does not unmute, whether a moderator lifted it or its time ran out.
                 (c.force_muted, c.muted) = (*muted, c.muted || *muted);
+                c.force_muted_until = until_ms.filter(|_| *muted);
                 if c.phase == Phase::Idle {
                     return vec![];
                 }
@@ -1477,7 +1481,7 @@ impl Model {
         &mut self,
         user_id: &str,
         what: &'static str,
-        muted: Option<bool>,
+        mute: Option<ForceMute>,
     ) -> Vec<Cmd> {
         if !self.person_busy.is_empty() {
             return vec![];
@@ -1489,7 +1493,7 @@ impl Model {
             Cmd::Moderate {
                 user_id: user_id.into(),
                 action: what,
-                muted,
+                mute,
             }
         }]
     }
@@ -2602,10 +2606,22 @@ mod tests {
         ));
         // A force mute closes it while the key is held.
         assert_eq!(
-            muted(&server(&mut m, ServerMsg::ForceMuted { muted: true })),
+            muted(&server(
+                &mut m,
+                ServerMsg::ForceMuted {
+                    muted: true,
+                    until_ms: None
+                }
+            )),
             Some(true)
         );
-        server(&mut m, ServerMsg::ForceMuted { muted: false });
+        server(
+            &mut m,
+            ServerMsg::ForceMuted {
+                muted: false,
+                until_ms: None,
+            },
+        );
         m.toggle_mute();
         assert!(m.live());
 
@@ -2698,9 +2714,15 @@ mod tests {
         m.toggle_mute();
         assert_eq!(listen(&m.toggle_deafen()), Some(false));
         assert_eq!(listen(&m.toggle_deafen()), Some(true));
-        let forced = ServerMsg::ForceMuted { muted: true };
+        let forced = ServerMsg::ForceMuted {
+            muted: true,
+            until_ms: None,
+        };
         assert_eq!(listen(&server(&mut m, forced)), Some(false));
-        let lifted = ServerMsg::ForceMuted { muted: false };
+        let lifted = ServerMsg::ForceMuted {
+            muted: false,
+            until_ms: None,
+        };
         assert_eq!(
             listen(&server(&mut m, lifted)),
             Some(true),
@@ -2726,19 +2748,50 @@ mod tests {
     #[test]
     fn force_mute_holds_and_lifting_does_not_unmute() {
         let mut m = in_call();
-        let cmds = server(&mut m, ServerMsg::ForceMuted { muted: true });
+        let cmds = server(
+            &mut m,
+            ServerMsg::ForceMuted {
+                muted: true,
+                until_ms: None,
+            },
+        );
         assert!(matches!(
             cmds.as_slice(),
             [Cmd::Voice(VoiceCmd::Muted(true))]
         ));
         assert!(m.toggle_mute().is_empty());
-        server(&mut m, ServerMsg::ForceMuted { muted: false });
+        server(
+            &mut m,
+            ServerMsg::ForceMuted {
+                muted: false,
+                until_ms: None,
+            },
+        );
         assert!(m.call.muted && !m.call.force_muted);
         assert_eq!(
             m.toggle_mute().len(),
             3,
             "muted, listen and the voice state"
         );
+    }
+
+    #[test]
+    fn a_timed_force_mute_keeps_its_end_until_it_lifts() {
+        let mut m = in_call();
+        let timed = ServerMsg::ForceMuted {
+            muted: true,
+            until_ms: Some(1_000_000),
+        };
+        server(&mut m, timed);
+        assert_eq!(m.call.force_muted_until, Some(1_000_000));
+        assert!(m.toggle_mute().is_empty(), "held");
+        let lifted = ServerMsg::ForceMuted {
+            muted: false,
+            until_ms: None,
+        };
+        server(&mut m, lifted);
+        assert!(m.call.muted && !m.call.force_muted);
+        assert_eq!(m.call.force_muted_until, None);
     }
 
     #[test]

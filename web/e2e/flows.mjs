@@ -758,7 +758,7 @@ try {
   const sent = [];
   a.on('request', (r) => { if (r.method() === 'POST' && r.url().includes(`/api/users/${bobId}/`)) sent.push(r.url().split('/').at(-1)); });
   await a.route('**/force-mute', async (r) => { await sleep(500); await r.continue(); });
-  const muteBtn = card.getByRole('button', { name: 'Mute for everyone' });
+  const muteBtn = card.getByRole('button', { name: 'Mute for everyone until a moderator lifts it' });
   await muteBtn.click();
   assert.equal(await muteBtn.getAttribute('aria-disabled'), 'true', 'the busy action is not aria-disabled');
   await muteBtn.click({ force: true }); // force: Playwright would wait for aria-disabled to clear
@@ -767,6 +767,11 @@ try {
   assert.deepEqual(sent, ['force-mute'], 'a busy action sent a second request');
   await card.getByRole('button', { name: 'Allow to speak' }).click();
   await mutedNotice(b).waitFor({ state: 'detached' });
+  // A timed mute says when it ends.
+  await card.getByRole('button', { name: 'Mute for everyone for 15 minutes' }).click();
+  await b.getByText(/^A moderator muted you until .+\.$/).waitFor();
+  await card.getByRole('button', { name: 'Allow to speak' }).click();
+  await b.getByText(/^A moderator muted you until/).waitFor({ state: 'detached' });
   // Disconnect asks first and sends nothing until confirmed; Cancel keeps bob connected.
   await card.getByRole('button', { name: 'Disconnect' }).click();
   const confirm = a.getByRole('dialog', { name: 'Disconnect bob?' });

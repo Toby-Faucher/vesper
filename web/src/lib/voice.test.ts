@@ -408,6 +408,14 @@ describe('in a call', () => {
     expect(voice).toMatchObject({ forceMuted: false, muted: true });
   });
 
+  it('a timed force_muted keeps its end until it lifts', async () => {
+    await joined();
+    sig.emit({ type: 'force_muted', muted: true, until_ms: 1_000_000 });
+    expect(voice).toMatchObject({ forceMuted: true, forceMutedUntil: 1_000_000, muted: true });
+    sig.emit({ type: 'force_muted', muted: false });
+    expect(voice).toMatchObject({ forceMuted: false, forceMutedUntil: null, muted: true });
+  });
+
   it('talking while muted shows "You are muted" for a while; the mic is read only while muted by hand and the setting is on', async () => {
     const { cap } = await joined();
     cap.hear.mockReturnValue(0.1); // loud enough to light the speaking ring

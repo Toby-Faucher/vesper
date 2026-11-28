@@ -296,7 +296,15 @@ pub struct RolePatch {
 #[ts(export)]
 pub struct ForceMute {
     pub muted: bool,
+    /// With `muted: true`: lift it on its own after this many seconds, 1 to 604800
+    /// ([`FORCE_MUTE_MAX_S`], 7 days). Missing: it holds until a moderator lifts it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub seconds: Option<u32>,
 }
+
+/// The longest timed force-mute: 7 days.
+pub const FORCE_MUTE_MAX_S: u32 = 7 * 24 * 3600;
 
 /// A `dm` is a locked room of exactly two people. Its `name` is generated; show the other member.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

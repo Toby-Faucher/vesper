@@ -27,6 +27,7 @@ use super::motion::{self, POP};
 use super::theme::{TEXT_BASE, TEXT_XS, TextStepExt, Tokens, tokens};
 use crate::link::Link;
 use crate::model::Phase;
+use vesper_protocol::ForceMute;
 
 /// Where each opener was drawn last frame, by key (`bar-<id>`, `person-<room>-<id>`, `name-<message>`, `composer`).
 pub type Anchors = Rc<RefCell<HashMap<String, Bounds<Pixels>>>>;
@@ -393,28 +394,60 @@ impl Vesper {
                 .border_color(t.line_subtle)
                 .pt(px(8.));
             if let Some(p) = &peer {
-                let forced = p.force_muted;
-                let uid = id.clone();
-                acts = acts.child(
-                    act_row(
-                        "person-force-mute",
-                        if forced { "mic" } else { "micOff" },
-                        if forced {
-                            "Allow to speak"
-                        } else {
-                            "Mute for everyone"
-                        },
-                        false,
-                        !busy.is_empty(),
-                        &t,
-                        window,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let uid = uid.clone();
-                        this.act(|m| m.person_act(&uid, "force-mute", Some(!forced)), cx)
-                    })),
-                );
+                if p.force_muted {
+                    let uid = id.clone();
+                    acts = acts.child(
+                        act_row(
+                            "person-force-mute",
+                            "mic",
+                            "Allow to speak",
+                            false,
+                            !busy.is_empty(),
+                            &t,
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let uid = uid.clone();
+                            let lift = ForceMute {
+                                muted: false,
+                                seconds: None,
+                            };
+                            this.act(|m| m.person_act(&uid, "force-mute", Some(lift)), cx)
+                        })),
+                    );
+                } else {
+                    // One row: the label, then how long. Each length is its own button (the web's person card).
+                    let mut row = div()
+                        .flex()
+                        .h(px(32.))
+                        .items_center()
+                        .gap(px(4.))
+                        .child(icon("micOff").text_color(t.fg_2).mr(px(4.)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .ellipsis()
+                                .child("Mute for everyone"),
+                        );
+                    for (sel, label, seconds) in FORCE_MUTE_CHOICES {
+                        let uid = id.clone();
+                        row = row.child(
+                            len_button(sel, label, !busy.is_empty(), &t, window, cx).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    let uid = uid.clone();
+                                    let mute = ForceMute {
+                                        muted: true,
+                                        seconds,
+                                    };
+                                    this.act(|m| m.person_act(&uid, "force-mute", Some(mute)), cx)
+                                }),
+                            ),
+                        );
+                    }
+                    acts = acts.child(row);
+                }
                 if p.share.is_some() {
                     let uid = id.clone();
                     acts = acts.child(
@@ -551,6 +584,40 @@ pub fn link_icon(l: &Link, t: &Tokens) -> Div {
 /// The card's `.act` button: a 32 px row 8 px past the card's padding each side, `--radius-sm`, the icon in `--fg-2`,
 /// hover `--bg-hover` (`--dur-1`); `danger` all in the danger colour. Busy, it ignores clicks.
 #[allow(clippy::too_many_arguments)]
+/// The moderator mute lengths (the web's `FORCE_MUTE_CHOICES`): selector, label, seconds (None: until lifted).
+pub const FORCE_MUTE_CHOICES: [(&str, &str, Option<u32>); 3] = [
+    ("person-mute-15m", "15 min", Some(15 * 60)),
+    ("person-mute-1h", "1 h", Some(3600)),
+    ("person-mute-held", "Until lifted", None),
+];
+
+/// A small text button in the "Mute for everyone" row.
+fn len_button(
+    id: &'static str,
+    text: &'static str,
+    busy: bool,
+    t: &Tokens,
+    window: &mut Window,
+    cx: &mut Context<Vesper>,
+) -> gpui::Stateful<Div> {
+    let (h, on_hover) = motion::hover(id, window, cx);
+    let h = if busy { 0. } else { h };
+    div()
+        .id(ElementId::Name(id.into()))
+        .debug_selector(move || id.into())
+        .flex()
+        .flex_none()
+        .h(px(24.))
+        .items_center()
+        .px(px(6.))
+        .rounded(t.radius_sm)
+        .text_step(TEXT_XS)
+        .text_color(mix(t.fg_2.into(), t.fg.into(), h))
+        .bg(mix(transparent_black(), t.bg_hover.into(), h))
+        .on_hover(on_hover)
+        .child(text)
+}
+
 fn act_row(
     id: &'static str,
     name: &'static str,

@@ -29,6 +29,7 @@ use super::theme::{TEXT_SM, TEXT_XS, TextStepExt, tokens};
 use crate::link::{Grade, quality, quality_text};
 use crate::model::{HEADPHONES, Model, Phase, REJOINING};
 use crate::net::Cmd;
+use crate::timeline::Locale;
 
 /// The bar's height: its 1 px borders, the 52 px row and the 28 px status line (its rule inside, border-box).
 pub const BAR_H: f32 = 82.;
@@ -78,6 +79,25 @@ pub fn clock(d: Duration) -> String {
 /// Avatars drawn in the bar; the rest is `+n`.
 const AVATARS: usize = 5;
 pub const FORCE_MUTED: &str = "A moderator muted you.";
+
+/// The notice while a moderator holds a force mute (`forceMutedText` in call.ts): a timed one says when it ends, with
+/// the day if that is not today.
+pub fn force_muted_text(until_ms: Option<i64>, now_ms: i64, loc: Locale) -> String {
+    use chrono::{Local, TimeZone};
+    let Some(until) = until_ms else {
+        return FORCE_MUTED.to_string();
+    };
+    let day = |ms: i64| Local.timestamp_millis_opt(ms).single();
+    let (Some(end), Some(now)) = (day(until), day(now_ms)) else {
+        return FORCE_MUTED.to_string();
+    };
+    let time = crate::timeline::clock(until, loc, false);
+    if end.date_naive() == now.date_naive() {
+        format!("A moderator muted you until {time}.")
+    } else {
+        format!("A moderator muted you until {} {time}.", end.format("%A"))
+    }
+}
 /// The web's `MUTED_SPEECH` (`muted-speech.ts`).
 pub const MUTED_SPEECH: &str = "You are muted. Unmute to be heard.";
 
@@ -271,7 +291,11 @@ impl Vesper {
         let notice = if !c.devices.is_empty() {
             Some(("call-devices", c.devices.clone()))
         } else if forced {
-            Some(("call-forced", FORCE_MUTED.to_string()))
+            let now = chrono::Utc::now().timestamp_millis();
+            Some((
+                "call-forced",
+                force_muted_text(c.force_muted_until, now, Locale::system()),
+            ))
         } else if !c.echo_off.is_empty() {
             Some(("call-echo", c.echo_off.clone()))
         } else if c.headphones {
@@ -773,7 +797,31 @@ pub(super) fn link_button(
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, noise_line};
+    use super::{FORCE_MUTED, clock, force_muted_text, noise_line};
+    use crate::timeline::Locale;
+    use chrono::{Local, TimeZone};
+
+    #[test]
+    fn a_timed_force_mute_says_when_it_ends() {
+        let us = Locale::from_tag("en-US");
+        let at = |d, h, m| {
+            Local
+                .with_ymd_and_hms(2026, 11, d, h, m, 0)
+                .unwrap()
+                .timestamp_millis()
+        };
+        assert_eq!(force_muted_text(None, at(28, 13, 0), us), FORCE_MUTED);
+        if crate::timeline::FIXED_CLOCK.get().is_none() {
+            assert_eq!(
+                force_muted_text(Some(at(28, 14, 5)), at(28, 13, 50), us),
+                "A moderator muted you until 2:05 PM."
+            );
+            assert_eq!(
+                force_muted_text(Some(at(30, 9, 30)), at(28, 23, 0), us),
+                "A moderator muted you until Monday 9:30 AM."
+            );
+        }
+    }
     use crate::voice::denoise::{DEEPFILTER, LOADING, RNNOISE};
     use std::time::Duration;
 
