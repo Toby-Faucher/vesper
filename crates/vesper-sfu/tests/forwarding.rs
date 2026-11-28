@@ -936,3 +936,135 @@ async fn keyframe_requests_are_rate_limited_per_sharer() {
     })
     .await;
 }
+
+fn ice_ufrag(sdp: &str) -> Option<&str> {
+    sdp.lines()
+        .find_map(|l| l.trim_end().strip_prefix("a=ice-ufrag:"))
+}
+
+/// A network change (the client's socket moves to a new address) followed by an ICE restart: the session, its
+/// tracks and DTLS stay, and media flows both ways again on the new address.
+#[tokio::test(flavor = "multi_thread")]
+async fn ice_restart_brings_media_back_after_a_network_change() {
+    let t = Ctx::loopback();
+    let a = t.join("r", "a").await;
+    let b = t.join("r", "b").await;
+    t.ready(&a, 1).await;
+    t.ready(&b, 1).await;
+    let offers_before = b.offers().len();
+
+    a.client.rebind().expect("rebind");
+    t.h.restart_ice("a");
+    t.wait_until("a offered new ice credentials", CONNECT, || {
+        a.offers()
+            .last()
+            .is_some_and(|o| a.offers().len() > 1 && ice_ufrag(o) != ice_ufrag(&a.offers()[0]))
+    })
+    .await;
+    t.wait_until("a connected again", CONNECT, || a.client.is_connected())
+        .await;
+
+    a.client.send_audio(50);
+    b.client.send_audio(50);
+    t.wait_until("b hears a", CONNECT, || {
+        heard(&b.client.received(), &a.client) >= 45
+    })
+    .await;
+    t.wait_until("a hears b", CONNECT, || {
+        heard(&a.client.received(), &b.client) >= 45
+    })
+    .await;
+    assert!(!a.closed() && !b.closed());
+    // Same session: b was never offered a's track stopped and added again.
+    assert_eq!(b.offers().len(), offers_before);
+    assert_eq!(b.client.remote_tracks(), 1);
+}
+
+/// The same network change without a restart: the media is gone and the SFU ends the session (the old behaviour,
+/// and the fallback when the client does not ask).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_network_change_without_a_restart_ends_the_session() {
+    let t = Ctx::loopback();
+    let a = t.join("r", "a").await;
+    t.wait_until("a connected", CONNECT, || a.client.is_connected())
+        .await;
+    a.client.rebind().expect("rebind");
+    t.wait_until("a closed", ICE_TIMEOUT, || a.closed()).await;
+}
+
+/// A restart that never connects (the client is gone) ends the session after `ice_restart_timeout`, well before the
+/// ~19 s of a plain ICE timeout.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_that_does_not_connect_ends_the_session() {
+    let t = Ctx::new(SfuConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        ice_restart_timeout: Duration::from_secs(1),
+        ..Default::default()
+    });
+    t.h.set_advertised(vec![t.h.local_addr()]);
+    let a = t.join("r", "a").await;
+    t.wait_until("a connected", CONNECT, || a.client.is_connected())
+        .await;
+    a.client.stop();
+    t.h.restart_ice("a");
+    let start = Instant::now();
+    t.wait_until("a closed", Duration::from_secs(8), || a.closed())
+        .await;
+    assert!(start.elapsed() < Duration::from_secs(8));
+}
+
+/// The SFU makes one offer at a time: a restart asked for while an offer is outstanding goes in the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_waits_for_the_outstanding_offer() {
+    let t = Ctx::loopback();
+    let a = t.join_silent("r", "a").await;
+    let _b = t.join("r", "b").await;
+    t.wait_until("a offered b's track", CONNECT, || a.offers().len() == 1)
+        .await;
+    t.h.restart_ice("a");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        a.offers().len(),
+        1,
+        "a second offer while one is outstanding"
+    );
+
+    let first = a.offers()[0].clone();
+    let answer = a.client.accept_offer(&first).expect("answer");
+    t.h.answer("a", answer);
+    t.wait_until("the restart offer", CONNECT, || a.offers().len() == 2)
+        .await;
+    let restart = a.offers()[1].clone();
+    assert_ne!(ice_ufrag(&restart), ice_ufrag(&first));
+    assert!(ice_ufrag(&restart).is_some());
+    // Answered, the session connects again.
+    let answer = a.client.accept_offer(&restart).expect("answer");
+    t.h.answer("a", answer);
+    t.wait_until("a connected", CONNECT, || a.client.is_connected())
+        .await;
+    assert!(!a.closed());
+}
+
+/// A call where nobody talks still hears the SFU every few seconds (STUN keepalives). The desktop app counts 5 s of
+/// nothing as lost media (`SILENT` in `desktop/src/voice/engine.rs`), so this must stay well under that.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_idle_call_hears_the_sfu_every_few_seconds() {
+    let t = Ctx::loopback();
+    let a = t.join("r", "a").await;
+    let b = t.join("r", "b").await;
+    t.ready(&a, 1).await;
+    t.ready(&b, 1).await;
+    let start = Instant::now();
+    let mut last = a.client.last_heard().expect("heard the sfu");
+    let mut longest = Duration::ZERO;
+    while start.elapsed() < Duration::from_secs(12) {
+        let heard = a.client.last_heard().expect("heard the sfu");
+        longest = longest.max(heard - last).max(heard.elapsed());
+        last = heard;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        longest < Duration::from_secs(4),
+        "{longest:?} without a packet"
+    );
+}

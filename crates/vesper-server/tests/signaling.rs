@@ -2921,3 +2921,81 @@ async fn an_offer_made_during_the_gap_comes_again_on_resume() {
     wait_until("carol's track at alice", || client.remote_tracks() == 2).await;
     no_peer_left(&mut b, &alice.user.user_id, Duration::from_millis(600)).await;
 }
+
+/// `restart_ice` after a network change: `joined` says the server takes it, the SFU's next offer carries new ICE
+/// credentials, the client answers it like any offer, and the media comes back on the same call. Nobody sees a leave
+/// or a join.
+#[tokio::test(flavor = "multi_thread")]
+async fn restart_ice_brings_the_media_back_on_the_same_call() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let mut a = Conn::open(&server, &alice).await;
+    a.join(room);
+    let joined = a
+        .until("Joined", |m| matches!(m, ServerMsg::Joined { .. }))
+        .await;
+    assert!(
+        matches!(
+            joined,
+            ServerMsg::Joined {
+                ice_restart: true,
+                ..
+            }
+        ),
+        "{joined:?}"
+    );
+    let (mut b, _, _) = Conn::joined(&server, &bob, room).await;
+    wait_until("media up", || {
+        a.client.is_connected()
+            && b.client.is_connected()
+            && a.client.remote_tracks() == 1
+            && b.client.remote_tracks() == 1
+    })
+    .await;
+    // Bob's own join is in alice's queue: start from empty queues.
+    for c in [&mut a, &mut b] {
+        while c.msgs.try_recv().is_ok() {}
+    }
+
+    a.client.rebind().expect("rebind");
+    a.send(&ClientMsg::RestartIce);
+    // Counted from now: nothing reaches alice's new socket before the restart.
+    let (a_from, b_from) = (a.client.sent().len(), b.client.sent().len());
+    let heard = |rx: &FakeClient, tx: &FakeClient, from: usize| {
+        let sent = tx.sent();
+        let sent = &sent[from.min(sent.len())..];
+        rx.received().iter().filter(|p| sent.contains(p)).count()
+    };
+    a.client.send_audio(100);
+    b.client.send_audio(100);
+    wait_until("bob hears alice again", || {
+        heard(&b.client, &a.client, a_from) >= 20
+    })
+    .await;
+    wait_until("alice hears bob again", || {
+        heard(&a.client, &b.client, b_from) >= 20
+    })
+    .await;
+
+    // The same call: no leave, no join, and bob was not offered alice's track again.
+    assert_eq!(b.client.remote_tracks(), 1);
+    for c in [&mut a, &mut b] {
+        while let Ok(m) = c.msgs.try_recv() {
+            assert!(
+                !matches!(m, ServerMsg::PeerLeft { .. } | ServerMsg::PeerJoined { .. }),
+                "{m:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn restart_ice_needs_a_call() {
+    let server = TestServer::new().await;
+    let alice = server.account("alice", Role::Member).await;
+    let mut a = Conn::open(&server, &alice).await;
+    a.send(&ClientMsg::RestartIce);
+    a.expect_error(ErrorCode::BadMessage).await;
+}

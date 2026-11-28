@@ -19,5 +19,6 @@ To change a decision, add a new record that supersedes the old one and set the o
 | [0012](0012-desktop-share-libvpx.md) | The desktop app encodes its screen with libvpx, linked statically | accepted |
 | [0013](0013-share-presets.md) | Sharp and Smooth are presets of frame rate, size and bitrate, the same on web and desktop | accepted |
 | [0014](0014-opus-packets-stay-20-ms.md) | Opus packets stay at 20 ms, no 10 ms option | proposed |
+| [0014](0014-ice-restart.md) | A lost media connection is restarted, not rejoined | accepted |
 
 The design itself is in [the spec](../superpowers/specs/2026-10-30-vesper-design.md).

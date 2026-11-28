@@ -5,8 +5,9 @@ import type { ServerMsg } from './gen/ServerMsg';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-class FakePC {
+class FakePC extends EventTarget {
   static last: FakePC;
+  iceConnectionState = 'new';
   log: string[] = [];
   active = 0;
   maxActive = 0;
@@ -23,7 +24,7 @@ class FakePC {
   video = { track: null };
   added: unknown[][] = []; // addTrack and addTransceiver calls, in order
   offered: unknown[][] = []; // `added` when the offer was made
-  constructor() { FakePC.last = this; }
+  constructor() { super(); FakePC.last = this; }
   getSenders() { return [this.sender, this.video]; }
   addTrack(t: { kind: string }) { this.added.push(['track', t.kind]); }
   addTransceiver(kind: string, init: unknown) { this.added.push(['transceiver', kind, init]); return { sender: this.video }; }
@@ -57,7 +58,7 @@ function setup() {
   const onError = vi.fn();
   return { sent, sig, stream, onError, stop, emit: (m: ServerMsg) => msg(m), close: () => close() };
 }
-const joined: ServerMsg = { type: 'joined', user_id: 'u', answer: 'a', peers: [], session: 0 };
+const joined: ServerMsg = { type: 'joined', user_id: 'u', answer: 'a', peers: [], session: 0, ice_restart: false };
 afterEach(() => vi.unstubAllGlobals());
 
 const str0mSdp = (dir: string) =>
@@ -240,5 +241,38 @@ describe('joinRoom', () => {
     expect(t.sent.map((m) => m.type)).toEqual(['join']);
     t2.emit({ type: 'error', code: 'bad_message', message: 'x' });
     expect(t.onError).toHaveBeenCalledOnce();
+  });
+  const ice = (s: string) => {
+    FakePC.last.iceConnectionState = s;
+    FakePC.last.dispatchEvent(new Event('iceconnectionstatechange'));
+  };
+  it('asks for an ICE restart on the call socket when the media drops, only if the server takes it', async () => {
+    const old = setup();
+    const p0 = joinRoom(old.sig, { roomId: 1, stream: old.stream, bitrateKbps: 64 });
+    await tick();
+    old.emit(joined); // an older server: no ice_restart
+    (await p0).off();
+    ice('disconnected');
+    expect(old.sent.map((m) => m.type)).toEqual(['join']);
+
+    const t = setup();
+    const p = joinRoom(t.sig, { roomId: 1, stream: t.stream, bitrateKbps: 64 });
+    await tick();
+    t.emit({ ...joined, ice_restart: true });
+    const r = await p;
+    ice('connected');
+    ice('disconnected');
+    expect(t.sent.map((m) => m.type)).toEqual(['join', 'restart_ice']);
+    // The socket dropped meanwhile: the ask went out on the dead one, so the resumed socket asks again.
+    const t2 = setup();
+    r.rebind(t2.sig);
+    expect(t2.sent).toEqual([]);
+    t2.emit({ type: 'resumed', peers: [] });
+    expect(t2.sent.map((m) => m.type)).toEqual(['restart_ice']);
+    // off() (the call ended) stops watching.
+    r.off();
+    ice('connected');
+    ice('failed');
+    expect(t2.sent).toHaveLength(1);
   });
 });

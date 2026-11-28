@@ -556,6 +556,10 @@ impl Calls {
                 voice.answer(&j.user_id, j.session, sdp);
                 None
             }
+            (Ok(ClientMsg::RestartIce), Some(j)) => {
+                voice.restart_ice(&j.user_id, j.session);
+                None
+            }
             (Ok(ClientMsg::SetVoiceState { muted, deafened }), Some(j)) => {
                 voice.set_state(&j.user_id, j.session, muted, deafened);
                 None

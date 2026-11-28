@@ -33,6 +33,47 @@ With sessions (release build, 12 speakers on loopback, 2026-11-01, the commands 
 
 The server's `no advertised addresses` warning is expected on loopback; the fake clients use host candidates. Run the load test on the same machine as the server: client and server CPU are then both on that box, so read the CPU figure as an upper bound.
 
+
+### Network change and ICE restart
+
+`--network-changes N` moves N speakers' media sockets to a new port after the run, one at a time while everyone talks, and times
+how long until the speaker hears every other speaker and every other speaker hears it again. The old socket closes, as a network
+change kills the old address. The WebSocket stays up. `--trigger` says what tells the speaker: `network` (it knows at once, like
+the browser's `online` event or the desktop app's route check) or `lost` (ICE Disconnected, or nothing from the SFU for 5 s, as
+the desktop app). `--recovery` is `restart` (`restart_ice` on the same call, [ADR 0014](../decisions/0014-ice-restart.md)) or
+`rejoin` (a new join on a new socket, the fallback). The figures are in `--json` under `network_change`.
+
+```sh
+target/release/vesper-loadtest --url ws://127.0.0.1:47123/ws --origin http://127.0.0.1:47123 \
+  --tokens $DATA/tokens --room-id 1 --speakers 4 --seconds 3 --network-changes 5 --trigger network --recovery restart
+```
+
+Measured on 2026-11-28 (release build, loopback, i7-12700, 4 speakers, 5 changes each, a fresh server per row, on top of
+`0886f8d`):
+
+| Trigger | Recovery | Detected (median) | Audio back both ways (median, max) |
+|---|---|---|---|
+| `network` | `restart` | 0 ms | 354 ms, 614 ms |
+| `network` | `rejoin` | 0 ms | 77 ms, 86 ms |
+| `lost` | `restart` | 4992 ms | 5355 ms, 5607 ms |
+| `lost` | `rejoin` | 4994 ms | 5079 ms, 5113 ms |
+
+Before ICE restart nothing brought the media back by itself. The SFU ended the session about 19 s after the change (the
+`a_network_change_without_a_restart_ends_the_session` test in `crates/vesper-sfu/tests/forwarding.rs`). The web app then said
+"Your call ended", and the desktop app ended the call too. str0m's own ICE Disconnected came after about 23 s on the client, so
+a client could not even see the loss before the SFU gave up. That is why the desktop app counts 5 s with no packet as lost media.
+An idle call hears the SFU at least every 3 s (`an_idle_call_hears_the_sfu_every_few_seconds`).
+
+What the numbers say:
+
+- With a restart, ICE is connected again about 20 ms after the ask on loopback. Most of the rest is str0m holding audio after
+  the sequence gap the outage left: a stream waits for 15 more packets (300 ms at 20 ms) before it delivers past a gap
+  (`reordering_size_audio`). The SFU does this after any loss burst, not only here. A rejoin starts new streams, so it has no gap,
+  and on loopback its extra round trips (a DTLS handshake, an offer and answer for every other person) cost nothing. That is why
+  the rejoin is faster in this table.
+- The restart keeps the call: the others see no leave and no join and keep the person's track, and shares and watches stay. On a
+  real network each round trip the rejoin adds costs time. Not measured: a rejoin and a restart over a real network, and a real
+  browser.
 ## Video load
 
 Voice and video share one SFU thread, so a screen share must never make voice break up. `vesper-loadtest` can add sharers: `--sharers N` (default 0) makes the first N speakers share a screen, and `--share-mbps M` (default 10, 1 to 30) sets the rate. Every speaker watches every sharer. Sharers send 60 frames a second of `M * 1_000_000 / 8 / 60` bytes each. The readiness gate counts audio tracks only. PASS is still the audio rule (95% in aggregate and from each peer); video delivery is printed per viewer and sharer and does not decide PASS. The "video" figure is frames received out of frames queued (`seconds * 60`); the fake sender paces at about 57 frames a second in practice, so a pair that lost nothing still shows about 93 to 95%.

@@ -275,6 +275,11 @@ fn handle_command(
                 c.hold(on);
             }
         }
+        Command::RestartIce { user } => {
+            if let Some(c) = live(clients, &user) {
+                c.want_ice_restart();
+            }
+        }
         Command::SetAdvertised(addrs) => {
             check_advertised(socket_addr, &addrs);
             *advertised = addrs;

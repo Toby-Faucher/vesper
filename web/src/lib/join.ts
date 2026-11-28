@@ -5,6 +5,7 @@ import { tuneOpus } from './audio/opus';
 import { applyBitrate } from './devices';
 import type { ServerMsg } from './gen/ServerMsg';
 import { SIGNAL_MESSAGES, type Signaling } from './signaling';
+import { watchIce } from './ice-restart';
 
 type Kind = 'audio' | 'video';
 
@@ -21,6 +22,8 @@ export async function joinRoom(
     /** `id` is the sender's user_id: their voice and their screen share it, told apart by kind. */
     onRemoteStream?: (id: string, s: MediaStream, kind: Kind) => void;
     onRemoteStreamEnd?: (id: string, kind: Kind) => void;
+    /** ICE restarts did not bring the media back (see ice-restart.ts): the caller joins the call again. */
+    onLost?: () => void;
   },
 ): Promise<{
   pc: RTCPeerConnection; peers: Peer[]; userId: string; off: () => void; video: RTCRtpSender;
@@ -70,7 +73,7 @@ export async function joinRoom(
   // The socket outlives the call: off() drops this call's handlers.
   const offs: (() => void)[] = [];
   const off = () => offs.splice(0).forEach((f) => f());
-  const joined = new Promise<{ answer: string; peers: Peer[]; user_id: string; session?: number }>((resolve, reject) => {
+  const joined = new Promise<{ answer: string; peers: Peer[]; user_id: string; session?: number; ice_restart?: boolean }>((resolve, reject) => {
     // Before the join is answered a close fails it. After, the call outlives the socket (the caller resumes it or ends it).
     offs.push(sig.onClose(() => {
       if (settled) return;
@@ -106,7 +109,9 @@ export async function joinRoom(
   const onCall = (m: ServerMsg) => {
     if (m.type === 'error') report(Object.assign(new Error(SIGNAL_MESSAGES[m.code] ?? 'The server refused that. Try again.'), { code: m.code }));
     else if (m.type === 'offer') chain = chain.then(() => handleOffer(m.sdp)).catch(report);
+    else if (m.type === 'resumed') ice?.kick(); // an ask that went out on the dead socket is lost
   };
+  let ice: ReturnType<typeof watchIce> | undefined; // set once the server says it takes restart_ice
   const rebind = (s: Signaling) => {
     off();
     cur = s;
@@ -114,8 +119,9 @@ export async function joinRoom(
   };
 
   try {
-    const { answer, peers, user_id, session = 0 } = await joined;
+    const { answer, peers, user_id, session = 0, ice_restart = false } = await joined;
     await pc.setRemoteDescription({ type: 'answer', sdp: tune(answer) });
+    if (ice_restart) ice = watchIce(pc, () => cur.send({ type: 'restart_ice' }), () => opts.onLost?.());
     const audio = pc.getSenders().find((x) => x.track?.kind === 'audio');
     if (audio) {
       await applyBitrate(audio, opts.bitrateKbps).catch(report); // the SDP value is only a hint
@@ -124,8 +130,13 @@ export async function joinRoom(
       p.encodings?.forEach((e) => (e.priority = e.networkPriority = 'high'));
       await audio.setParameters(p).catch(() => {});
     }
-    return { pc, peers, userId: user_id, off, video, session, rebind };
+    const end = () => {
+      ice?.stop();
+      off();
+    };
+    return { pc, peers, userId: user_id, off: end, video, session, rebind };
   } catch (e) {
+    ice?.stop();
     off();
     pc.close();
     throw e;

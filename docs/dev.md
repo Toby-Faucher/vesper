@@ -100,7 +100,7 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   the packages need no libvpx on the user's machine ([ADR 0012](decisions/0012-desktop-share-libvpx.md)).
 - How fast a share is sent: `cd desktop && ../scripts/capped.sh cargo test --release --lib -- --ignored share_bench --nocapture
   --test-threads 1`. It uses `web/e2e/parity/image-viewer-side.png` (`desktop/scripts/parity.sh image-viewer` writes it), else a
-  page of made-up text, and prints, for each preset ([ADR 0013](decisions/0013-share-presets.md)) on 1080p, 1440p and 4K screens,
+  page of made-up text, and prints, for each preset ([ADR 0014](decisions/0013-share-presets.md)) on 1080p, 1440p and 4K screens,
   the size sent, the milliseconds a frame takes to convert and to encode, the most frames a second that allows, the bitrate libvpx
   really sent at the preset's frame rate, the keyframe size and the luma PSNR after the viewers' decoder.
 - `VESPER_DEV_SHARE=1280x720` (debug builds, with `VESPER_DEV_VOICE`) shares moving colour bars in place of the screen through the

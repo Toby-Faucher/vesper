@@ -189,6 +189,8 @@ pub struct Call {
     pub rejoin: Option<(i64, Instant)>,
     /// The server's number for this call, from `joined`, for `resume` (0 from an older server: no resume).
     pub session: u64,
+    /// The server takes `restart_ice` for this call (from `joined`; false from an older server).
+    pub ice_restart: bool,
     /// The socket dropped mid-call, and since when: the call and its engine go on, and the next socket takes it back.
     pub resuming: Option<Instant>,
     /// Why the last call ended or what went wrong in this one.
@@ -258,6 +260,7 @@ impl Default for Call {
             speaking: vec![],
             rejoin: None,
             session: 0,
+            ice_restart: false,
             resuming: None,
             error: String::new(),
             filter: String::new(),
@@ -979,9 +982,12 @@ impl Model {
         let c = &mut self.call;
         match m {
             ServerMsg::Joined {
-                answer, session, ..
+                answer,
+                session,
+                ice_restart,
+                ..
             } if c.phase == Phase::Joining => {
-                (c.phase, c.session) = (Phase::Joined, *session);
+                (c.phase, c.session, c.ice_restart) = (Phase::Joined, *session, *ice_restart);
                 let mut cmds = vec![Cmd::Voice(VoiceCmd::Answer(answer.clone()))];
                 // A force mute that came while joining.
                 if c.muted || c.deafened {
@@ -1141,6 +1147,27 @@ impl Model {
                 c.connected = true;
                 vec![]
             }
+            // The engine lost the media or saw the network change. While the socket is away the
+            // ask waits: the engine asks again every few seconds while the media is down.
+            VoiceEvent::RestartIce
+                if c.phase == Phase::Joined && c.ice_restart && c.resuming.is_none() =>
+            {
+                vec![Cmd::Signal(ClientMsg::RestartIce)]
+            }
+            // ICE restarts did not bring the media back (or the server takes none): join the room again, as after a
+            // failed resume. Offline, the next hello joins it.
+            VoiceEvent::Lost if c.phase == Phase::Joined => {
+                let room = c.room.expect("a call has a room");
+                let mut cmds = self.end_call("", false);
+                if self.online {
+                    cmds.extend(self.join_voice(room));
+                } else {
+                    self.call.rejoin = Some((room, Instant::now()));
+                }
+                cmds
+            }
+            // Before the server answered there is no call to join again; the engine has stopped.
+            VoiceEvent::Lost => self.end_call(crate::voice::LOST, true),
             VoiceEvent::Speaking { me, peers } => {
                 (c.me_speaking, c.speaking) = (me, peers);
                 vec![]
@@ -2442,6 +2469,7 @@ mod tests {
             answer: "ans".into(),
             peers: vec![],
             session: 0,
+            ice_restart: false,
         };
         assert!(
             matches!(server(&mut m, joined).as_slice(), [Cmd::Voice(VoiceCmd::Answer(a))] if a == "ans")
@@ -2947,6 +2975,59 @@ mod tests {
             (m.call.phase, m.call.error.as_str()),
             (Phase::Idle, "This room is full.")
         );
+    }
+
+    /// The engine's restart asks go to the server only when `joined` said it takes them, and not while the socket is
+    /// away (the engine asks again).
+    #[test]
+    fn restart_ice_goes_out_only_to_a_server_that_takes_it() {
+        let mut m = in_call();
+        assert!(
+            voice(&mut m, VoiceEvent::RestartIce).is_empty(),
+            "an older server"
+        );
+        m.call.ice_restart = true;
+        let cmds = voice(&mut m, VoiceEvent::RestartIce);
+        assert!(matches!(
+            cmds.as_slice(),
+            [Cmd::Signal(ClientMsg::RestartIce)]
+        ));
+        m.call.session = 5;
+        m.apply(Event::Offline {
+            retry_in: std::time::Duration::from_secs(1),
+        });
+        assert!(
+            voice(&mut m, VoiceEvent::RestartIce).is_empty(),
+            "socket away"
+        );
+    }
+
+    /// The engine gave up on the media: the call is joined again, at once when online, else after the next hello.
+    #[test]
+    fn lost_media_joins_the_call_again() {
+        let mut m = in_call();
+        let cmds = voice(&mut m, VoiceEvent::Lost);
+        assert!(
+            matches!(cmds.first(), Some(Cmd::Voice(VoiceCmd::Stop))),
+            "{cmds:?}"
+        );
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, Cmd::Signal(ClientMsg::Leave)))
+        );
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, Cmd::Voice(VoiceCmd::Start { .. })))
+        );
+        assert_eq!((m.call.phase, m.call.room), (Phase::Starting, Some(1)));
+        assert!(m.call.error.is_empty());
+
+        let mut m = in_call();
+        m.online = false;
+        let cmds = voice(&mut m, VoiceEvent::Lost);
+        assert!(matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Stop)]));
+        assert!(m.call.rejoin.is_some_and(|(r, _)| r == 1));
     }
 
     #[test]
@@ -3730,6 +3811,7 @@ mod tests {
             answer: "ans".into(),
             peers: vec![],
             session: 0,
+            ice_restart: false,
         };
         assert!(sent(&server(&mut m, joined)), "Joined sends it");
         assert!(sent(&m.toggle_mute()));

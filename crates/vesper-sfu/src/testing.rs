@@ -42,7 +42,22 @@ struct State {
     tag: u64,
     send_mid: Mid,
     pending: Option<SdpPendingOffer>,
+    /// DTLS is up (str0m's `Event::Connected`, once per session) and ICE is connected now.
+    dtls: bool,
+    ice: bool,
     connected: bool,
+    /// Since when ICE is Disconnected; `None` while it is not.
+    ice_lost: Option<Instant>,
+    /// When the last datagram reached the current socket.
+    heard: Option<Instant>,
+    /// The SFU's ICE username fragment in its last SDP: a new one is an ICE restart.
+    remote_ufrag: Option<String>,
+    /// The address media goes from, and a new socket [`FakeClient::rebind`] made for the driver to take.
+    addr: SocketAddr,
+    rebind: Option<UdpSocket>,
+    /// A rebound socket's address that is not a local candidate yet: it becomes one at the next ICE restart, as a
+    /// browser gathers candidates again only then.
+    ungathered: Option<SocketAddr>,
     /// Every incoming m-line negotiated so far, in order (a recycled mid appears again).
     remote_tracks: Vec<(Mid, MediaKind)>,
     to_send: usize,
@@ -108,7 +123,15 @@ impl FakeClient {
             tag: TAG.fetch_add(1, Ordering::Relaxed),
             send_mid,
             pending: Some(pending),
+            dtls: false,
+            ice: false,
             connected: false,
+            ice_lost: None,
+            heard: None,
+            remote_ufrag: None,
+            addr,
+            rebind: None,
+            ungathered: None,
             remote_tracks: vec![],
             to_send: 0,
             next_send: Instant::now(),
@@ -124,7 +147,7 @@ impl FakeClient {
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (shared, stop) = (shared.clone(), stop.clone());
-            std::thread::spawn(move || drive(socket, addr, shared, stop))
+            std::thread::spawn(move || drive(socket, shared, stop))
         };
         Ok(FakeClient {
             shared,
@@ -147,7 +170,9 @@ impl FakeClient {
         s.rtc
             .sdp_api()
             .accept_answer(pending, answer)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        s.remote_ufrag = ufrag(sdp);
+        Ok(())
     }
 
     /// Accept an SFU renegotiation offer and return the SDP answer.
@@ -159,7 +184,36 @@ impl FakeClient {
             .sdp_api()
             .accept_offer(offer)
             .map_err(|e| e.to_string())?;
+        let restart = ufrag(sdp) != s.remote_ufrag;
+        s.remote_ufrag = ufrag(sdp);
+        // An ICE restart gathers again: a rebound socket's address becomes a candidate now. It is not in the answer
+        // (no trickle), so the SFU learns it from the checks, as a peer-reflexive candidate.
+        if restart && let Some(addr) = s.ungathered.take() {
+            let c = Candidate::host(addr, "udp").map_err(|e| e.to_string())?;
+            s.rtc.add_local_candidate(c);
+        }
         Ok(answer.to_sdp_string())
+    }
+
+    /// A network change: media moves to a new socket on a new port and the old one closes, so nothing goes out from
+    /// the old address any more. As in a browser, the new address is used only after an ICE restart (an SFU offer with
+    /// new ICE credentials, see [`accept_offer`](Self::accept_offer)). Returns the new address.
+    pub fn rebind(&self) -> std::io::Result<SocketAddr> {
+        let socket = UdpSocket::bind("127.0.0.1:0")?;
+        let addr = socket.local_addr()?;
+        let mut s = self.state();
+        (s.addr, s.rebind, s.ungathered) = (addr, Some(socket), Some(addr));
+        Ok(addr)
+    }
+
+    /// When the last datagram (media, RTCP, STUN) from the SFU reached this client's socket.
+    pub fn last_heard(&self) -> Option<Instant> {
+        self.state().heard
+    }
+
+    /// Since when ICE is Disconnected, like a browser's `iceConnectionState`; `None` while it is not.
+    pub fn ice_lost_since(&self) -> Option<Instant> {
+        self.state().ice_lost
     }
 
     /// Queue `n` Opus-shaped packets, sent at 20 ms pacing once ICE is connected.
@@ -272,10 +326,16 @@ impl Drop for FakeClient {
     }
 }
 
-fn drive(socket: UdpSocket, addr: SocketAddr, shared: Arc<Mutex<State>>, stop: Arc<AtomicBool>) {
+fn drive(mut socket: UdpSocket, shared: Arc<Mutex<State>>, stop: Arc<AtomicBool>) {
     let mut buf = vec![0; 2000];
     while !stop.load(Ordering::Relaxed) {
-        let timeout = shared.lock().unwrap().poll(&socket);
+        let timeout = {
+            let mut s = shared.lock().unwrap();
+            if let Some(new) = s.rebind.take() {
+                socket = new; // the old socket closes here: its address is gone
+            }
+            s.poll(&socket)
+        };
         // Short cap so SDP changes made through the API take effect promptly.
         let wait = timeout
             .saturating_duration_since(Instant::now())
@@ -293,12 +353,13 @@ fn drive(socket: UdpSocket, addr: SocketAddr, shared: Arc<Mutex<State>>, stop: A
         if let Some((n, source)) = received
             && let Ok(contents) = buf[..n].try_into()
         {
+            s.heard = Some(Instant::now());
             let input = Input::Receive(
                 Instant::now(),
                 Receive {
                     proto: Protocol::Udp,
                     source,
-                    destination: addr,
+                    destination: s.addr,
                     contents,
                 },
             );
@@ -319,14 +380,29 @@ impl State {
         loop {
             match self.rtc.poll_output() {
                 Ok(Output::Timeout(t)) => return t,
-                Ok(Output::Transmit(t)) => {
+                // A packet from a local candidate whose socket is gone (after `rebind`) has no way out.
+                Ok(Output::Transmit(t)) if t.source == self.addr => {
                     let _ = socket.send_to(&t.contents, t.destination);
                 }
+                Ok(Output::Transmit(_)) => {}
                 Ok(Output::Event(e)) => match e {
                     // ICE + DTLS done; media written before this is silently dropped.
-                    Event::Connected => self.connected = true,
-                    Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
-                        self.connected = false;
+                    Event::Connected => {
+                        self.dtls = true;
+                        self.connected = self.ice;
+                    }
+                    // DTLS outlives an ICE restart: connected again as soon as ICE is.
+                    Event::IceConnectionStateChange(state) => {
+                        self.ice = matches!(
+                            state,
+                            IceConnectionState::Connected | IceConnectionState::Completed
+                        );
+                        self.connected = self.dtls && self.ice;
+                        if state == IceConnectionState::Disconnected {
+                            self.ice_lost.get_or_insert_with(Instant::now);
+                        } else if self.ice {
+                            self.ice_lost = None;
+                        }
                     }
                     Event::MediaAdded(m) if m.direction == Direction::RecvOnly => {
                         self.remote_tracks.push((m.mid, m.kind));
@@ -422,4 +498,11 @@ impl State {
             self.next_send = now + self.audio_interval;
         }
     }
+}
+
+/// The first `a=ice-ufrag` of an SDP.
+fn ufrag(sdp: &str) -> Option<String> {
+    sdp.lines()
+        .find_map(|l| l.trim_end().strip_prefix("a=ice-ufrag:"))
+        .map(String::from)
 }
