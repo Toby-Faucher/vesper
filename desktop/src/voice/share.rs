@@ -4,11 +4,15 @@
 //! bitrate, and hands each frame to the call engine, which sends it on its video m-line. Neither runs on the UI or the
 //! call's thread, so a slow encode costs frames, never voice. `share_bench` (ignored) measures each step.
 //!
+//! The bitrate follows the upload: the engine passes str0m's bandwidth estimate (`Sending::link`), and `Follow`
+//! turns it into the encoder's bitrate, never above the share's own (the preset's or the dialog's). libvpx takes
+//! a new bitrate in place (`vpx_codec_enc_config_set`, as libwebrtc does), so a change costs no keyframe.
+//!
 //! The encoder runs only while someone watches (`ShareSetup::active`, from the server's watcher count), as the web
 //! turns its encoding off. A still screen gives no new pictures on Wayland and Windows, so the newest one is kept
 //! and encoded again when a viewer asks for a keyframe.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -99,6 +103,53 @@ pub fn preset_kbps(sharp: bool, fps: u8) -> u32 {
     }
 }
 
+/// The least a share sends on a slow link (kbps): less is a blur at any size. A share set lower keeps its own.
+pub const MIN_KBPS: u32 = 300;
+/// Of the link's estimate, what the share may use: the rest is the estimate's error. Near all of it, as libwebrtc
+/// does: a sender well under its estimate is "application limited", and the estimate then hardly climbs.
+const SHARE_OF_LINK: u32 = 95;
+/// My voice and the packets' headers (kbps), taken off the estimate first.
+const VOICE_KBPS: u32 = 80;
+/// A higher bitrate is taken at most this often: the estimate climbs in steps, and each step is not worth a change.
+const UP_EVERY: Duration = Duration::from_secs(1);
+/// A change smaller than this (percent) is not made, unless it reaches a bound.
+const STEP_PERCENT: u32 = 5;
+
+/// The encoder's bitrate for the link: the estimate less voice and a margin, between `MIN_KBPS` and the share's
+/// own bitrate. Down as soon as the estimate drops, up at most once a `UP_EVERY`.
+#[derive(Debug, Clone, Copy)]
+pub struct Follow {
+    kbps: u32,
+    up_from: Instant,
+}
+
+impl Follow {
+    pub fn new(kbps: u32, now: Instant) -> Follow {
+        Follow { kbps, up_from: now }
+    }
+
+    /// The bitrate to encode at now. `own` is the share's bitrate, `link` the upload estimate (kbps), none before
+    /// the first one or when it cannot be measured: then the share's own, as before there was an estimate.
+    pub fn next(&mut self, own: u32, link: Option<u32>, now: Instant) -> u32 {
+        let floor = MIN_KBPS.min(own);
+        let want = link
+            .map_or(own, |l| {
+                (l / 100 * SHARE_OF_LINK).saturating_sub(VOICE_KBPS)
+            })
+            .clamp(floor, own);
+        let big = want.abs_diff(self.kbps) * 100 > self.kbps * STEP_PERCENT;
+        let bound = want == floor || want == own;
+        if want < self.kbps && (big || bound) {
+            self.kbps = want;
+            self.up_from = now + UP_EVERY;
+        } else if want > self.kbps && (big || bound) && now >= self.up_from {
+            self.kbps = want;
+            self.up_from = now + UP_EVERY;
+        }
+        self.kbps
+    }
+}
+
 /// From the share's threads to the engine.
 #[derive(Debug, PartialEq)]
 pub enum Out {
@@ -146,6 +197,8 @@ impl Slot {
 
 struct Shared {
     setup: Mutex<ShareSetup>,
+    /// The upload estimate in kbps; 0 for none.
+    link: AtomicU32,
     keyframe: AtomicBool,
     stop: AtomicBool,
     slot: Slot,
@@ -161,6 +214,7 @@ impl Sending {
     pub fn start(open: OpenScreen, setup: ShareSetup) -> Sending {
         let shared = Arc::new(Shared {
             setup: Mutex::new(setup),
+            link: AtomicU32::new(0),
             keyframe: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             slot: Slot::default(),
@@ -181,6 +235,11 @@ impl Sending {
 
     pub fn set(&self, setup: ShareSetup) {
         *self.shared.setup.lock().unwrap() = setup;
+    }
+
+    /// The upload's estimate (str0m's BWE) in kbps, or none when it cannot be measured.
+    pub fn link(&self, kbps: Option<u32>) {
+        self.shared.link.store(kbps.unwrap_or(0), Ordering::Relaxed);
     }
 
     /// A viewer asked for a keyframe (a PLI through the SFU).
@@ -231,6 +290,7 @@ fn run_capture(open: OpenScreen, shared: &Shared, out: &Sender<Out>) {
 fn encode(shared: &Shared, out: &Sender<Out>) {
     let start = Instant::now();
     let mut enc: Option<Vp8> = None;
+    let mut follow: Option<Follow> = None;
     let mut held: Option<Shot> = None;
     let mut fresh = false;
     let mut due = start;
@@ -262,17 +322,21 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         fresh = false;
         let (w, h) = fit(shot.width, shot.height, setup.size);
         let i420 = to_i420(shot, w, h);
-        // A new size or bitrate starts a new encoder (libvpx through vpx-rs cannot change its bitrate), so the
-        // share dialog's change costs one keyframe.
-        if !enc
-            .as_ref()
-            .is_some_and(|e| (e.w, e.h, e.kbps) == (w, h, setup.kbps))
-        {
-            enc = Vp8::new(w, h, setup.kbps);
+        let link = Some(shared.link.load(Ordering::Relaxed)).filter(|&k| k > 0);
+        let kbps = follow
+            .get_or_insert_with(|| Follow::new(setup.kbps, now))
+            .next(setup.kbps, link, now);
+        // Only a new size starts a new encoder (and a keyframe); a new bitrate is set in place.
+        if !enc.as_ref().is_some_and(|e| (e.w, e.h) == (w, h)) {
+            enc = Vp8::new(w, h, kbps);
         }
         let Some(e) = enc.as_mut() else {
             continue;
         };
+        if e.kbps != kbps && e.set_kbps(kbps).is_err() {
+            enc = None; // libvpx refused it: a new encoder at the new bitrate next frame
+            continue;
+        }
         shared.keyframe.store(false, Ordering::Relaxed);
         let rtp = (now - start).as_micros() as u64 * 90 / 1000;
         let Some(data) = e.encode(&i420, rtp, 90_000 / u64::from(setup.fps.max(1)), key) else {
@@ -334,6 +398,13 @@ impl Vp8 {
         enc.codec_control_set(Set::Vp8ScreenContentMode(Vp8ScreenContentMode::On))
             .ok()?;
         Some(Vp8 { enc, w, h, kbps })
+    }
+
+    /// A new target bitrate for the frames from now on, in place: no keyframe.
+    fn set_kbps(&mut self, kbps: u32) -> Result<(), vpx_rs::Error> {
+        self.enc.set_bitrate(kbps, &[])?;
+        self.kbps = kbps;
+        Ok(())
     }
 
     /// One frame of I420 at `rtp` (90 kHz) that lasts `ticks`; none if libvpx failed or dropped it.
@@ -666,6 +737,84 @@ mod tests {
         }
         s.keyframe();
         assert!((0..5).any(|_| is_key(&frame())), "a keyframe on request");
+    }
+
+    #[test]
+    fn the_bitrate_follows_the_link_down_at_once_and_up_slowly() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut f = Follow::new(4_000, t0);
+        assert_eq!(f.next(4_000, None, at(0)), 4_000, "no estimate: its own");
+        assert_eq!(
+            f.next(4_000, Some(10_000), at(0)),
+            4_000,
+            "never above its own"
+        );
+        // 95 % of 2 Mbps, less 80 kbps of voice.
+        assert_eq!(f.next(4_000, Some(2_000), at(100)), 1_820);
+        assert_eq!(
+            f.next(4_000, Some(1_000), at(200)),
+            870,
+            "down again at once"
+        );
+        assert_eq!(
+            f.next(4_000, Some(3_000), at(700)),
+            870,
+            "up waits a second"
+        );
+        assert_eq!(f.next(4_000, Some(3_000), at(1_200)), 2_770);
+        assert_eq!(
+            f.next(4_000, Some(3_050), at(5_000)),
+            2_770,
+            "a small step waits"
+        );
+        assert_eq!(f.next(4_000, Some(100), at(5_100)), MIN_KBPS, "the floor");
+        assert_eq!(
+            f.next(200, Some(100), at(5_200)),
+            200,
+            "a share set lower keeps its own"
+        );
+    }
+
+    /// Faint noise of `w` x `h` as I420: libvpx spends all of its bitrate on it, and can keep to it (full-range noise
+    /// takes more than 3 Mbps at 320x180 at any quantizer).
+    fn noise(w: usize, h: usize, seed: &mut u64) -> Vec<u8> {
+        (0..w * h * 3 / 2)
+            .map(|_| {
+                *seed ^= *seed << 13;
+                *seed ^= *seed >> 7;
+                *seed ^= *seed << 17;
+                112 + (*seed % 32) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_new_bitrate_is_taken_in_place_without_a_keyframe() {
+        let (w, h, fps) = (320, 180, 30u64);
+        let mut enc = Vp8::new(w as u32, h as u32, 2_000).unwrap();
+        let mut seed = 1u64;
+        let is_key = |d: &[u8]| d[0] & 1 == 0;
+        // Bytes of the second second at each bitrate (the first lets the rate control settle), and the keyframes.
+        let mut run = |enc: &mut Vp8, from: u64| {
+            let (mut bytes, mut keys) = (0, 0);
+            for i in from..from + 2 * fps {
+                let pic = noise(w, h, &mut seed);
+                let f = enc.encode(&pic, i * 3000, 3000, i == 0).unwrap_or_default();
+                keys += usize::from(!f.is_empty() && is_key(&f) && i > 0);
+                if i >= from + fps {
+                    bytes += f.len();
+                }
+            }
+            (bytes * 8 / 1000, keys)
+        };
+        let (high, _) = run(&mut enc, 0);
+        enc.set_kbps(500).unwrap();
+        let (low, keys) = run(&mut enc, 2 * fps);
+        println!("noise 320x180 at 30 fps: {high} kbps at 2000, {low} kbps at 500");
+        assert!((1_500..=2_500).contains(&high), "{high} kbps at 2000");
+        assert!((350..=650).contains(&low), "{low} kbps at 500");
+        assert_eq!(keys, 0, "no keyframe for the new bitrate");
     }
 
     #[test]

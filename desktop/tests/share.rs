@@ -460,3 +460,123 @@ async fn a_desktop_client_shares_its_screen_with_another() {
     .await;
     assert!(a.model.call.mine.is_none());
 }
+
+/// What one stretch of a share gave: ann's encoder's own figures (kbps sent, every 2 s), the pictures bob decoded and
+/// what the relay's upload dropped.
+struct Stretch {
+    kbps: Vec<f32>,
+    pictures: u64,
+    dropped: u64,
+}
+
+/// Pumps ann and bob for `secs`, as the views would.
+async fn stretch(
+    s: &common::Server,
+    a: &mut Client,
+    b: &mut Client,
+    ann: &str,
+    secs: u64,
+) -> Stretch {
+    let dropped = s.relay.as_ref().map_or(0, |r| r.dropped().0);
+    let pictures = b.model.call.pictures;
+    let mut last = a.model.call.mine.and_then(|m| m.figures);
+    let mut kbps = vec![];
+    let until = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < until {
+        a.pump();
+        b.pump();
+        b.model.call.take_frames().remove(ann);
+        let now = a.model.call.mine.and_then(|m| m.figures);
+        if now != last {
+            kbps.extend(now.map(|f| f.3));
+            last = now;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Stretch {
+        kbps,
+        pictures: b.model.call.pictures - pictures,
+        dropped: s.relay.as_ref().map_or(0, |r| r.dropped().0) - dropped,
+    }
+}
+
+/// The desktop sender under a bitrate drop. Ann shares faint noise (it takes every bit the encoder is given) at
+/// 2.5 Mbps through a relay. Squeezed to 1 Mbps, her encoder follows str0m's estimate of the upload down within
+/// seconds, so the link stops dropping and bob keeps getting pictures. Let go, the estimate climbs again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_desktop_share_follows_a_squeezed_upload() {
+    let (s, mut a, mut b) = common::two_on(common::Server::start_relayed().await).await;
+    a.audio
+        .noise
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let room = a.room("general");
+    let ann = a.id();
+    let cmds = a.model.join_voice(room);
+    a.run(cmds);
+    let cmds = b.model.join_voice(room);
+    b.run(cmds);
+    common::until_all(&mut [&mut a, &mut b], "both connected", |cs| {
+        cs.iter().all(|c| c.model.call.connected)
+    })
+    .await;
+    let cmds = a.model.share(
+        30,
+        2500,
+        (false, vesper_desktop::voice::share::Size::P1080),
+        None,
+    );
+    a.run(cmds);
+    common::until_all(&mut [&mut a, &mut b], "bob sees ann share", |cs| {
+        cs[0].model.call.mine.is_some_and(|m| m.open) && !cs[1].model.sharers().is_empty()
+    })
+    .await;
+    let now = Instant::now();
+    let mut cmds = b.model.set_share_visible(true, now);
+    cmds.extend(b.model.sync_watches(now));
+    b.run(cmds);
+
+    let squeeze = |kbps| {
+        if let Some(r) = s.relay.as_ref() {
+            r.set_up_kbps(kbps);
+        }
+    };
+    let free = stretch(&s, &mut a, &mut b, &ann, 8).await;
+    squeeze(1_000);
+    let squeezed = stretch(&s, &mut a, &mut b, &ann, 8).await;
+    let settled = stretch(&s, &mut a, &mut b, &ann, 6).await;
+    squeeze(0);
+    let freed = stretch(&s, &mut a, &mut b, &ann, 10).await;
+    for (name, st) in [
+        ("free", &free),
+        ("squeezed to 1 Mbps, first 8 s", &squeezed),
+        ("squeezed, next 6 s", &settled),
+        ("free again", &freed),
+    ] {
+        println!(
+            "{name}: kbps sent {:?}, bob decoded {} pictures, the upload dropped {} datagrams",
+            st.kbps.iter().map(|k| k.round()).collect::<Vec<_>>(),
+            st.pictures,
+            st.dropped
+        );
+    }
+    // How fast the estimate climbs on a free link depends on the machine: on a loaded one, threads that stall look
+    // like a queue to str0m (loopback round trips of 200 ms), so `free` is printed, not checked.
+    assert!(!free.kbps.is_empty(), "ann's share sent no figures");
+    // 1 Mbps less voice and the margin: the encoder stays under the link, so it stops dropping. Without the estimate
+    // (the encoder at its own 2.5 Mbps) the same 6 s dropped about 1800 datagrams and bob decoded no picture.
+    assert!(
+        settled.kbps.iter().all(|k| *k < 1_000.),
+        "squeezed: {:?}",
+        settled.kbps
+    );
+    assert!(
+        settled.dropped <= 30,
+        "the squeezed link still drops: {} datagrams",
+        settled.dropped
+    );
+    assert!(
+        settled.pictures >= 6 * 15,
+        "bob got {} pictures in 6 s",
+        settled.pictures
+    );
+}

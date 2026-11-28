@@ -10,6 +10,8 @@
 //! Screen shares come in on the video m-lines the SFU adds. The engine passes a watched share's VP8 frames to the
 //! decoder thread (`video.rs`) and asks the sharer for a keyframe (a PLI, which the SFU passes on) when it needs one.
 //! My own share's frames come from its encode thread (`share.rs`) and go out on the video m-line of the join offer.
+//! str0m's bandwidth estimate (BWE, from the SFU's transport-wide feedback) of my upload goes to the encode thread,
+//! which keeps the share's bitrate under it.
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -18,6 +20,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use opus::{Application, Bitrate, Channels, Decoder, Encoder};
+use str0m::bwe::{Bitrate as Rate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::format::Codec;
 use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid};
@@ -33,6 +36,12 @@ use super::video::Video;
 use super::{AudioDevices, AudioInput, AudioOutput, FRAME, RATE, Setup, VoiceCmd, VoiceEvent};
 
 const TICK: Duration = Duration::from_millis(20);
+/// The upload estimate a call starts from (kbps), before any share. A share starts the estimate again from its own
+/// bitrate (what it sent before there was an estimate), and str0m brings it down within a second where the link
+/// has less room.
+const BWE_START_KBPS: u64 = 1_000;
+/// Voice and headers (kbps), what the estimate must find room for without a share.
+const VOICE_KBPS: u64 = 80;
 /// The longest wait for the socket while my share sends, so its frames go out soon after they are encoded.
 const SHARE_WAIT: Duration = Duration::from_millis(4);
 /// Captured audio held at most, so a stalled engine does not send old sound later (100 ms).
@@ -92,6 +101,10 @@ struct Engine<'a> {
     /// My screen share's m-line, and the share while it runs.
     video_mid: Mid,
     sending: Option<Sending>,
+    /// The last upload estimate (kbps); none until one comes or while it cannot be measured.
+    link_kbps: Option<u32>,
+    /// My share's encoder is on (someone watches).
+    share_on: bool,
     pending: Option<SdpPendingOffer>,
     answered: Option<Instant>,
     connected: bool,
@@ -198,6 +211,8 @@ impl<'a> Engine<'a> {
             .enable_opus(true, false)
             .enable_vp8(true)
             .set_stats_interval(Some(Duration::from_secs(2)))
+            // Reported as str0m's mean of the last 3 s (its default), so a moment of delay does not cut the share.
+            .enable_bwe(Some(Rate::kbps(BWE_START_KBPS)))
             .build(Instant::now());
         // One audio m-line both ways, as the browser's addTrack makes. Others' voices come on m-lines the SFU adds.
         // One send-only video m-line for my own share, as the web's: an offer with a video m-line also gets others'
@@ -214,6 +229,8 @@ impl<'a> Engine<'a> {
             mid,
             video_mid,
             sending: None,
+            link_kbps: None,
+            share_on: false,
             pending: Some(pending),
             answered: None,
             connected: false,
@@ -368,13 +385,40 @@ impl<'a> Engine<'a> {
                 }
                 self.video.watch(user_id, on);
             }
-            VoiceCmd::Share(Some(setup)) => match &self.sending {
-                Some(s) => s.set(setup),
-                None => {
-                    self.sending = Some(Sending::start(self.devices.screen(setup.source), setup))
+            VoiceCmd::Share(Some(setup)) => {
+                // While watched, str0m probes for room for the share's own bitrate.
+                let want = VOICE_KBPS
+                    + if setup.active {
+                        u64::from(setup.kbps)
+                    } else {
+                        0
+                    };
+                let on = setup.active && !self.sending.as_ref().is_some_and(|_| self.share_on);
+                self.share_on = setup.active;
+                self.rtc.bwe().set_bitrate(Rate::ZERO, Rate::kbps(want));
+                if on {
+                    // The encoder starts: the estimate starts again from the share's own bitrate.
+                    self.rtc.bwe().reset(Rate::kbps(want));
+                    self.link_kbps = None;
                 }
-            },
-            VoiceCmd::Share(None) => self.sending = None,
+                match &self.sending {
+                    Some(s) => {
+                        s.set(setup);
+                        s.link(self.link_kbps);
+                    }
+                    None => {
+                        let s = Sending::start(self.devices.screen(setup.source), setup);
+                        s.link(self.link_kbps);
+                        self.sending = Some(s);
+                    }
+                }
+            }
+            VoiceCmd::Share(None) => {
+                (self.sending, self.share_on) = (None, false);
+                self.rtc
+                    .bwe()
+                    .set_bitrate(Rate::ZERO, Rate::kbps(VOICE_KBPS));
+            }
             VoiceCmd::ShareSize {
                 user_id,
                 width,
@@ -585,6 +629,16 @@ impl<'a> Engine<'a> {
                         .map(|(u, _)| u.clone())
                     {
                         self.trouble.insert(user, Instant::now());
+                    }
+                }
+                // Only while str0m can measure: without feedback the share keeps its own bitrate, as before BWE.
+                Output::Event(Event::EgressBitrateEstimate(BweKind::Twcc {
+                    estimate,
+                    can_probe,
+                })) => {
+                    self.link_kbps = can_probe.then(|| (estimate.as_u64() / 1000) as u32);
+                    if let Some(s) = &self.sending {
+                        s.link(self.link_kbps);
                     }
                 }
                 Output::Event(Event::KeyframeRequest(r)) if r.mid == self.video_mid => {

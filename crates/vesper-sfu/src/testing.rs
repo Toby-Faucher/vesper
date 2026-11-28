@@ -7,6 +7,8 @@
 //! [`FakeClient::received`]. [`FakeClient::with_video`] adds a VP8 track
 //! ([`FakeClient::send_video`], [`FakeClient::received_video`], keyframe requests both ways).
 
+pub mod link;
+
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

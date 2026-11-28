@@ -93,7 +93,7 @@ vp8-encoder = "=0.1.1"
 # Windows CI runs the unit and headless GPUI tests only.
 [target.'cfg(unix)'.dev-dependencies]
 vesper-server = { path = "../crates/vesper-server" }
-vesper-sfu = { path = "../crates/vesper-sfu" }
+vesper-sfu = { path = "../crates/vesper-sfu", features = ["test-support"] }
 vesper-store = { path = "../crates/vesper-store" }
 
 # tract 0.21.4 trips a debug-only assertion on the DeepFilterNet3 model ("duplicate name /convt3/Conv.bias"); the
@@ -150,6 +150,17 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.sonora-fft]
+opt-level = 3
+
+# str0m's bandwidth estimate reads arrival times: a debug build (and its SFU in the tests) falls behind under load,
+# which looks like a queue on the link, so the estimate drops on a free loopback.
+[profile.dev.package.str0m]
+opt-level = 3
+
+[profile.dev.package.str0m-proto]
+opt-level = 3
+
+[profile.dev.package.vesper-sfu]
 opt-level = 3
 
 # GPUI 0.2.2 with one fix: on Wayland its frame loop committed the window 60 times a second even when nothing changed.
