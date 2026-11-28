@@ -1557,7 +1557,7 @@ impl Vesper {
                     .child(
                         div().debug_selector(|| "settings-updates".into()).child(
                             Switch::new("settings-updates", "Check for updates", s.check_updates)
-                                .help("Vesper asks GitHub for a new version every few hours. It installs one only when you click Update and restart.")
+                                .help("Vesper asks GitHub for a new version every few hours. It installs one only when you click Restart to update.")
                                 .on_change(on_bool(cx, |this, on, _, cx| {
                                     this.change_settings(|s| s.check_updates = on, cx)
                                 })),

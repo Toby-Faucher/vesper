@@ -63,6 +63,8 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Vesper.Desktop"; ValueType:
 [UninstallDelete]
 ; The copy the updater keeps for a rollback.
 Type: files; Name: "{app}\Vesper.exe.old"
+; A new build that did not start, kept after a rollback.
+Type: files; Name: "{app}\Vesper.exe.failed"
 ; The toasts' icon, written by the app.
 Type: files; Name: "{app}\vesper.png"
 

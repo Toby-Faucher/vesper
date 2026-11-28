@@ -39,6 +39,7 @@ requests, so other GETs are not checked. Clients that are not browsers, such as 
 | Variable | Meaning | Default | Read in |
 |---|---|---|---|
 | `TS_RS_EXPORT_DIR` | Where `ts-rs` writes the generated TypeScript types. Set for every cargo command, made absolute from the repo root. | `web/src/lib/gen` | `.cargo/config.toml` |
+| `VESPER_UPDATES` | Desktop app, read when it is compiled. `notify`: the app never replaces itself and only says a new version is out. For packages that a package manager updates. | unset (replaces itself where it can) | `desktop/src/update.rs` |
 | `RUSTFLAGS` | `scripts/build-dsp.sh` sets `-C target-feature=+simd128` for the wasm build only. Do not export it globally. | set by the script | `scripts/build-dsp.sh` |
 
 ## Deploy

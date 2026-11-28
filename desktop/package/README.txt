@@ -12,9 +12,10 @@ Vesper for Windows (early test build)
    its keys from Vesper; run Vesper as administrator too if push to talk does nothing in that game.
 6. You can watch other people's screen shares in a call. Sharing your own screen is only in the web app for now.
 
-Updates: Vesper checks GitHub for a new version every few hours and shows "Update and restart" when there is one. It
-installs nothing until you click it, and it checks the download's SHA-256 first. It keeps the old Vesper.exe beside the
-new one as Vesper.exe.old. Settings > Desktop app turns the check off.
+Updates: Vesper checks GitHub for a new version every few hours. It downloads a new version in the background and
+keeps it only if it carries the release key's signature. Then it shows "Restart to update"; nothing is installed
+until you click it. The old Vesper.exe stays beside the new one as Vesper.exe.old. If the new version does not start,
+Vesper puts the old one back and does not offer that version again. Settings > Desktop app turns the check off.
 
 The noise filter downloads about 8 MB the first time you join a call.
 This is a test build. Tell Toby what breaks.

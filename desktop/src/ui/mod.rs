@@ -141,6 +141,10 @@ pub fn init(cx: &mut App) {
 /// Starts the network and key threads and opens the window. Returns when the app quits.
 pub fn run() {
     use crate::single::Claim;
+    // Started by an update as the watcher of the new build (update.rs): no window.
+    if crate::update::watch_main() {
+        return;
+    }
     let link = crate::single::link_arg();
     let updated = std::env::args().any(|a| a == crate::update::UPDATED_ARG);
     let mut tries = 0;
@@ -269,20 +273,33 @@ pub fn run() {
         {
             let tray = tray::start(cx, view.downgrade(), handle.into());
             view.update(cx, |v, _| (v._tray, v.audio) = (tray, Some(audio)));
-            // A release build asks for a newer version at start and every few hours (update.rs).
+            // A release build asks for a newer version at start, every few hours, and sooner after a failure
+            // (update.rs). The schedule is in the model; this only ticks it.
             if !cfg!(debug_assertions) {
                 let weak = view.downgrade();
                 cx.spawn(async move |cx: &mut gpui::AsyncApp| {
                     while weak
                         .update(cx, |v, _| {
-                            if v.model.settings.check_updates {
-                                v.run(vec![net::Cmd::CheckUpdate]);
-                            }
+                            let cmds = v.model.tick_update(std::time::Instant::now());
+                            v.run(cmds);
                         })
                         .is_ok()
                     {
-                        cx.background_executor().timer(crate::update::EVERY).await;
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(60))
+                            .await;
                     }
+                })
+                .detach();
+            }
+            // Started by the update watcher: once the window has run a few seconds, say so, or the watcher puts the
+            // old build back.
+            if let Some(ok) = crate::update::ok_file() {
+                cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+                    cx.background_executor()
+                        .timer(crate::update::HEALTHY_AFTER)
+                        .await;
+                    let _ = std::fs::write(ok, b"");
                 })
                 .detach();
             }
@@ -740,8 +757,11 @@ impl Vesper {
             Event::Latest { room, .. } => drop(self.tl.loaded.insert(*room)),
             Event::Searched { seq, page } => self.searched(*seq, page.clone(), cx),
             Event::Full { id, picture } => self.full_loaded(id, picture.clone(), window),
-            // The new build is in place: it starts, waits for this one to quit, and takes over.
-            Event::UpdateInstalled(path) if crate::update::restart(path).is_ok() => {
+            // The new build is in place: the old one starts as its watcher, which starts it; it waits for this one to
+            // quit and takes over.
+            Event::UpdateInstalled { target, version }
+                if crate::update::restart(target, version, &crate::update::dir()).is_ok() =>
+            {
                 cx.quit();
                 return;
             }

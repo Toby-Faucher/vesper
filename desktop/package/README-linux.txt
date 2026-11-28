@@ -17,9 +17,12 @@ Vesper for Linux (early test build)
    session the push to talk key works while the Vesper window has focus.
 5. Staying signed in needs a Secret Service keyring (GNOME Keyring or KWallet). Without one you sign in each time.
 
-Updates: Vesper checks GitHub for a new version every few hours and shows "Update and restart" when there is one. It
-installs nothing until you click it, and it checks the download's SHA-256 first. It replaces the app file (or the
-AppImage) and keeps the old one beside it as .old. Settings > Desktop app turns the check off.
+Updates: Vesper checks GitHub for a new version every few hours. It downloads a new version in the background and
+keeps it only if it carries the release key's signature. Then it shows "Restart to update"; nothing is installed
+until you click it. It replaces the app file (or the AppImage) and keeps the old one beside it as .old. If the new
+version does not start, Vesper puts the old one back and does not offer that version again. A copy it can not replace
+(a distribution or Flatpak package, or a folder you can not write to) only says that a new version is out.
+Settings > Desktop app turns the check off.
 
 The noise filter downloads about 8 MB the first time you join a call. Built on Ubuntu 24.04, so it needs glibc 2.39
 or newer. This is a test build. Tell Toby what breaks.

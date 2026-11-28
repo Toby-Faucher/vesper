@@ -393,20 +393,40 @@ pub struct Model {
     pub mic: MicCheck,
     /// A newer release, offered in a bar above the room (`update.rs`).
     pub update: Update,
+    /// When to ask for a newer release again.
+    pub update_checks: crate::update::Schedule,
     /// A `vesper://room` link's room, opened once the rooms are known.
     pub want_room: Option<i64>,
     /// A `vesper://invite` link's code: the sign in screen offers to create an account with it.
     pub invite: Option<vesper_protocol::Secret>,
 }
 
-/// Where an update offer is. `Failed` says why and offers it again.
+/// Where an update is. Nothing shows until a build is downloaded and checked; `Failed` says why and offers it again.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Update {
     #[default]
     None,
-    Offered(crate::update::Offer),
-    Installing(crate::update::Offer),
-    Failed(crate::update::Offer, String),
+    /// In the background, nothing shown.
+    Downloading(crate::update::Offer),
+    /// "Restart to update".
+    Ready(crate::update::Staged),
+    Installing(crate::update::Staged),
+    Failed(crate::update::Staged, String),
+    /// This copy can not replace itself (a package, a system folder): the bar only says the version is out.
+    Out(crate::update::Offer),
+}
+
+impl Update {
+    /// The version this state is about.
+    fn version(&self) -> Option<&str> {
+        match self {
+            Update::None => None,
+            Update::Downloading(o) | Update::Out(o) => Some(&o.version),
+            Update::Ready(s) | Update::Installing(s) | Update::Failed(s, _) => {
+                Some(&s.offer.version)
+            }
+        }
+    }
 }
 
 /// `levelHint` of devices.ts over the last 30 levels (3 s).
@@ -512,6 +532,7 @@ impl Default for Model {
             dm_opened: None,
             mic: MicCheck::default(),
             update: Update::None,
+            update_checks: Default::default(),
             want_room: None,
             invite: None,
         }
@@ -535,6 +556,7 @@ impl Model {
             settings: std::mem::take(&mut self.settings),
             ptt_open: self.ptt_open,
             update: std::mem::take(&mut self.update),
+            update_checks: std::mem::take(&mut self.update_checks),
             want_room: self.want_room.take(),
             // An invite is for signing up: gone once signed in.
             invite: self.invite.take().filter(|_| screen == Screen::SignIn),
@@ -549,8 +571,9 @@ impl Model {
                 | Event::SignedOut { .. }
                 | Event::SignInFailed(_)
                 | Event::NotRemembered
-                | Event::UpdateOffered(_)
-                | Event::UpdateInstalled(_)
+                | Event::UpdateChecked(_)
+                | Event::UpdateDownloaded(_)
+                | Event::UpdateInstalled { .. }
                 | Event::UpdateFailed(_)
         );
         // Late events of a session that was signed out here.
@@ -574,13 +597,16 @@ impl Model {
             }
             Event::SignInFailed(e) => (self.busy, self.error) = (false, e),
             Event::NotRemembered => self.not_remembered = true,
-            Event::UpdateOffered(o) => {
-                if !matches!(self.update, Update::Installing(_)) {
-                    self.update = Update::Offered(o);
+            Event::UpdateChecked(r) => return self.update_checked(r),
+            Event::UpdateDownloaded(r) => {
+                let now = Instant::now();
+                if let Update::Downloading(_) = self.update {
+                    self.update_checks.done(r.is_ok(), now);
+                    self.update = r.map_or(Update::None, Update::Ready);
                 }
             }
             // Here only when the new app did not start (the view starts it and quits).
-            Event::UpdateInstalled(_) | Event::UpdateFailed(_) => {
+            Event::UpdateInstalled { .. } | Event::UpdateFailed(_) => {
                 if let Update::Installing(o) = std::mem::take(&mut self.update) {
                     let why = match ev {
                         Event::UpdateFailed(e) => e,
@@ -1565,12 +1591,51 @@ impl Model {
         }]
     }
 
-    /// "Update and restart" was clicked.
+    /// Asks for a newer release when one is due (`update::Schedule`) and the setting is on. The view calls it once a
+    /// minute.
+    pub fn tick_update(&mut self, now: Instant) -> Vec<Cmd> {
+        if self.settings.check_updates && self.update_checks.due(now) {
+            vec![Cmd::CheckUpdate]
+        } else {
+            vec![]
+        }
+    }
+
+    fn update_checked(&mut self, r: Result<Option<crate::update::Offer>, String>) -> Vec<Cmd> {
+        let now = Instant::now();
+        let o = match r {
+            Ok(Some(o)) => o,
+            r => {
+                self.update_checks.done(r.is_ok(), now);
+                return vec![];
+            }
+        };
+        let v = crate::update::version;
+        let newer = self
+            .update
+            .version()
+            .is_none_or(|have| v(&o.version) > v(have));
+        if !newer || matches!(self.update, Update::Installing(_)) {
+            self.update_checks.done(true, now);
+            return vec![];
+        }
+        if o.build.is_some() {
+            // Busy until the download ends.
+            self.update = Update::Downloading(o.clone());
+            vec![Cmd::DownloadUpdate(o)]
+        } else {
+            self.update_checks.done(true, now);
+            self.update = Update::Out(o);
+            vec![]
+        }
+    }
+
+    /// "Restart to update" was clicked.
     pub fn install_update(&mut self) -> Vec<Cmd> {
         match std::mem::take(&mut self.update) {
-            Update::Offered(o) | Update::Failed(o, _) => {
-                self.update = Update::Installing(o.clone());
-                vec![Cmd::InstallUpdate(o)]
+            Update::Ready(s) | Update::Failed(s, _) => {
+                self.update = Update::Installing(s.clone());
+                vec![Cmd::InstallUpdate(s)]
             }
             u => {
                 self.update = u;
@@ -2144,38 +2209,98 @@ mod tests {
         assert_eq!(m.invite, None);
     }
 
+    fn an_offer(v: &str, build: bool) -> crate::update::Offer {
+        crate::update::Offer {
+            version: v.into(),
+            notes: String::new(),
+            build: build.then(|| crate::update::Build {
+                platform: "linux-x64".into(),
+                name: "vesper-desktop-linux-x64.tar.gz".into(),
+                url: "https://x/v".into(),
+                size: 1,
+                sha256: "a".repeat(64),
+                signature: String::new(),
+            }),
+        }
+    }
+
     #[test]
-    fn an_update_installs_only_on_the_click_and_a_failure_offers_it_again() {
-        let names = [crate::update::asset_name(false), crate::update::SUMS];
-        let assets: Vec<_> = names
-            .iter()
-            .map(|n| serde_json::json!({"name": n, "browser_download_url": format!("https://x/{n}")}))
-            .collect();
-        let json = serde_json::json!({"tag_name": "v99.0.0", "assets": assets}).to_string();
-        let o = crate::update::offer(&json, "2.2.0", false).unwrap();
+    fn an_update_downloads_quietly_and_installs_only_on_the_click() {
+        let now = Instant::now();
         let mut m = signed_in();
-        assert!(m.install_update().is_empty(), "nothing offered");
-        assert!(m.apply(Event::UpdateOffered(o.clone())).is_empty());
-        assert_eq!(m.update, Update::Offered(o.clone()));
+        assert!(matches!(m.tick_update(now).as_slice(), [Cmd::CheckUpdate]));
+        assert!(m.tick_update(now).is_empty(), "one at a time");
+        let o = an_offer("99.0.0", true);
+        assert!(matches!(
+            m.apply(Event::UpdateChecked(Ok(Some(o.clone()))))
+                .as_slice(),
+            [Cmd::DownloadUpdate(_)]
+        ));
+        assert_eq!(m.update, Update::Downloading(o.clone()));
+        assert!(m.install_update().is_empty(), "nothing to install yet");
+        let s = crate::update::Staged {
+            offer: o.clone(),
+            file: "/tmp/x".into(),
+        };
+        m.apply(Event::UpdateDownloaded(Ok(s.clone())));
+        assert_eq!(m.update, Update::Ready(s.clone()));
         m.sign_out();
-        assert_eq!(m.update, Update::Offered(o.clone()), "kept over a sign out");
+        assert_eq!(m.update, Update::Ready(s.clone()), "kept over a sign out");
+        // The same version again: nothing new.
+        assert!(
+            m.apply(Event::UpdateChecked(Ok(Some(o.clone()))))
+                .is_empty()
+        );
         assert!(matches!(
             m.install_update().as_slice(),
             [Cmd::InstallUpdate(_)]
         ));
         assert!(m.install_update().is_empty(), "once");
-        m.apply(Event::UpdateOffered(o.clone()));
-        assert_eq!(
-            m.update,
-            Update::Installing(o.clone()),
+        assert!(
+            m.apply(Event::UpdateChecked(Ok(Some(an_offer("100.0.0", true)))))
+                .is_empty(),
             "a check does not stop it"
         );
-        m.apply(Event::UpdateFailed("The download failed.".into()));
-        assert_eq!(m.update, Update::Failed(o, "The download failed.".into()));
+        assert_eq!(m.update, Update::Installing(s.clone()));
+        m.apply(Event::UpdateFailed("The download is gone.".into()));
+        assert_eq!(m.update, Update::Failed(s, "The download is gone.".into()));
         assert!(matches!(
             m.install_update().as_slice(),
             [Cmd::InstallUpdate(_)]
         ));
+    }
+
+    #[test]
+    fn a_failed_check_or_download_retries_sooner_and_shows_nothing() {
+        let now = Instant::now();
+        let mut m = signed_in();
+        m.tick_update(now);
+        m.apply(Event::UpdateChecked(Err("the download failed".into())));
+        assert_eq!((m.update_checks.fails, &m.update), (1, &Update::None));
+        assert!(m.tick_update(now + Duration::from_secs(60)).is_empty());
+        assert!(!m.tick_update(now + Duration::from_secs(16 * 60)).is_empty());
+        m.apply(Event::UpdateChecked(Ok(Some(an_offer("99.0.0", true)))));
+        m.apply(Event::UpdateDownloaded(Err(
+            "the signature does not match the release key".into(),
+        )));
+        assert_eq!((m.update_checks.fails, &m.update), (2, &Update::None));
+        // Off in Settings: never asks.
+        m.settings.check_updates = false;
+        assert!(m.tick_update(now + crate::update::EVERY * 2).is_empty());
+    }
+
+    #[test]
+    fn a_copy_that_can_not_replace_itself_only_says_the_version_is_out() {
+        let mut m = signed_in();
+        m.tick_update(Instant::now());
+        let o = an_offer("99.0.0", false);
+        assert!(
+            m.apply(Event::UpdateChecked(Ok(Some(o.clone()))))
+                .is_empty()
+        );
+        assert_eq!(m.update, Update::Out(o));
+        assert!(m.install_update().is_empty());
+        assert!(!m.update_checks.busy);
     }
 
     #[test]

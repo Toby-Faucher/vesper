@@ -178,22 +178,51 @@ fn an_invite_link_turns_sign_in_into_create_your_account(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn an_update_shows_a_quiet_bar_and_installs_on_the_click(cx: &mut TestAppContext) {
+fn an_update_shows_a_quiet_bar_once_downloaded_and_installs_on_the_click(cx: &mut TestAppContext) {
     let (view, cx, mut rx) = open(cx);
     signed_in(&view, cx);
     assert!(cx.debug_bounds("update-banner").is_none());
-    let names = [crate::update::asset_name(false), crate::update::SUMS];
-    let assets: Vec<_> = names
-        .iter()
-        .map(|n| json!({"name": n, "browser_download_url": format!("https://x/{n}")}))
-        .collect();
-    let release = json!({"tag_name": "v99.0.0", "assets": assets}).to_string();
-    let offer = crate::update::offer(&release, "2.2.0", false).unwrap();
-    apply(&view, cx, Event::UpdateOffered(offer));
+    let offer = crate::update::Offer {
+        version: "99.0.0".into(),
+        notes: "https://github.com/Toby-Faucher/vesper/releases/tag/v99.0.0".into(),
+        build: Some(crate::update::Build {
+            platform: "linux-x64".into(),
+            name: "vesper-desktop-linux-x64.tar.gz".into(),
+            url: "https://x/v".into(),
+            size: 1,
+            sha256: "a".repeat(64),
+            signature: String::new(),
+        }),
+    };
+    apply(&view, cx, Event::UpdateChecked(Ok(Some(offer.clone()))));
+    assert!(
+        cx.debug_bounds("update-banner").is_none(),
+        "quiet while it downloads"
+    );
+    let staged = crate::update::Staged {
+        offer: offer.clone(),
+        file: "/tmp/x".into(),
+    };
+    apply(&view, cx, Event::UpdateDownloaded(Ok(staged)));
     assert!(cx.debug_bounds("update-banner").is_some());
     drain(&mut rx);
     click(cx, "update-restart");
     assert!(matches!(drain(&mut rx).as_slice(), [Cmd::InstallUpdate(_)]));
+}
+
+#[gpui::test]
+fn a_packaged_copy_only_says_the_version_is_out(cx: &mut TestAppContext) {
+    let (view, cx, _rx) = open(cx);
+    signed_in(&view, cx);
+    let offer = crate::update::Offer {
+        version: "99.0.0".into(),
+        notes: "https://github.com/Toby-Faucher/vesper/releases/tag/v99.0.0".into(),
+        build: None,
+    };
+    apply(&view, cx, Event::UpdateChecked(Ok(Some(offer))));
+    assert!(cx.debug_bounds("update-banner").is_some());
+    assert!(cx.debug_bounds("update-notes").is_some());
+    assert!(cx.debug_bounds("update-restart").is_none());
 }
 
 #[gpui::test]

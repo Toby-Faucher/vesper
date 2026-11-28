@@ -9,3 +9,5 @@ Cargo.lock linguist-generated=true
 web/package-lock.json linguist-generated=true
 # `git archive` writes the commit into it, so a build from an archive (no .git) still knows its commit.
 crates/vesper-server/build-id.txt export-subst
+# Signed bytes: never converted.
+desktop/tests/fixtures/** binary

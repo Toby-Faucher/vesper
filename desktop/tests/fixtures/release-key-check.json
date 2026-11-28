@@ -1,0 +1,38 @@
+{
+  "version": "0.0.1",
+  "notes": "https://github.com/Toby-Faucher/vesper/releases/tag/v0.0.1",
+  "assets": [
+    {
+      "platform": "windows-x64",
+      "name": "vesper-desktop-windows-x64.zip",
+      "url": "https://github.com/Toby-Faucher/vesper/releases/download/v0.0.1/vesper-desktop-windows-x64.zip",
+      "size": 42,
+      "sha256": "6b7678ff079973c951f4ad50fa187446cbfc50f802fa3a249502396f63cb9e32",
+      "signature": "untrusted comment: signature from minisign secret key\nRUQTNnV7TazsymWN1lb5imKWC5q19Gv8ftL7OStojjs87NOZXHT+gCQtmiLDOTdwBDJAn7Jvx1fMOdEvSnCE4RcXa35ulEi+igY=\ntrusted comment: vesper-desktop 0.0.1 vesper-desktop-windows-x64.zip\nPcoAW472Z6hHm0oO48bXuoMw8Z4Nef4DQfGi0/9HbR4nfKg79BsE+X6TrLYV/GCtY527L6v+B1xtAJGQNKNEDA==\n"
+    },
+    {
+      "platform": "windows-x64-setup",
+      "name": "vesper-desktop-windows-x64-setup.exe",
+      "url": "https://github.com/Toby-Faucher/vesper/releases/download/v0.0.1/vesper-desktop-windows-x64-setup.exe",
+      "size": 48,
+      "sha256": "e5535d04327c91dff92d3c2333d9398a3619912c0123573df311ca0d16755c49",
+      "signature": "untrusted comment: signature from minisign secret key\nRUQTNnV7TazsyhoTH/veMk/8oam+7jaekpidUPKOEpNg2DPZUL8X9VgkAafHFBYY2D005qj443hMfYz0DrzzVT5PxZtOp4zNiw4=\ntrusted comment: vesper-desktop 0.0.1 vesper-desktop-windows-x64-setup.exe\nHRAFqaq6dqGxiOMpvXG0k2yVPqr1fr2rdwLSu1bevkWljsX4XvRhAnAtfABHyVjmQuOu/OMdvDEfabrhtU7UBA==\n"
+    },
+    {
+      "platform": "linux-x64",
+      "name": "vesper-desktop-linux-x64.tar.gz",
+      "url": "https://github.com/Toby-Faucher/vesper/releases/download/v0.0.1/vesper-desktop-linux-x64.tar.gz",
+      "size": 43,
+      "sha256": "4dab5ee3002b7851e51c11208c075b7dea44ae153fc04e4af3e0553f3d45b253",
+      "signature": "untrusted comment: signature from minisign secret key\nRUQTNnV7TazsyoeoM4AzX1x+EUcVIMdeDhn6ZnVvhETVq2qCrLBBf713UyHl27I7h3n4aD9Cfu+HXN1+H3xAi8sTQ/Ek3qt13go=\ntrusted comment: vesper-desktop 0.0.1 vesper-desktop-linux-x64.tar.gz\nqJqQC/EZQ4RzT13qeK69Q/Dxfx33OCK6UzT+Zwh7ZqydNGHFhpM8Ob3oUaPYbWAfLIwpTUQpHK8WIbU2BwChDg==\n"
+    },
+    {
+      "platform": "linux-x64-appimage",
+      "name": "vesper-desktop-linux-x64.AppImage",
+      "url": "https://github.com/Toby-Faucher/vesper/releases/download/v0.0.1/vesper-desktop-linux-x64.AppImage",
+      "size": 45,
+      "sha256": "7663bc74fc57d37838972a34d53184c4678319c50597f0a8635afa26bf0bf59b",
+      "signature": "untrusted comment: signature from minisign secret key\nRUQTNnV7TazsyhpXEPDimkTTOrXAPLFD8o9MFBBgCp5B2w9JU21xfHzKjluXIMNWRFX6GC0U+z+vSRfbbLR3BeUJAQMZAFv1uQo=\ntrusted comment: vesper-desktop 0.0.1 vesper-desktop-linux-x64.AppImage\nVALlIHFqCZy+/XIFqlCer1Y98M/avJMXTkzHvxpxP2gKg7JOyjzj8wDvsK2UgEq/P/pW9+di1l1LfzBQfzr6Cg==\n"
+    }
+  ]
+}
