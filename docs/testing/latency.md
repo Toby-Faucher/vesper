@@ -49,14 +49,14 @@ target/release/vesper-loadtest --url ws://127.0.0.1:47123/ws --origin http://127
 ```
 
 Measured on 2026-11-28 (release build, loopback, i7-12700, 4 speakers, 5 changes each, a fresh server per row, on top of
-`0886f8d`):
+`9b8efc2`):
 
 | Trigger | Recovery | Detected (median) | Audio back both ways (median, max) |
 |---|---|---|---|
-| `network` | `restart` | 0 ms | 354 ms, 614 ms |
-| `network` | `rejoin` | 0 ms | 77 ms, 86 ms |
-| `lost` | `restart` | 4992 ms | 5355 ms, 5607 ms |
-| `lost` | `rejoin` | 4994 ms | 5079 ms, 5113 ms |
+| `network` | `restart` | 0 ms | 362 ms, 366 ms |
+| `network` | `rejoin` | 0 ms | 32 ms, 44 ms |
+| `lost` | `restart` | 4986 ms | 5339 ms, 5356 ms |
+| `lost` | `rejoin` | 4993 ms | 5031 ms, 5049 ms |
 
 Before ICE restart nothing brought the media back by itself. The SFU ended the session about 19 s after the change (the
 `a_network_change_without_a_restart_ends_the_session` test in `crates/vesper-sfu/tests/forwarding.rs`). The web app then said

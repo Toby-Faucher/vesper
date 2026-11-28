@@ -33,8 +33,8 @@ Decision:
 
 Costs: one more client message and SFU state. A restart briefly stops media on a path that still worked, since str0m drops its
 candidate pairs at the restart: a client that sees a new network asks even if the old path still runs. The fallback rejoin
-still exists and still costs a leave and a join. On loopback a restart brings audio back in about 350 ms and a rejoin in
-about 80 ms: ICE connects again in about 20 ms, but str0m holds audio for 15 packets after the gap the outage left, which a
+still exists and still costs a leave and a join. On loopback a restart brings audio back in about 360 ms and a rejoin in
+about 30 ms: ICE connects again in about 20 ms, but str0m holds audio for 15 packets after the gap the outage left, which a
 rejoin's new streams do not have ([testing/latency.md](../testing/latency.md)). Over a real network the rejoin's extra round
 trips count; that is not measured.
 
