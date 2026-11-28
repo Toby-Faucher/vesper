@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::voice::share::{FPS, Size, preset};
+
 /// What runs on the microphone before Opus. The web's modes are `deepfilter`, `rnnoise`, `browser` and `off`; the
 /// desktop has no browser filter, so its light mode is the web's noise gate on the raw microphone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -41,8 +43,6 @@ pub const DUCK_UP_MAX: u32 = 5_000;
 /// The share bitrate's range in kbps, the server's (`web/src/lib/share/ceiling.ts`).
 pub const MIN_KBPS: u32 = 500;
 pub const MAX_KBPS: u32 = 30_000;
-/// The suggestion without a measured upload, the web's `suggestKbps(null, ...)`.
-pub const SUGGEST_KBPS: u32 = 8_000;
 /// How the share panel lays out the screens (the web's `vesper.shareLayout`). An unknown value reads as Grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -95,11 +95,15 @@ pub struct Settings {
     /// Settings > Notifications: the ring of a DM call, and its volume, 0 to 100 (the web's `vesper.notify`).
     pub ring: bool,
     pub volume: u32,
-    /// The share dialog's last choice, as the web's `vesper.share`: 30 or 60 fps, the bitrate (none: the suggestion)
-    /// and whether text stays sharp (else motion smooth).
+    /// The share dialog's last choice, as the web's `vesper.share`: Sharp (else Smooth), the frame rate, the size and
+    /// the bitrate (none: the preset's).
     pub share_fps: u32,
     pub share_kbps: Option<u32>,
     pub share_sharp: bool,
+    pub share_size: Size,
+    /// 2 since the presets (v2.4); a file without it is older, and `clamped` moves its share choice to the preset.
+    #[serde(default)]
+    pub share_version: u32,
     /// The share panel's layout, on this device only like the web's.
     pub share_layout: ShareLayout,
     /// Settings > Notifications: a system notification for a mention, and for a direct message or a DM call.
@@ -165,9 +169,11 @@ impl Default for Settings {
             scheme: "dark".into(),
             ring: true,
             volume: 50,
-            share_fps: 60,
+            share_fps: 15,
             share_kbps: None,
             share_sharp: true,
+            share_size: Size::P1440,
+            share_version: 2,
             share_layout: ShareLayout::Grid,
             // On, unlike the web: a desktop app needs no permission prompt first.
             notify_mentions: true,
@@ -189,8 +195,17 @@ impl Settings {
         self.duck_amount = self.duck_amount.clamp(DUCK_AMOUNT.0, DUCK_AMOUNT.1);
         self.duck_down_ms = self.duck_down_ms.min(DUCK_DOWN_MAX);
         self.duck_up_ms = self.duck_up_ms.min(DUCK_UP_MAX);
-        if !matches!(self.share_fps, 30 | 60) {
-            self.share_fps = 60;
+        let (fps, size) = preset(self.share_sharp);
+        if self.share_version < 2 {
+            // From before the presets, as the web's `loadShareSettings`: the bitrate was the old suggestion (made for
+            // 60 fps at up to 1080p), and Sharp's frame rate nearly always the old default of 60.
+            if self.share_sharp {
+                self.share_fps = u32::from(fps);
+            }
+            (self.share_kbps, self.share_size, self.share_version) = (None, size, 2);
+        }
+        if !FPS.iter().any(|&f| u32::from(f) == self.share_fps) {
+            self.share_fps = u32::from(fps);
         }
         self.share_kbps = self
             .share_kbps
@@ -230,6 +245,7 @@ impl Settings {
         let Ok(Value::Object(mut s)) = serde_json::to_value(Settings::default()) else {
             unreachable!("settings are a JSON object");
         };
+        s.insert("share_version".into(), 0.into()); // a file without it is from before the presets
         for (k, v) in file {
             let old = s.insert(k.clone(), v);
             if serde_json::from_value::<Settings>(Value::Object(s.clone())).is_err() {
@@ -291,6 +307,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_share_choice_from_before_the_presets_moves_to_its_preset() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("settings.json");
+        let load = |json: &str| {
+            std::fs::write(&p, json).unwrap();
+            let s = Settings::load(&p);
+            (
+                s.share_sharp,
+                s.share_fps,
+                s.share_kbps,
+                s.share_size,
+                s.share_version,
+            )
+        };
+        // Sharp at the old default of 60 fps and the old suggestion: the Sharp preset.
+        let old = r#"{"share_fps": 60, "share_kbps": 8000, "share_sharp": true}"#;
+        assert_eq!(load(old), (true, 15, None, Size::P1440, 2));
+        // Smooth keeps its frame rate; the size and bitrate are the preset's.
+        let old = r#"{"share_fps": 30, "share_kbps": 9000, "share_sharp": false}"#;
+        assert_eq!(load(old), (false, 30, None, Size::P1080, 2));
+        // A new file keeps its own choice.
+        let new = r#"{"share_fps": 5, "share_kbps": 3000, "share_sharp": true, "share_size": "full", "share_version": 2}"#;
+        assert_eq!(load(new), (true, 5, Some(3000), Size::Full, 2));
+        let bad =
+            r#"{"share_fps": 45, "share_sharp": false, "share_size": "4k", "share_version": 2}"#;
+        assert_eq!(
+            load(bad),
+            (false, 60, None, Size::P1440, 2),
+            "bad values: the preset's"
+        );
+    }
+
+    #[test]
     fn round_trip_defaults_and_clamps() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("a").join("settings.json");
@@ -321,6 +370,8 @@ mod tests {
             share_fps: 30,
             share_kbps: Some(4_000),
             share_sharp: false,
+            share_size: Size::Full,
+            share_version: 2,
             share_layout: ShareLayout::Dock,
             notify_mentions: false,
             notify_dms: false,
@@ -356,8 +407,8 @@ mod tests {
         );
         assert!(s.echo_cancel, "on when the file does not say");
         assert_eq!(
-            (s.share_fps, s.share_kbps),
-            (60, None),
+            (s.share_fps, s.share_kbps, s.share_size),
+            (15, None, Size::P1440),
             "share settings clamped"
         );
 

@@ -2416,7 +2416,7 @@ async fn bad_share_settings_are_refused() {
     let room = general(&server).await;
     let alice = server.account("alice", Role::Member).await;
     let (mut a, _, _) = Conn::joined(&server, &alice, room).await;
-    share_start(&a, 45, 8000);
+    share_start(&a, 61, 8000);
     a.expect_error(ErrorCode::BadMessage).await;
 }
 

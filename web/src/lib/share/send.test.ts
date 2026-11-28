@@ -4,11 +4,22 @@ import { applyShare, capture, degradationFor, encodingFor, hintFor } from './sen
 afterEach(() => vi.unstubAllGlobals());
 
 describe('encodingFor', () => {
-  it('sets the bitrate, frame rate and full size, low priority', () => {
-    expect(encodingFor({ fps: 60, kbps: 8000 }, false)).toEqual({
+  const hd = { width: 1920, height: 1080 };
+  it('sets the bitrate, frame rate and size, low priority', () => {
+    expect(encodingFor({ fps: 60, kbps: 8000, size: '1080' }, hd, false)).toEqual({
       active: false, maxBitrate: 8_000_000, maxFramerate: 60, scaleResolutionDownBy: 1, priority: 'low', networkPriority: 'low',
     });
-    expect(encodingFor({ fps: 30, kbps: 500 }, true)).toMatchObject({ active: true, maxBitrate: 500_000, maxFramerate: 30 });
+    expect(encodingFor({ fps: 15, kbps: 500, size: '1440' }, hd, true)).toMatchObject({ active: true, maxBitrate: 500_000, maxFramerate: 15 });
+  });
+  it('scales a bigger picture down to the size, never up', () => {
+    const k = (w: number, h: number, size: '1080' | '1440' | 'full') => encodingFor({ fps: 15, kbps: 4000, size }, { width: w, height: h }, true).scaleResolutionDownBy;
+    expect(k(3840, 2160, '1440')).toBe(1.5);
+    expect(k(3840, 2160, '1080')).toBe(2);
+    expect(k(3840, 2160, 'full')).toBe(1);
+    expect(k(2560, 1440, '1440')).toBe(1);
+    expect(k(1280, 720, '1080')).toBe(1);
+    expect(k(3440, 1440, '1440')).toBeCloseTo(Math.sqrt(3440 / 2560)); // an ultrawide: the same pixels as 1440p
+    expect(encodingFor({ fps: 15, kbps: 4000, size: '1080' }, {}, true).scaleResolutionDownBy).toBe(1); // size unknown
   });
 });
 
@@ -24,7 +35,7 @@ describe('applyShare', () => {
     const set: RTCRtpSendParameters[] = [];
     const s = {
       set,
-      track: { contentHint: '' },
+      track: { contentHint: '', getSettings: () => ({ width: 3840, height: 2160 }) },
       getParameters: () => ({ transactionId: 't', encodings: [{ rid: 'x' }] }),
       setParameters: vi.fn(async (p: RTCRtpSendParameters) => {
         if (refuse && p.degradationPreference) throw new DOMException('no', 'OperationError');
@@ -35,15 +46,19 @@ describe('applyShare', () => {
   };
   it('sets the encoding and the degradation preference', async () => {
     const s = sender(false);
-    await applyShare(s as unknown as RTCRtpSender, { fps: 60, kbps: 8000, prefer: 'sharp' }, true);
-    expect(s.set).toEqual([{ transactionId: 't', degradationPreference: 'maintain-resolution', encodings: [{ rid: 'x', ...encodingFor({ fps: 60, kbps: 8000 }, true) }] }]);
+    const track = s.track as unknown as MediaStreamTrack;
+    await applyShare(s as unknown as RTCRtpSender, { track, fps: 15, kbps: 4000, prefer: 'sharp', size: '1440' }, true);
+    const enc = encodingFor({ fps: 15, kbps: 4000, size: '1440' }, { width: 3840, height: 2160 }, true);
+    expect(enc.scaleResolutionDownBy).toBe(1.5); // the captured 4K, sent at 1440p
+    expect(s.set).toEqual([{ transactionId: 't', degradationPreference: 'maintain-resolution', encodings: [{ rid: 'x', ...enc }] }]);
     expect(s.track.contentHint).toBe('detail');
   });
   it('a browser that refuses the degradation preference still gets the encoding', async () => {
     const s = sender(true);
-    await expect(applyShare(s as unknown as RTCRtpSender, { fps: 30, kbps: 4000, prefer: 'smooth' }, false)).resolves.toBeUndefined();
+    const track = s.track as unknown as MediaStreamTrack;
+    await expect(applyShare(s as unknown as RTCRtpSender, { track, fps: 60, kbps: 8000, prefer: 'smooth', size: '1080' }, false)).resolves.toBeUndefined();
     expect(s.setParameters).toHaveBeenCalledTimes(2);
-    expect(s.set).toEqual([{ transactionId: 't', encodings: [{ rid: 'x', ...encodingFor({ fps: 30, kbps: 4000 }, false) }] }]);
+    expect(s.set).toEqual([{ transactionId: 't', encodings: [{ rid: 'x', ...encodingFor({ fps: 60, kbps: 8000, size: '1080' }, { width: 3840, height: 2160 }, false) }] }]);
     expect(s.track.contentHint).toBe('motion');
   });
 });

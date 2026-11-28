@@ -99,9 +99,10 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   xdg-desktop-portal with a backend that has ScreenCast (GNOME, KDE or wlr). The encoder is libvpx, linked statically (above), so
   the packages need no libvpx on the user's machine ([ADR 0012](decisions/0012-desktop-share-libvpx.md)).
 - How fast a share is sent: `cd desktop && ../scripts/capped.sh cargo test --release --lib -- --ignored share_bench --nocapture
-  --test-threads 1`. It needs `web/e2e/parity/image-viewer-side.png` (`desktop/scripts/parity.sh image-viewer` writes it) and prints,
-  for 1080p, 1440p and 4K screens sent sharp and smooth, the milliseconds a frame takes to convert and to encode, the frame sizes
-  and the luma PSNR after the viewers' decoder.
+  --test-threads 1`. It uses `web/e2e/parity/image-viewer-side.png` (`desktop/scripts/parity.sh image-viewer` writes it), else a
+  page of made-up text, and prints, for each preset ([ADR 0013](decisions/0013-share-presets.md)) on 1080p, 1440p and 4K screens,
+  the size sent, the milliseconds a frame takes to convert and to encode, the most frames a second that allows, the bitrate libvpx
+  really sent at the preset's frame rate, the keyframe size and the luma PSNR after the viewers' decoder.
 - `VESPER_DEV_SHARE=1280x720` (debug builds, with `VESPER_DEV_VOICE`) shares moving colour bars in place of the screen through the
   real encoder and sender. `desktop/src/ui/dev.rs` lists the `VESPER_DEV_*` variables.
 - Check: `scripts/check-desktop.sh` (fmt, clippy `-D warnings`, tests). It is not part of `scripts/check.sh`; CI runs it as its own job.

@@ -1,10 +1,11 @@
 // Screen shares in the current call, for the call bar and the share panel. voice.svelte.ts fills and clears it.
-import { loadLayout, type Layout, type Prefer } from './prefs';
+import { loadLayout, type Layout } from './layout';
+import type { Fps, Prefer, Size } from './presets';
 
 /** A pointer click on a share, shown until `until` (Date.now() ms). */
 export type Marker = { share: string; from: string; x: number; y: number; until: number };
 /** My own share. */
-export type Mine = { track: MediaStreamTrack; fps: 30 | 60; kbps: number; prefer: Prefer; watchers: number };
+export type Mine = { track: MediaStreamTrack; fps: Fps; kbps: number; prefer: Prefer; size: Size; watchers: number };
 
 // Sets and Maps are replaced, not changed, so readers see the change (as voice.speaking).
 class Shares {

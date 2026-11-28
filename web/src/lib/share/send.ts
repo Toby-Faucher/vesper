@@ -1,22 +1,27 @@
 // The sharer's side: the screen capture and the video sender's encoding. In the call chunk (voice.svelte.ts gets it there).
-import type { Prefer } from './prefs';
+import { scaleFor, type Prefer, type Size } from './presets';
 
-type Settings = { fps: 30 | 60; kbps: number; prefer: Prefer };
+type Settings = { track: MediaStreamTrack; fps: number; kbps: number; prefer: Prefer; size: Size };
+type Picture = { width?: number; height?: number };
 
-/** One full-size layer. Voice gets the higher priority (join.ts). */
-export function encodingFor(s: { fps: 30 | 60; kbps: number }, active: boolean): RTCRtpEncodingParameters {
-  return { active, maxBitrate: s.kbps * 1000, maxFramerate: s.fps, scaleResolutionDownBy: 1, priority: 'low', networkPriority: 'low' };
+/** One layer, scaled down to the size's pixels (`picture` is the captured track's size). Voice gets the higher
+ * priority (join.ts). */
+export function encodingFor(s: { fps: number; kbps: number; size: Size }, picture: Picture, active: boolean): RTCRtpEncodingParameters {
+  const scaleResolutionDownBy = scaleFor(picture.width ?? 0, picture.height ?? 0, s.size);
+  return { active, maxBitrate: s.kbps * 1000, maxFramerate: s.fps, scaleResolutionDownBy, priority: 'low', networkPriority: 'low' };
 }
 export const degradationFor = (p: Prefer): RTCDegradationPreference => (p === 'sharp' ? 'maintain-resolution' : 'maintain-framerate');
 export const hintFor = (p: Prefer): 'detail' | 'motion' => (p === 'sharp' ? 'detail' : 'motion');
 
-/** `active` false stops the encoder: nobody watches. Also sets the sending track's content hint, for a changed preference. */
+/** `active` false stops the encoder: nobody watches. `s.track` is the shared one (the sender has none before it is
+ * attached); its size sets the scale. Also sets its content hint, for a changed preference. */
 export async function applyShare(sender: RTCRtpSender, s: Settings, active: boolean): Promise<void> {
-  const t = sender.track;
-  if (t && 'contentHint' in t) t.contentHint = hintFor(s.prefer);
+  const t = s.track;
+  if ('contentHint' in t) t.contentHint = hintFor(s.prefer);
+  const picture = t.getSettings?.() ?? {};
   const set = (withPref: boolean) => {
     const p = sender.getParameters();
-    p.encodings = [{ ...p.encodings[0], ...encodingFor(s, active) }];
+    p.encodings = [{ ...p.encodings[0], ...encodingFor(s, picture, active) }];
     return sender.setParameters(withPref ? { ...p, degradationPreference: degradationFor(s.prefer) } : p);
   };
   // A browser without degradationPreference may refuse the whole call: the encoding matters more.
@@ -24,7 +29,7 @@ export async function applyShare(sender: RTCRtpSender, s: Settings, active: bool
 }
 
 /** The browser's screen picker. Null when the person cancels it. */
-export async function capture(fps: 30 | 60, prefer: Prefer): Promise<MediaStreamTrack | null> {
+export async function capture(fps: number, prefer: Prefer): Promise<MediaStreamTrack | null> {
   let s: MediaStream;
   try {
     s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: fps }, audio: false });

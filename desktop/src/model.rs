@@ -12,6 +12,7 @@ use crate::settings::Settings;
 use crate::state::{AppState, Chat, RoomLog, merge_latest, merge_older};
 use crate::uploads::Tray;
 use crate::voice::capture::Source;
+use crate::voice::share::Size;
 use crate::voice::{Frame, Setup, ShareSetup, VoiceCmd, VoiceEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,8 +74,9 @@ pub fn share_lowered(kbps: u32) -> String {
 pub struct Mine {
     pub fps: u8,
     pub kbps: u32,
-    /// Keep text sharp, else motion smooth.
+    /// Sharp (text), else Smooth (motion): the preset chosen.
     pub sharp: bool,
+    pub size: Size,
     pub watchers: u32,
     /// The screen is open and `share_start` went; before that the picker may still be up.
     pub open: bool,
@@ -90,7 +92,7 @@ impl Mine {
         ShareSetup {
             fps: u32::from(self.fps),
             kbps: self.kbps,
-            sharp: self.sharp,
+            size: self.size,
             active: self.watchers > 0,
             source: self.source,
         }
@@ -1244,7 +1246,13 @@ impl Model {
 
     /// Share my screen (the share dialog's Start sharing), or change the running share's settings (its Save).
     /// The first opens the screen; `share_start` goes once it is open.
-    pub fn share(&mut self, fps: u8, kbps: u32, sharp: bool, source: Option<Source>) -> Vec<Cmd> {
+    pub fn share(
+        &mut self,
+        fps: u8,
+        kbps: u32,
+        (sharp, size): (bool, Size),
+        source: Option<Source>,
+    ) -> Vec<Cmd> {
         let c = &mut self.call;
         if c.phase != Phase::Joined {
             return vec![];
@@ -1255,6 +1263,7 @@ impl Model {
                     fps,
                     kbps,
                     sharp,
+                    size,
                     watchers: 0,
                     open: false,
                     figures: None,
@@ -1270,6 +1279,7 @@ impl Model {
                     fps,
                     kbps,
                     sharp,
+                    size,
                     ..m
                 };
                 c.mine = Some(m);
@@ -3257,7 +3267,7 @@ mod tests {
         let setup = |active| ShareSetup {
             fps: 30,
             kbps: 4000,
-            sharp: true,
+            size: Size::P1440,
             active,
             source: Some(Source::Window(7)),
         };
@@ -3267,10 +3277,13 @@ mod tests {
         };
         // The screen opens first (the picker); only then does share_start go.
         same!(
-            m.share(30, 4000, true, Some(Source::Window(7))),
+            m.share(30, 4000, (true, Size::P1440), Some(Source::Window(7))),
             [Cmd::Voice(VoiceCmd::Share(Some(setup(false))))]
         );
-        assert!(m.share(60, 4000, true, None).is_empty(), "the picker is up");
+        assert!(
+            m.share(60, 4000, (true, Size::P1440), None).is_empty(),
+            "the picker is up"
+        );
         same!(
             voice(&mut m, VoiceEvent::ShareOpen),
             [Cmd::Signal(start.clone())]
@@ -3300,7 +3313,7 @@ mod tests {
         assert_eq!(m.call.error, share_lowered(2500));
         assert!(m.call.error.contains("2.5 Mbps"));
         // New settings refused (share_cap): the old ones come back, the share goes on.
-        m.share(60, 9000, false, None);
+        m.share(60, 9000, (false, Size::P1080), None);
         let refused = ServerMsg::Error {
             code: ErrorCode::ShareCap,
             message: String::new(),
@@ -3321,10 +3334,10 @@ mod tests {
         assert!(m.call.mine.is_none());
 
         // A cancelled picker ends it quietly; a failed capture says so.
-        m.share(30, 4000, true, None);
+        m.share(30, 4000, (true, Size::P1440), None);
         assert!(voice(&mut m, VoiceEvent::ShareEnded(String::new())).is_empty());
         assert!(m.call.mine.is_none());
-        m.share(30, 4000, true, None);
+        m.share(30, 4000, (true, Size::P1440), None);
         voice(&mut m, VoiceEvent::ShareOpen);
         let cmds = voice(
             &mut m,
@@ -3334,7 +3347,7 @@ mod tests {
         assert_eq!(m.call.error, "The screen capture stopped.");
 
         // A new share refused in a DM room ends here with the web's text.
-        m.share(30, 4000, true, None);
+        m.share(30, 4000, (true, Size::P1440), None);
         voice(&mut m, VoiceEvent::ShareOpen);
         let refused = ServerMsg::Error {
             code: ErrorCode::Forbidden,
@@ -3344,7 +3357,7 @@ mod tests {
         assert_eq!((m.call.mine, m.call.error.as_str()), (None, SHARE_DM));
 
         // The server cut it: it ends here, and its rate_limited error reads as the cut.
-        m.share(30, 4000, true, None);
+        m.share(30, 4000, (true, Size::P1440), None);
         voice(&mut m, VoiceEvent::ShareOpen);
         let cut = ServerMsg::PeerShare {
             user_id: me,

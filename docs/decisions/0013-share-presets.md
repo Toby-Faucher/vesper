@@ -1,0 +1,56 @@
+# 0013. Sharp and Smooth are presets of frame rate, size and bitrate, the same on web and desktop
+
+Status: accepted, 2026-11-28. Changes goal 2 of the [screen share spec](../superpowers/specs/2026-11-09-screen-share-design.md)
+(a share at the screen's own size) and the quality options of [ADR 0011](0011-desktop-screen-share-send.md).
+
+Context: "Keep text sharp" and "Keep motion smooth" only set the browser's content hint and degradation preference. The web sent
+Sharp at 60 fps and at the screen's own size, so a 4K screen went out at 4K and 60 fps in at most 10 Mbps. The desktop app capped
+Sharp at 1080p and Smooth at 720p, both at the frame rate picked (30 or 60). Other apps send text at a high size and a low frame
+rate:
+
+- LiveKit's screen presets (`ScreenSharePresets`, client-sdk-js `src/room/track/options.ts`): 1080p at 15 fps in 2.5 Mbps, 1080p at
+  30 fps in 5 Mbps, the screen's own size at 30 fps in 7 Mbps. Capture defaults to 1080p, and screen share to `maintain-resolution`.
+- Jitsi (lib-jitsi-meet `ScreenObtainer.ts`, `StandardVideoQualitySettings.ts`): screens at 5 fps by default with the content hint
+  `detail` (`motion` above 5 fps), 2.5 Mbps for a screen in every codec.
+
+Decision:
+
+| | Sharp: text, code, slides | Smooth: video, games |
+|---|---|---|
+| Frame rate | 15 fps | 60 fps |
+| Size | up to 1440p (2560x1440 worth of pixels, any shape) | up to 1080p (1920x1080 worth of pixels) |
+| Bitrate | 4 Mbps | 8 Mbps; 5 Mbps at 30 fps or less |
+| Web content hint, degradation | `detail`, `maintain-resolution` | `motion`, `maintain-framerate` |
+
+- The same on both clients: `web/src/lib/share/presets.ts` and `desktop/src/voice/share.rs` (`preset`, `preset_kbps`, `Size`).
+  Each has a test with the same numbers.
+- Sharp's 4 Mbps is LiveKit's 1080p15 (2.5 Mbps) scaled to 1440p's 1.8 times the pixels. Smooth's 5 Mbps is LiveKit's 1080p30;
+  60 fps gets 8 Mbps, the web's old unmeasured suggestion.
+- The dialog asks "What are you sharing?" first. The choice sets the frame rate, size and bitrate; each can then be changed:
+  5, 15, 30 or 60 fps; up to 1080p, up to 1440p, or "The screen's own size"; 0.5 to 30 Mbps. A changed preset or frame rate moves
+  the bitrate too, until the person moves the slider; then their bitrate is kept and saved.
+- On the web the upload test still limits the bitrate (half the upload, at most 10 Mbps) and so does Firefox's ceiling, now for the
+  size sent, not the size captured. The web captures the screen at its own size and the encoder scales it down
+  (`scaleResolutionDownBy`), so the size can change while sharing and works the same in Firefox.
+- The server takes 1 to 60 fps in `share_start` (it took only 30 or 60). It only shows the number; the room budget counts bitrate.
+- Saved choices from before: Sharp keeps Sharp and takes the preset's frame rate (nearly everyone had the old default of 60), Smooth
+  keeps its 30 or 60 fps, both take the preset's size, and the saved bitrate is dropped (it was the old suggestion). Web:
+  `vesper.share` gets `v: 2`; desktop: `share_version: 2` in the settings file.
+
+Measured on bawn (i7-12700), 2026-11-28, with the machine busy (load 30 to 50 from other jobs), so times are not valid:
+
+- Desktop, `share_bench` (release, libvpx, a page of made-up text scrolling 8 px a frame or still, 4 s at the preset's frame rate).
+  What libvpx sent: Sharp 2.9 to 3.7 Mbps scrolling and 0.5 to 2.7 Mbps still, of 4 Mbps; Smooth 60 fps 6.7 to 7.2 Mbps
+  scrolling and about 1 Mbps still, of 8 Mbps; Smooth 30 fps 4.1 to 4.3 Mbps scrolling, of 5 Mbps. Luma PSNR still: 50 to 55 dB.
+  Scrolling text from a 4K screen sent at 1440p in 4 Mbps came out at 25 dB, so text that scrolls fast blurs; still text is sharp.
+  The frame times (80 to 170 ms) are the busy machine's: ADR 0012 measured about 3 ms for a 1080p frame on the idle machine.
+- Web, Chromium 158 headless, a fake 3840x2160 screen of text sent over two RTCPeerConnections in one page with each preset's
+  encoding: Sharp went out at 2560x1440, Smooth at 1280x720 or 960x540 (Chromium lowered it under the CPU load, as
+  `maintain-framerate` allows), the old Sharp at 3840x2160. Frame rates (4 to 17 fps) were limited by the busy CPU, so they say
+  nothing about the presets.
+
+Not verified: a real screen and a real call on either client, Firefox, Windows, and frame rates and frame times on an idle machine.
+
+Consequences: text looks the same or sharper for less upload, and a 4K screen no longer asks for 4K at 60 fps. Fast scrolling or
+video in Sharp shows at 15 fps, which is what Smooth is for. A 4K screen in Sharp sends 1440p: "The screen's own size" is there
+for small text on a big screen.

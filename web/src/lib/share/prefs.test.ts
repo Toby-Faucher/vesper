@@ -16,7 +16,7 @@ async function load(storage: unknown) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-const DEFAULT = { fps: 60, kbps: null, prefer: 'sharp' };
+const DEFAULT = { fps: 15, kbps: null, prefer: 'sharp', size: '1440' };
 
 describe('share settings', () => {
   it('defaults when empty', async () => {
@@ -33,10 +33,25 @@ describe('share settings', () => {
     const p = await load(fakeStorage({ 'vesper.share': JSON.stringify({ fps: 45, kbps: 99, prefer: 'x' }) }));
     expect(p.loadShareSettings()).toEqual(DEFAULT);
   });
+  it('moves a setting from before the presets to its preset', async () => {
+    const old = (v: object) => load(fakeStorage({ 'vesper.share': JSON.stringify(v) })).then((p) => p.loadShareSettings());
+    // Sharp at the old default of 60 fps and the old suggestion: the Sharp preset.
+    expect(await old({ fps: 60, kbps: 10_000, prefer: 'sharp' })).toEqual(DEFAULT);
+    expect(await old({ fps: 30, kbps: 4_000, prefer: 'sharp' })).toEqual(DEFAULT);
+    // Smooth keeps its frame rate; the size and bitrate are the preset's.
+    expect(await old({ fps: 30, kbps: 9_000, prefer: 'smooth' })).toEqual({ fps: 30, kbps: null, prefer: 'smooth', size: '1080' });
+    expect(await old({ fps: 60, kbps: 9_000, prefer: 'smooth' })).toEqual({ fps: 60, kbps: null, prefer: 'smooth', size: '1080' });
+  });
+  it('fills a bad field of a new setting from its preset', async () => {
+    const p = await load(fakeStorage({ 'vesper.share': JSON.stringify({ v: 2, fps: 45, kbps: 99, prefer: 'smooth', size: '4k' }) }));
+    expect(p.loadShareSettings()).toEqual({ fps: 60, kbps: null, prefer: 'smooth', size: '1080' });
+  });
   it('round-trips', async () => {
     const p = await load(fakeStorage());
-    p.saveShareSettings({ fps: 30, kbps: 4000, prefer: 'smooth' });
-    expect(p.loadShareSettings()).toEqual({ fps: 30, kbps: 4000, prefer: 'smooth' });
+    p.saveShareSettings({ fps: 30, kbps: 4000, prefer: 'smooth', size: 'full' });
+    expect(p.loadShareSettings()).toEqual({ fps: 30, kbps: 4000, prefer: 'smooth', size: 'full' });
+    p.saveShareSettings({ fps: 5, kbps: null, prefer: 'sharp', size: '1080' });
+    expect(p.loadShareSettings()).toEqual({ fps: 5, kbps: null, prefer: 'sharp', size: '1080' });
     p.saveLayout('dock');
     expect(p.loadLayout()).toBe('dock');
   });
