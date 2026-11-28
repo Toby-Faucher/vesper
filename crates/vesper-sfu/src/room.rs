@@ -84,8 +84,12 @@ pub(crate) fn run(
             timeout = timeout.min(t);
         }
 
-        if let Some(p) = to_propagate.pop_front() {
-            propagate(&p, &mut clients, &muted, stats);
+        // Deliver everything queued, then poll once: str0m queues each write until the next poll, and a poll of
+        // every client after each delivered packet repeated the same work. Delivery never queues more.
+        if !to_propagate.is_empty() {
+            for p in to_propagate.drain(..) {
+                propagate(&p, &mut clients, &muted, stats);
+            }
             continue;
         }
 
