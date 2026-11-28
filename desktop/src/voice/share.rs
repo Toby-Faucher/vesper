@@ -294,6 +294,7 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
     let start = Instant::now();
     let mut enc: Option<Vp8> = None;
     let mut follow: Option<Follow> = None;
+    let mut pictures = I420::default();
     let mut held: Option<Shot> = None;
     let mut fresh = false;
     let mut due = start;
@@ -324,7 +325,7 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         due = now + Duration::from_secs(1) / setup.fps.max(1);
         fresh = false;
         let (w, h) = fit(shot.width, shot.height, setup.size);
-        let i420 = to_i420(shot, w, h);
+        let i420 = pictures.convert(shot, w, h);
         let link = Some(shared.link.load(Ordering::Relaxed)).filter(|&k| k > 0);
         let kbps = follow
             .get_or_insert_with(|| Follow::new(setup.kbps, now))
@@ -343,7 +344,7 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         shared.keyframe.store(false, Ordering::Relaxed);
         let rtp = (now - start).as_micros() as u64 * 90 / 1000;
         let Some((data, since_key)) =
-            e.encode(&i420, rtp, 90_000 / u64::from(setup.fps.max(1)), key)
+            e.encode(i420, rtp, 90_000 / u64::from(setup.fps.max(1)), key)
         else {
             continue;
         };
@@ -503,80 +504,105 @@ pub fn fit(w: u32, h: u32, size: Size) -> (u32, u32) {
 }
 
 /// The shot as I420 of `w` x `h`, BT.601 limited range (what the viewers' VP8 decoders turn back into RGB). A
-/// smaller size is scaled down in RGB first, so only the pixels sent are converted; both steps use SIMD.
+/// smaller size is scaled down in RGB first, so only the pixels sent are converted; both steps use SIMD. Empty if
+/// the shot cannot be read. For one picture; the encode thread keeps an [`I420`].
 pub fn to_i420(s: &Shot, w: u32, h: u32) -> Vec<u8> {
-    use yuv::{BufferStoreMut, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix};
-    let (sw, sh) = (s.width as usize, s.height as usize);
-    let whole = s.stride >= sw * s.bpp
-        && s.stride.checked_rem(s.bpp) == Some(0)
-        && s.data.len() >= s.stride * sh;
-    let convert = match (s.bpp, s.rgb) {
-        (4, [2, 1, 0]) if whole => yuv::bgra_to_yuv420, // BGRx too: alpha is not read
-        (4, [0, 1, 2]) if whole => yuv::rgba_to_yuv420,
-        (3, [2, 1, 0]) if whole => yuv::bgr_to_yuv420,
-        (3, [0, 1, 2]) if whole => yuv::rgb_to_yuv420,
-        // shortcut: other layouts (xRGB from some PipeWire streams) are repacked as RGBA, a slower scalar pass.
-        _ => return to_i420(&rgba(s), w, h),
-    };
-    let scaled;
-    let (mut data, mut stride) = (&s.data[..], s.stride);
-    // An odd edge is cropped by converting w x h of the shot as it is.
-    if (w, h) != (s.width & !1, s.height & !1) {
-        use fast_image_resize as fr;
-        let kind = if s.bpp == 4 {
-            fr::PixelType::U8x4
-        } else {
-            fr::PixelType::U8x3
+    I420::default().convert(s, w, h).to_vec()
+}
+
+/// [`to_i420`] that keeps its two buffers, the scaled picture and the I420 one, from frame to frame. A frame
+/// allocates nothing once they have grown to the share's size. Fresh buffers each frame (8 MB of RGBA and 3 MB of
+/// I420 at 1080p, 60 times a second) cost the kernel's page faults and zeroing on every frame.
+#[derive(Default)]
+pub struct I420 {
+    scaled: Vec<u8>,
+    out: Vec<u8>,
+}
+
+impl I420 {
+    /// The shot as I420 of `w` x `h`, as [`to_i420`]; valid until the next call.
+    pub fn convert(&mut self, s: &Shot, w: u32, h: u32) -> &[u8] {
+        use yuv::{
+            BufferStoreMut, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix,
         };
-        // The rows' padding is read as pixels on the right, then cut off (the filter never reads past the cut).
-        let Ok(padded) =
-            fr::images::ImageRef::new((s.stride / s.bpp) as u32, s.height, &s.data, kind)
-        else {
-            return Vec::new();
+        let (sw, sh) = (s.width as usize, s.height as usize);
+        let whole = s.stride >= sw * s.bpp
+            && s.stride.checked_rem(s.bpp) == Some(0)
+            && s.data.len() >= s.stride * sh;
+        let convert = match (s.bpp, s.rgb) {
+            (4, [2, 1, 0]) if whole => yuv::bgra_to_yuv420, // BGRx too: alpha is not read
+            (4, [0, 1, 2]) if whole => yuv::rgba_to_yuv420,
+            (3, [2, 1, 0]) if whole => yuv::bgr_to_yuv420,
+            (3, [0, 1, 2]) if whole => yuv::rgb_to_yuv420,
+            // shortcut: other layouts (xRGB from some PipeWire streams) are repacked as RGBA, a slower scalar pass.
+            _ => return self.convert(&rgba(s), w, h),
         };
-        let Ok(src) = fr::images::CroppedImage::new(&padded, 0, 0, s.width, s.height) else {
-            return Vec::new();
-        };
-        let mut dst = fr::images::Image::new(w, h, kind);
-        let how = fr::ResizeOptions::new()
-            .use_alpha(false)
-            .resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::Box)); // the source area under each pixel
-        // Kept between frames (the encode thread's): setting up its buffers costs about 1 ms a frame.
-        thread_local!(static R: std::cell::RefCell<fr::Resizer> = std::cell::RefCell::new(fr::Resizer::new()));
-        if R.with_borrow_mut(|r| r.resize(&src, &mut dst, &how))
-            .is_err()
-        {
-            return Vec::new();
+        let (mut data, mut stride) = (&s.data[..], s.stride);
+        // An odd edge is cropped by converting w x h of the shot as it is.
+        if (w, h) != (s.width & !1, s.height & !1) {
+            use fast_image_resize as fr;
+            let kind = if s.bpp == 4 {
+                fr::PixelType::U8x4
+            } else {
+                fr::PixelType::U8x3
+            };
+            // The rows' padding is read as pixels on the right, then cut off (the filter never reads past the cut).
+            let Ok(padded) =
+                fr::images::ImageRef::new((s.stride / s.bpp) as u32, s.height, &s.data, kind)
+            else {
+                return &[];
+            };
+            let Ok(src) = fr::images::CroppedImage::new(&padded, 0, 0, s.width, s.height) else {
+                return &[];
+            };
+            // Every pixel is written by the resize, so the old contents need no clearing.
+            let size = w as usize * h as usize * s.bpp;
+            self.scaled.resize(size, 0);
+            let Ok(mut dst) =
+                fr::images::Image::from_slice_u8(w, h, &mut self.scaled[..size], kind)
+            else {
+                return &[];
+            };
+            let how = fr::ResizeOptions::new()
+                .use_alpha(false)
+                .resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::Box)); // the source area under each pixel
+            // Kept between frames (the encode thread's): setting up its buffers costs about 1 ms a frame.
+            thread_local!(static R: std::cell::RefCell<fr::Resizer> = std::cell::RefCell::new(fr::Resizer::new()));
+            if R.with_borrow_mut(|r| r.resize(&src, &mut dst, &how))
+                .is_err()
+            {
+                return &[];
+            }
+            (data, stride) = (&self.scaled[..size], w as usize * s.bpp);
         }
-        scaled = dst.into_vec();
-        (data, stride) = (&scaled[..], w as usize * s.bpp);
-    }
-    let (wu, hu) = (w as usize, h as usize);
-    let (cw, ch) = (wu.div_ceil(2), hu.div_ceil(2));
-    let mut out = vec![0u8; wu * hu + 2 * cw * ch];
-    let (y, uv) = out.split_at_mut(wu * hu);
-    let (u, v) = uv.split_at_mut(cw * ch);
-    let mut planes = YuvPlanarImageMut {
-        y_plane: BufferStoreMut::Borrowed(y),
-        y_stride: w,
-        u_plane: BufferStoreMut::Borrowed(u),
-        u_stride: cw as u32,
-        v_plane: BufferStoreMut::Borrowed(v),
-        v_stride: cw as u32,
-        width: w,
-        height: h,
-    };
-    let range = (YuvRange::Limited, YuvStandardMatrix::Bt601);
-    match convert(
-        &mut planes,
-        data,
-        stride as u32,
-        range.0,
-        range.1,
-        YuvConversionMode::Balanced,
-    ) {
-        Ok(()) => out,
-        Err(_) => Vec::new(),
+        let (wu, hu) = (w as usize, h as usize);
+        let (cw, ch) = (wu.div_ceil(2), hu.div_ceil(2));
+        // Every byte of the three planes is written by the conversion.
+        self.out.resize(wu * hu + 2 * cw * ch, 0);
+        let (y, uv) = self.out.split_at_mut(wu * hu);
+        let (u, v) = uv.split_at_mut(cw * ch);
+        let mut planes = YuvPlanarImageMut {
+            y_plane: BufferStoreMut::Borrowed(y),
+            y_stride: w,
+            u_plane: BufferStoreMut::Borrowed(u),
+            u_stride: cw as u32,
+            v_plane: BufferStoreMut::Borrowed(v),
+            v_stride: cw as u32,
+            width: w,
+            height: h,
+        };
+        let range = (YuvRange::Limited, YuvStandardMatrix::Bt601);
+        match convert(
+            &mut planes,
+            data,
+            stride as u32,
+            range.0,
+            range.1,
+            YuvConversionMode::Balanced,
+        ) {
+            Ok(()) => &self.out,
+            Err(_) => &[],
+        }
     }
 }
 
@@ -723,6 +749,17 @@ mod tests {
         }
         // Scaled down, the size is the one asked for.
         assert_eq!(to_i420(&shot, 32, 8).len(), 32 * 8 + 2 * 16 * 4);
+    }
+
+    #[test]
+    fn a_kept_converter_matches_a_fresh_one_when_the_size_changes() {
+        let mut p = Pattern::new(64, 32, 1000);
+        let mut kept = I420::default();
+        for (w, h) in [(64, 32), (32, 16), (64, 32), (16, 8), (64, 32)] {
+            let shot = p.next().unwrap().unwrap();
+            let want = to_i420(&shot, w, h);
+            assert_eq!(kept.convert(&shot, w, h), &want[..], "{w}x{h}");
+        }
     }
 
     #[test]
@@ -1016,6 +1053,7 @@ mod tests {
                     let mut dec = vp8_decoder::Decoder::new();
                     let ticks = 90_000 / u64::from(fps);
                     let frames = usize::from(fps) * 4; // 4 s of the share
+                    let mut pictures = I420::default();
                     let (mut conv, mut code, mut bytes, mut psnr, mut n, mut key) =
                         (Duration::ZERO, Duration::ZERO, 0, 0., 0., 0);
                     for f in 0..frames {
@@ -1038,9 +1076,9 @@ mod tests {
                             data,
                         };
                         let t = Instant::now();
-                        let i420 = to_i420(&s, w, h);
+                        let i420 = pictures.convert(&s, w, h);
                         let t2 = Instant::now();
-                        let out = enc.encode(&i420, f as u64 * ticks, ticks, f == 0);
+                        let out = enc.encode(i420, f as u64 * ticks, ticks, f == 0);
                         let t3 = Instant::now();
                         let Some((out, _)) = out else { continue };
                         let d = dec.decode(&out).unwrap().unwrap();
