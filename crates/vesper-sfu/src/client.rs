@@ -58,6 +58,18 @@ impl TrackOut {
     }
 }
 
+/// An ICE restart, from the client's ask to ICE connected again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    None,
+    /// Asked for: the next offer carries new ICE credentials.
+    Wanted,
+    /// In the outstanding offer.
+    Offered,
+    /// Answered: ICE must connect again by then.
+    Connecting(Instant),
+}
+
 /// What a client's output means for the other clients.
 // Short-lived queue entries; boxing MediaData per packet would only add an allocation.
 #[allow(clippy::large_enum_variant)]
@@ -102,6 +114,9 @@ pub(crate) struct Client {
     /// One keyframe request limiter per incoming m-line that was asked for a keyframe.
     keyframe_limits: Vec<(Mid, KeyframeLimiter)>,
     keyframe_interval: Duration,
+    /// Where an ICE restart asked for by the client is (see `SfuHandle::restart_ice`).
+    restart: Restart,
+    ice_restart_timeout: Duration,
     /// The SFU's counts; a client made alone (in a unit test) counts on its own.
     pub keyframe_counters: Arc<KeyframeCounters>,
 }
@@ -139,6 +154,8 @@ impl Client {
             tracks_out: vec![],
             keyframe_limits: vec![],
             keyframe_interval: cfg.keyframe_interval,
+            restart: Restart::None,
+            ice_restart_timeout: cfg.ice_restart_timeout,
             keyframe_counters: Arc::default(),
         }
     }
@@ -165,6 +182,13 @@ impl Client {
         self.held = on;
         if !on && let Some((_, sent)) = &mut self.pending {
             *sent = Instant::now();
+        }
+    }
+
+    /// See `SfuHandle::restart_ice`. A restart already in the outstanding offer is not asked for twice.
+    pub fn want_ice_restart(&mut self) {
+        if self.restart != Restart::Offered {
+            self.restart = Restart::Wanted;
         }
     }
 
@@ -199,6 +223,13 @@ impl Client {
         {
             // No more offers can go out until this one is answered: end it so the server rejoins.
             warn!("client {} did not answer an offer in time", self.user);
+            self.rtc.disconnect();
+            return Propagated::Noop;
+        }
+        if let Restart::Connecting(by) = self.restart
+            && Instant::now() > by
+        {
+            warn!("client {} did not connect after an ice restart", self.user);
             self.rtc.disconnect();
             return Propagated::Noop;
         }
@@ -249,10 +280,24 @@ impl Client {
             }
             Output::Timeout(t) => Propagated::Timeout(t),
             Output::Event(e) => match e {
+                // A lost connection ends the session, unless the client asked for an ICE restart: then the
+                // restart's own timeout ends it if it does not connect.
                 Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
-                    // As in the spike: no ICE restart, a lost connection ends the session.
-                    warn!("client {} ice disconnected", self.user);
-                    self.rtc.disconnect();
+                    if self.restart == Restart::None {
+                        warn!("client {} ice disconnected", self.user);
+                        self.rtc.disconnect();
+                    } else {
+                        debug!("client {} ice disconnected during a restart", self.user);
+                    }
+                    Propagated::Noop
+                }
+                Event::IceConnectionStateChange(
+                    IceConnectionState::Connected | IceConnectionState::Completed,
+                ) => {
+                    if matches!(self.restart, Restart::Connecting(_)) {
+                        debug!("client {} connected after an ice restart", self.user);
+                        self.restart = Restart::None;
+                    }
                     Propagated::Noop
                 }
                 // The offer check allows one audio and one video m-line, so at most two of these.
@@ -382,6 +427,11 @@ impl Client {
             .retain(|t| t.state != TrackOutState::ToOpen || t.track_in.strong_count() > 0);
 
         let mut change = self.rtc.sdp_api();
+        let restart = self.restart == Restart::Wanted;
+        if restart {
+            // Keep our host candidates: the SFU's addresses did not change, the client's did.
+            change.ice_restart(true);
+        }
         for track in &mut self.tracks_out {
             match track.state {
                 TrackOutState::ToOpen => {
@@ -413,6 +463,9 @@ impl Client {
             return false;
         };
         self.pending = Some((pending, Instant::now()));
+        if restart {
+            self.restart = Restart::Offered;
+        }
         let _ = self.events.send(SfuEvent::Offer(offer.to_sdp_string()));
         true
     }
@@ -435,6 +488,9 @@ impl Client {
             warn!("client {} bad answer: {e}", self.user);
             self.rtc.disconnect();
             return;
+        }
+        if self.restart == Restart::Offered {
+            self.restart = Restart::Connecting(Instant::now() + self.ice_restart_timeout);
         }
 
         for track in &mut self.tracks_out {

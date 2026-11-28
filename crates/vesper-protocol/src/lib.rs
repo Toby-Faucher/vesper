@@ -120,6 +120,11 @@ pub enum ClientMsg {
         muted: bool,
         deafened: bool,
     },
+    /// The call's media connection is lost, or the network changed (`joined` said `ice_restart`). The SFU sends an `offer`
+    /// with new ICE credentials (an ICE restart, RFC 8445 section 9), at once, or once an outstanding offer is answered.
+    /// Answer it as any offer. The call, its tracks and its DTLS session stay. A session that does not connect again
+    /// within 15 s of that answer ends, as a lost one does.
+    RestartIce,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -142,6 +147,9 @@ pub enum ServerMsg {
         #[serde(default)]
         #[ts(type = "number")]
         session: u64,
+        /// The server takes `restart_ice` for this call. False from an older server.
+        #[serde(default)]
+        ice_restart: bool,
     },
     /// The call is back on this socket, on the same media session. `peers` is everyone in the call now, you too. An
     /// SFU offer left unanswered meanwhile follows.
@@ -256,6 +264,35 @@ mod tests {
         let s = serde_json::to_string(&m).unwrap();
         assert!(s.contains(r#""type":"join""#));
         assert_eq!(serde_json::from_str::<ClientMsg>(&s).unwrap(), m);
+    }
+
+    #[test]
+    fn restart_ice_is_a_bare_type() {
+        let s = serde_json::to_string(&ClientMsg::RestartIce).unwrap();
+        assert_eq!(s, r#"{"type":"restart_ice"}"#);
+        assert_eq!(
+            serde_json::from_str::<ClientMsg>(&s).unwrap(),
+            ClientMsg::RestartIce
+        );
+    }
+
+    #[test]
+    fn joined_from_an_older_server_takes_no_restart() {
+        let old = r#"{"type":"joined","user_id":"u","answer":"a","peers":[],"session":3}"#;
+        let ServerMsg::Joined { ice_restart, .. } = serde_json::from_str(old).unwrap() else {
+            panic!("not joined");
+        };
+        assert!(!ice_restart);
+        let new = ServerMsg::Joined {
+            user_id: "u".into(),
+            answer: "a".into(),
+            peers: vec![],
+            session: 3,
+            ice_restart: true,
+        };
+        let s = serde_json::to_string(&new).unwrap();
+        assert!(s.contains(r#""ice_restart":true"#));
+        assert_eq!(serde_json::from_str::<ServerMsg>(&s).unwrap(), new);
     }
 
     #[test]

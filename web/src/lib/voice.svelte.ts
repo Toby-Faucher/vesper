@@ -515,6 +515,8 @@ export async function join(roomId: number): Promise<boolean> {
     const r = await code.joinRoom(sig, {
       roomId: room, stream, bitrateKbps: voice.settings.bitrateKbps, dtx: voice.settings.dtx,
       onError: (err) => (voice.error = shareRefused(err) ?? (shareLimited(err) ? SHARE_CUT : err.message)),
+      // ICE restarts did not bring the media back: join the room again, as after a failed resume.
+      onLost: () => rejoinLater(room),
       onRemoteStream: (id, s, kind) => {
         if (kind === 'video') return void (shares.streams = new Map(shares.streams).set(id, s)); // never to playback
         tracks.forEach((u, t) => u === id && tracks.delete(t));

@@ -137,8 +137,8 @@ transaction. Messages, reactions, reads, uploads, search, typing and voice use t
 All messages are JSON on one WebSocket per tab, tagged by `type` (`vesper-protocol/src/lib.rs`).
 
 Client to server: `join { room_id, offer }`, `answer { sdp }`, `set_voice_state { muted, deafened }`, `share_start { fps, bitrate_kbps }`, `share_stop`, `watch { user_id, on }`, `point { user_id, x, y }`, `leave`, `check { offer }`,
-`typing { room_id }`, `decline_ring { room_id }`, `ping`, `resume { room_id, session, muted, deafened }`.
-Server to client: `hello { me, users, rooms, voice, unread }` (`me.server` is the server's `version` and `build` id), `joined { user_id, answer, peers, session }`, `resumed { peers }`, `resume_failed`, `pong`, `offer { sdp }`, `peer_joined`,
+`typing { room_id }`, `decline_ring { room_id }`, `ping`, `resume { room_id, session, muted, deafened }`, `restart_ice`.
+Server to client: `hello { me, users, rooms, voice, unread }` (`me.server` is the server's `version` and `build` id), `joined { user_id, answer, peers, session, ice_restart }`, `resumed { peers }`, `resume_failed`, `pong`, `offer { sdp }`, `peer_joined`,
 `peer_left`, `peer_state { user_id, muted, deafened, force_muted }`, `peer_share { user_id, share }`, `watchers { count }`, `point { user_id, from, x, y }`, `rooms_changed { rooms }`, `user_updated { user }`,
 `user_created { user }`,
 `force_muted { muted, until_ms? }`, `share_stopped`, `message_new { message }`, `message_updated { message }`, `typing { room_id, user_id }`,
@@ -203,6 +203,23 @@ device or a password change ends the held calls of the ended login sessions too 
 socket to close; a ban or a kick ends them as before. A join by the same account (another tab, or the same tab joining again)
 replaces a held call as it replaces any other. The SFU ending the session (ICE lost after about 19 s with no media) ends a held
 call at once, so a closed laptop does not stay in the room for the whole grace.
+
+### The media comes back with an ICE restart
+
+When a client's network changes or its media connection drops, the call keeps its session: the client sends `restart_ice`,
+and the SFU's next `offer` carries new ICE credentials ([ADR 0015](decisions/0015-ice-restart.md)). The SFU sends it at once,
+or after the answer to an offer it is waiting for. The client answers it as any offer, restarts ICE and gathers its candidates
+again, and the SFU learns the new address from the checks. The tracks and DTLS stay, so nobody else sees a leave or a join.
+`joined` says `ice_restart: true` when the server takes `restart_ice`; a socket not in a call gets `bad_message`. While a
+restart runs, ICE Disconnected does not end the session; once the restart offer is answered, the session has 15 s
+(`SfuConfig::ice_restart_timeout`) to connect again, else it ends as a lost one does.
+
+The web app (`web/src/lib/ice-restart.ts`, wired in `join.ts`) asks when `iceConnectionState` goes `disconnected` or
+`failed`, and on the window's `online` event. The desktop app (`desktop/src/voice/engine.rs`) asks when nothing came from the SFU for 5 s
+(str0m's own ICE Disconnected comes after about 23 s, later than the SFU gives up), when str0m's ICE goes Disconnected, and when its route to the SFU moves to another local address (checked once a second; the socket is bound to
+0.0.0.0, so it survives the change, and the new address becomes a host candidate). Both ask again every 5 s while the media is
+down. After a dropped socket the web app asks on the new one right after `resumed`; the desktop app asks at its next try. After 20 s without media they give up and join the room again, as after
+`resume_failed`. A desktop app sends nothing to a server whose `joined` lacks `ice_restart`.
 
 Each socket may send a burst of 20 messages, then 5 a second (`answer` does not count, since the server asks for it). A message
 over the limit is dropped with `error { code: rate_limited }`. Past 20 such refusals (then 1 a second) the socket closes with 1008.

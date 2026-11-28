@@ -24,6 +24,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 
 pub use device::{Cpal, Resampler, device_names, useful_names};
+pub use engine::LOST;
 pub use share::ShareSetup;
 pub use video::Frame;
 
@@ -131,6 +132,11 @@ pub enum VoiceEvent {
     Answer(String),
     /// ICE and DTLS are up: media flows.
     Connected,
+    /// The media connection is lost, or the network changed: ask the server for an ICE restart (`restart_ice`). Sent
+    /// again every few seconds while the media is down.
+    RestartIce,
+    /// ICE restarts did not bring the media back: the call is joined again. The engine has stopped.
+    Lost,
     /// Who speaks now: me, and the user ids of the others. Sent when it changes.
     Speaking { me: bool, peers: Vec<String> },
     /// What the noise filter is doing, for the call bar. Sent when it changes.

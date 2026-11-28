@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -49,8 +49,17 @@ const STRUGGLE_FOR: Duration = Duration::from_secs(6);
 const STRUGGLE_LOSS: f32 = 0.02;
 /// How often a lost device is tried again.
 const REOPEN: Duration = Duration::from_secs(1);
-/// ICE may come back from Disconnected (missed consent checks: a short Wi-Fi drop); a browser waits too.
-const ICE_GRACE: Duration = Duration::from_secs(10);
+/// While the media is down the engine asks for an ICE restart this often: an ask or its offer can be lost with the
+/// old network (the web's `RESTART_RETRY_MS`).
+const RESTART_RETRY: Duration = Duration::from_secs(5);
+/// ICE restarts that have not brought the media back in this long give up: the call is joined again (the web's
+/// `RESTART_GIVE_UP_MS`).
+const RESTART_GIVE_UP: Duration = Duration::from_secs(20);
+/// How often the engine checks which local address reaches the SFU: a new one is a network change.
+const ROUTE_EVERY: Duration = Duration::from_secs(1);
+/// Nothing at all from the SFU for this long counts as lost media. An idle call still hears its STUN keepalives at
+/// least every 3 s (str0m's longest STUN retransmit interval; 2.8 s measured over 30 s on loopback).
+const SILENT: Duration = Duration::from_secs(5);
 /// A person with no audio this long is forgotten (left, or muted with nothing sent); a new packet starts them afresh.
 const PEER_IDLE: Duration = Duration::from_secs(10);
 
@@ -86,8 +95,15 @@ struct Engine<'a> {
     pending: Option<SdpPendingOffer>,
     answered: Option<Instant>,
     connected: bool,
-    /// Since when ICE is Disconnected; the call ends after `ICE_GRACE` of it.
+    /// Since when ICE is Disconnected; the call is joined again after `RESTART_GIVE_UP` of it.
     ice_lost: Option<Instant>,
+    /// When the engine last asked for an ICE restart, and when it next checks the routes.
+    restart_asked: Option<Instant>,
+    route_check: Instant,
+    /// When the last datagram from the SFU came.
+    sfu_heard: Instant,
+    /// The local address the OS would use towards an SFU address (`os_local_ip`; a fake in tests).
+    local_ip: fn(SocketAddr) -> Option<IpAddr>,
     muted: bool,
     deafened: bool,
     /// Watch the muted mic for speech, and whether the notice shows.
@@ -202,6 +218,10 @@ impl<'a> Engine<'a> {
             answered: None,
             connected: false,
             ice_lost: None,
+            restart_asked: None,
+            route_check: Instant::now() + ROUTE_EVERY,
+            sfu_heard: Instant::now(),
+            local_ip: os_local_ip,
             muted: false,
             deafened: false,
             listen: false,
@@ -301,8 +321,9 @@ impl<'a> Engine<'a> {
             if !self.connected && self.answered.is_some_and(|t| t.elapsed() > CONNECT_TIMEOUT) {
                 return Err(NO_CONNECT);
             }
-            if self.ice_lost.is_some_and(|t| t.elapsed() > ICE_GRACE) {
-                return Err(LOST);
+            if self.watch_ice(Instant::now()) {
+                (self.emit)(VoiceEvent::Lost);
+                return Ok(());
             }
         }
     }
@@ -372,14 +393,7 @@ impl<'a> Engine<'a> {
             .into_iter()
             .filter(SocketAddr::is_ipv4)
         {
-            let Ok(probe) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) else {
-                continue;
-            };
-            let Ok(ip) = probe
-                .connect(remote)
-                .and_then(|()| probe.local_addr())
-                .map(|a| a.ip())
-            else {
+            let Some(ip) = (self.local_ip)(remote) else {
                 continue;
             };
             let local = SocketAddr::new(ip, port);
@@ -392,6 +406,56 @@ impl<'a> Engine<'a> {
             return Err(NO_CONNECT);
         }
         Ok(())
+    }
+
+    /// Asks for an ICE restart (`VoiceEvent::RestartIce`) when the network changed or while the media is down, again
+    /// every `RESTART_RETRY`. True once the media has been down for `RESTART_GIVE_UP`: the call is lost.
+    fn watch_ice(&mut self, now: Instant) -> bool {
+        if now >= self.route_check {
+            self.route_check = now + ROUTE_EVERY;
+            // A new network: ask now, even while ICE still looks connected.
+            if self.reroute() {
+                (self.emit)(VoiceEvent::RestartIce);
+                self.restart_asked = Some(now);
+            }
+        }
+        // str0m says Disconnected only after about 20 s, later than the SFU gives up on us, so silence counts first.
+        let silent = (self.connected && now.saturating_duration_since(self.sfu_heard) >= SILENT)
+            .then_some(self.sfu_heard);
+        let Some(lost) = self.ice_lost.or(silent) else {
+            return false;
+        };
+        if now.saturating_duration_since(lost) >= RESTART_GIVE_UP {
+            return true;
+        }
+        if self
+            .restart_asked
+            .is_none_or(|t| now.saturating_duration_since(t) >= RESTART_RETRY)
+        {
+            (self.emit)(VoiceEvent::RestartIce);
+            self.restart_asked = Some(now);
+        }
+        false
+    }
+
+    /// The socket is bound to 0.0.0.0, so it outlives a network change, but the local address towards the SFU moves
+    /// (Wi-Fi to cable, a VPN). A moved route gets a host candidate on the new address, which an ICE restart then
+    /// checks. True if a route moved.
+    fn reroute(&mut self) -> bool {
+        let mut moved = false;
+        for i in 0..self.routes.len() {
+            let (remote, local) = self.routes[i];
+            let Some(ip) = (self.local_ip)(remote).filter(|ip| *ip != local.ip()) else {
+                continue;
+            };
+            let local = SocketAddr::new(ip, local.port());
+            if let Ok(c) = Candidate::host(local, "udp") {
+                self.rtc.add_local_candidate(c);
+            }
+            self.routes[i].1 = local;
+            moved = true;
+        }
+        moved
     }
 
     fn receive(&mut self, data: &[u8], source: SocketAddr) {
@@ -415,6 +479,7 @@ impl<'a> Engine<'a> {
                 contents,
             },
         );
+        self.sfu_heard = Instant::now();
         // A stray packet is not an error worth ending the call for.
         let _ = self.rtc.handle_input(input);
     }
@@ -436,7 +501,7 @@ impl<'a> Engine<'a> {
                         self.ice_lost.get_or_insert_with(Instant::now);
                     }
                     IceConnectionState::Connected | IceConnectionState::Completed => {
-                        self.ice_lost = None;
+                        (self.ice_lost, self.restart_asked) = (None, None);
                     }
                     _ => {}
                 },
@@ -833,6 +898,14 @@ pub fn vp8_size(f: &[u8]) -> Option<(u32, u32)> {
     Some((dim(6), dim(8)))
 }
 
+/// The local address the OS would send from towards `remote`: connecting a UDP socket sends nothing, it only picks the
+/// route. `None` without one (no network).
+fn os_local_ip(remote: SocketAddr) -> Option<IpAddr> {
+    let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    probe.connect(remote).ok()?;
+    Some(probe.local_addr().ok()?.ip())
+}
+
 /// The UDP addresses in an SDP's `a=candidate` lines.
 pub fn sfu_addresses(sdp: &str) -> Vec<SocketAddr> {
     sdp.lines()
@@ -1163,5 +1236,100 @@ mod tests {
                 "[::1]:40001".parse().unwrap()
             ]
         );
+    }
+
+    /// While ICE is down the engine asks for a restart at once and every `RESTART_RETRY`, and gives up after
+    /// `RESTART_GIVE_UP`; ICE connected again stops it.
+    #[test]
+    fn lost_media_asks_for_restarts_then_gives_up() {
+        let fake = Fake::default();
+        let asks = Mutex::new(0);
+        let emit = |ev| {
+            if ev == VoiceEvent::RestartIce {
+                *asks.lock().unwrap() += 1;
+            }
+        };
+        let mut e = engine(&fake, &emit);
+        let t0 = Instant::now();
+        e.route_check = t0 + Duration::from_secs(3600); // routes are another test
+        assert!(!e.watch_ice(t0));
+        assert_eq!(*asks.lock().unwrap(), 0, "ICE is fine");
+        e.ice_lost = Some(t0);
+        assert!(!e.watch_ice(t0));
+        assert!(!e.watch_ice(t0 + Duration::from_secs(1)));
+        assert_eq!(*asks.lock().unwrap(), 1);
+        assert!(!e.watch_ice(t0 + RESTART_RETRY));
+        assert_eq!(*asks.lock().unwrap(), 2);
+        assert!(e.watch_ice(t0 + RESTART_GIVE_UP));
+
+        // Back before the end: no more asks.
+        (e.ice_lost, e.restart_asked) = (None, None);
+        assert!(!e.watch_ice(t0 + RESTART_GIVE_UP * 2));
+        assert_eq!(*asks.lock().unwrap(), 2);
+    }
+
+    /// A route to the SFU that moves to another local address (a network change) gets a candidate there and asks for
+    /// a restart at once, while ICE still looks connected.
+    #[test]
+    fn a_moved_route_asks_for_a_restart() {
+        let fake = Fake::default();
+        let asks = Mutex::new(0);
+        let emit = |ev| {
+            if ev == VoiceEvent::RestartIce {
+                *asks.lock().unwrap() += 1;
+            }
+        };
+        let mut e = engine(&fake, &emit);
+        let sfu: SocketAddr = "203.0.113.9:40000".parse().unwrap();
+        e.routes = vec![(sfu, "192.168.1.20:5000".parse().unwrap())];
+        e.local_ip = |_| Some("192.168.1.20".parse().unwrap());
+        let t0 = Instant::now();
+        e.route_check = t0;
+        assert!(!e.watch_ice(t0));
+        assert_eq!(*asks.lock().unwrap(), 0, "same route");
+
+        e.local_ip = |_| Some("10.8.0.2".parse().unwrap());
+        assert!(
+            !e.watch_ice(t0 + Duration::from_millis(500)),
+            "checked once a second"
+        );
+        assert_eq!(*asks.lock().unwrap(), 0);
+        assert!(!e.watch_ice(t0 + ROUTE_EVERY));
+        assert_eq!(*asks.lock().unwrap(), 1);
+        assert_eq!(e.routes, vec![(sfu, "10.8.0.2:5000".parse().unwrap())]);
+        // No network at all: the route stays as it was.
+        e.local_ip = |_| None;
+        assert!(!e.watch_ice(t0 + ROUTE_EVERY * 2));
+        assert_eq!(*asks.lock().unwrap(), 1);
+    }
+
+    /// Nothing from the SFU for `SILENT` in a connected call is lost media, long before str0m says Disconnected.
+    #[test]
+    fn silence_counts_as_lost_media() {
+        let fake = Fake::default();
+        let asks = Mutex::new(0);
+        let emit = |ev| {
+            if ev == VoiceEvent::RestartIce {
+                *asks.lock().unwrap() += 1;
+            }
+        };
+        let mut e = engine(&fake, &emit);
+        let t0 = Instant::now();
+        (e.route_check, e.connected, e.sfu_heard) = (t0 + Duration::from_secs(3600), true, t0);
+        assert!(!e.watch_ice(t0 + SILENT - Duration::from_millis(1)));
+        assert_eq!(
+            *asks.lock().unwrap(),
+            0,
+            "an idle call hears keepalives in time"
+        );
+        assert!(!e.watch_ice(t0 + SILENT));
+        assert_eq!(*asks.lock().unwrap(), 1);
+        assert!(
+            e.watch_ice(t0 + RESTART_GIVE_UP),
+            "counted from the last packet"
+        );
+        // A packet ends it.
+        e.sfu_heard = t0 + RESTART_GIVE_UP;
+        assert!(!e.watch_ice(t0 + RESTART_GIVE_UP));
     }
 }

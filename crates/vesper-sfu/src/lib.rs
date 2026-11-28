@@ -51,6 +51,9 @@ pub struct SfuConfig {
     /// Keyframe requests (PLI or FIR) to one sharer's video go out at most once per this interval. The first one
     /// after a quiet interval goes out at once; the ones inside it are merged into one sent when it ends.
     pub keyframe_interval: Duration,
+    /// How long a session may take to connect again after the answer to an ICE restart offer
+    /// ([`SfuHandle::restart_ice`]) before it is closed. While a restart runs, ICE Disconnected does not close it.
+    pub ice_restart_timeout: Duration,
 }
 
 /// 4 MiB: holds about 0.4 s of four 20 Mbps shares, enough for the bursts in the video load
@@ -60,7 +63,7 @@ pub const DEFAULT_RECV_BUFFER: usize = 4 * 1024 * 1024;
 impl Default for SfuConfig {
     /// Binds `0.0.0.0:0` with no advertised addresses (set them!), a 10 s answer timeout and a
     /// share ceiling of 35 Mbps for 5 s (above the client's 30 Mbps maximum), a receive buffer of
-    /// [`DEFAULT_RECV_BUFFER`], and a keyframe interval of 500 ms.
+    /// [`DEFAULT_RECV_BUFFER`], a keyframe interval of 500 ms and an ICE restart timeout of 15 s.
     /// 500 ms caps the keyframes viewers can force at 2 a second (a screen keyframe can be many times a normal
     /// frame), and a viewer who asks while a request is merged waits at most that long for a picture.
     fn default() -> Self {
@@ -72,6 +75,7 @@ impl Default for SfuConfig {
             share_ceiling_secs: 5,
             recv_buffer: DEFAULT_RECV_BUFFER,
             keyframe_interval: Duration::from_millis(500),
+            ice_restart_timeout: Duration::from_secs(15),
         }
     }
 }
@@ -204,6 +208,9 @@ pub(crate) enum Command {
         user: String,
         on: bool,
     },
+    RestartIce {
+        user: String,
+    },
     #[cfg(feature = "test-support")]
     Panic,
 }
@@ -287,6 +294,14 @@ impl SfuHandle {
             user: user.into(),
             on,
         });
+    }
+
+    /// Restart ICE for `user`'s session (RFC 8445 section 9): its next [`SfuEvent::Offer`] carries new ICE
+    /// credentials, right away or once the outstanding offer is answered. The client asks for it when its network
+    /// changed or its media connection is lost; DTLS and the tracks stay, so media comes back without a rejoin. Once the
+    /// answer is in, the session has [`SfuConfig::ice_restart_timeout`] to connect again, else it is closed.
+    pub fn restart_ice(&self, user: &str) {
+        self.send(Command::RestartIce { user: user.into() });
     }
 
     /// Replace the advertised candidate addresses. Applies to sessions created by later

@@ -331,6 +331,7 @@ impl Voice {
                 answer: ok.answer_sdp,
                 peers,
                 session,
+                ice_restart: true,
             });
             if let Some(f) = force_mute {
                 tx.send(ServerMsg::ForceMuted {
@@ -378,6 +379,7 @@ impl Voice {
             answer: ok.answer_sdp,
             peers: vec![],
             session: 0,
+            ice_restart: false,
         });
         Ok(JoinResult {
             user_id: id,
@@ -859,6 +861,15 @@ impl Voice {
         };
         for (id, session) in lost {
             self.leave(&id, session);
+        }
+    }
+
+    /// Ask the SFU for an ICE restart of `session` (`restart_ice`), unless it has been replaced. Sent under the lock,
+    /// like the answer, so it cannot reach a newer session of the same user.
+    pub fn restart_ice(&self, user_id: &str, session: u64) {
+        let mut st = self.lock();
+        if st.current_mut(user_id, session).is_some() {
+            self.0.sfu.restart_ice(user_id);
         }
     }
 

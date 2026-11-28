@@ -91,6 +91,11 @@ struct Args {
     packet_ms: u64,
     /// After the run, drop this many speakers' sockets and time their `resume` (0 to skip).
     reconnects: usize,
+    /// After the run (and the reconnects), move this many speakers' media sockets to a new port, one at a time, and
+    /// time until their audio flows both ways again (0 to skip). See [`network_change`].
+    network_changes: usize,
+    recovery: Recovery,
+    trigger: Trigger,
     pid: Option<u32>,
     /// Write a summary of the run here as JSON.
     json: Option<String>,
@@ -156,6 +161,17 @@ fn parse_args() -> Result<Args, String> {
         seconds,
         packet_ms,
         reconnects: opt("--reconnects", 0)? as usize,
+        network_changes: opt("--network-changes", 0)? as usize,
+        recovery: match m.get("--recovery").map(String::as_str) {
+            None | Some("restart") => Recovery::Restart,
+            Some("rejoin") => Recovery::Rejoin,
+            Some(v) => return Err(format!("--recovery {v}: restart or rejoin")),
+        },
+        trigger: match m.get("--trigger").map(String::as_str) {
+            None | Some("network") => Trigger::Network,
+            Some("lost") => Trigger::Lost,
+            Some(v) => return Err(format!("--trigger {v}: network or lost")),
+        },
         pid: match m.get("--pid") {
             Some(p) => Some(p.parse().map_err(|e| format!("--pid: {e}"))?),
             None => None,
@@ -259,6 +275,10 @@ struct Speaker {
     user_id: String,
     /// This call's number for `resume`; 0 from a server without resume (before v2.3.2).
     session: u64,
+    /// Its index in `--tokens`.
+    n: usize,
+    /// The server takes `restart_ice` (`joined.ice_restart`).
+    ice_restart: bool,
     /// From starting the WebSocket connect to `joined`.
     join_ms: f64,
 }
@@ -343,6 +363,159 @@ async fn reconnect(a: &Args, n: usize, s: Speaker) -> Result<f64, String> {
         .map_err(|_| format!("speaker {n}: no resumed within 10 s"))?
 }
 
+/// How a speaker whose network changed gets its media back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    /// `restart_ice` on the same call (the clients since this was added).
+    Restart,
+    /// A new join on a new socket, as a client without ICE restart has to (the fallback).
+    Rejoin,
+}
+
+/// What tells the speaker its network changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trigger {
+    /// It knows at once: the browser's `online` event, the desktop app's route check.
+    Network,
+    /// It sees its media lost, as the desktop app does: ICE Disconnected, or nothing from the SFU for [`SILENT`].
+    Lost,
+}
+
+/// The tag (bytes 1..9, unique to a client) and sequence number (bytes 9..17) of a fake audio payload.
+fn tag_seq(p: &[u8]) -> Option<(u64, u64)> {
+    let tag = u64::from_be_bytes(p.get(1..9)?.try_into().ok()?);
+    let seq = u64::from_be_bytes(p.get(9..17)?.try_into().ok()?);
+    Some((tag, seq))
+}
+
+/// `rx` got an audio packet `tx` sent at or after `since`.
+fn heard_since(rx: &FakeClient, tx: &FakeClient, since: Instant) -> bool {
+    let Some((tag, first)) = tx
+        .sent_timed()
+        .into_iter()
+        .find(|(at, _)| *at >= since)
+        .and_then(|(_, p)| tag_seq(&p))
+    else {
+        return false;
+    };
+    rx.received()
+        .iter()
+        .filter_map(|p| tag_seq(p))
+        .any(|(t, s)| t == tag && s >= first)
+}
+
+/// Time to detect and to get over a network change while everyone talks.
+struct NetworkChange {
+    /// From the change to the speaker knowing (0 with [`Trigger::Network`]).
+    detect_ms: f64,
+    /// From the change until the speaker hears every other speaker and every other speaker hears it again.
+    recover_ms: f64,
+}
+
+/// Move speaker `s`'s media to a new socket (the old one closes, as a network change does), wait for `trigger`, then
+/// recover by `recovery`. The WebSocket stays up (a rejoin opens a new one). Returns the speaker (a new one after a
+/// rejoin) and the times.
+async fn network_change(
+    a: &Args,
+    s: Speaker,
+    others: &[Speaker],
+    recovery: Recovery,
+    trigger: Trigger,
+) -> Result<(Speaker, NetworkChange), String> {
+    let (n, start) = (s.n, Instant::now());
+    s.client
+        .rebind()
+        .map_err(|e| format!("speaker {n}: rebind: {e}"))?;
+    if trigger == Trigger::Lost {
+        let silent = || s.client.last_heard().is_some_and(|t| t.elapsed() >= SILENT);
+        while s.client.ice_lost_since().is_none() && !silent() {
+            if start.elapsed() > Duration::from_secs(60) {
+                return Err(format!("speaker {n}: media not seen lost within 60 s"));
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    let detect_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let s = match recovery {
+        Recovery::Restart => {
+            s.send(&ClientMsg::RestartIce).await?;
+            s
+        }
+        Recovery::Rejoin => {
+            s.task.abort();
+            s.client.stop();
+            let s = join(a, n, a.sharers > 0).await?;
+            s.client.send_audio(TALK);
+            s
+        }
+    };
+    let both_ways = || {
+        others.iter().all(|o| {
+            heard_since(&s.client, &o.client, start) && heard_since(&o.client, &s.client, start)
+        })
+    };
+    while !both_ways() {
+        if start.elapsed() > Duration::from_secs(60) {
+            return Err(format!("speaker {n}: media not back within 60 s"));
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let recover_ms = start.elapsed().as_secs_f64() * 1000.0;
+    Ok((
+        s,
+        NetworkChange {
+            detect_ms,
+            recover_ms,
+        },
+    ))
+}
+
+/// The network change phase: `a.network_changes` changes, round the speakers left, one at a time while everyone talks.
+async fn network_changes(
+    a: &Args,
+    speakers: &mut Vec<Speaker>,
+) -> (Vec<NetworkChange>, Vec<String>) {
+    let (mut done, mut errors) = (vec![], vec![]);
+    if a.network_changes == 0 {
+        return (done, errors);
+    }
+    if speakers.len() < 2 {
+        errors.push("network changes need 2 speakers left after the reconnects".into());
+        return (done, errors);
+    }
+    if a.recovery == Recovery::Restart && !speakers[0].ice_restart {
+        errors.push("the server takes no restart_ice (joined.ice_restart is false)".into());
+        return (done, errors);
+    }
+    for s in speakers.iter() {
+        s.client
+            .set_audio_interval(Duration::from_millis(PACKET_MS));
+        s.client.send_audio(TALK);
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    for i in 0..a.network_changes {
+        let at = i % speakers.len();
+        let s = speakers.remove(at);
+        match network_change(a, s, speakers, a.recovery, a.trigger).await {
+            Ok((s, c)) => {
+                speakers.insert(at, s);
+                done.push(c);
+            }
+            Err(e) => {
+                errors.push(e);
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    (done, errors)
+}
+/// Nothing from the SFU for this long is lost media (the desktop app's `SILENT`).
+const SILENT: Duration = Duration::from_secs(5);
+
+/// Audio packets each speaker queues for the network change phase: 10 minutes at 20 ms, more than it needs.
+const TALK: usize = 30_000;
+
 /// Join like a browser: Join with the offer, apply the Joined answer, answer every later Offer.
 async fn join(a: &Args, n: usize, video: bool) -> Result<Speaker, String> {
     let start = Instant::now();
@@ -363,7 +536,7 @@ async fn join(a: &Args, n: usize, video: bool) -> Result<Speaker, String> {
     sink.send(Message::text(serde_json::to_string(&join).unwrap()))
         .await
         .map_err(|e| e.to_string())?;
-    let (joined_tx, joined_rx) = oneshot::channel::<Result<(String, u64, Instant), String>>();
+    let (joined_tx, joined_rx) = oneshot::channel::<Result<(String, u64, bool, Instant), String>>();
     let sink = Arc::new(tokio::sync::Mutex::new(sink));
     let task = {
         let (client, sink) = (client.clone(), sink.clone());
@@ -379,12 +552,13 @@ async fn join(a: &Args, n: usize, video: bool) -> Result<Speaker, String> {
                         answer,
                         user_id,
                         session,
+                        ice_restart,
                         ..
                     } => {
                         let at = Instant::now();
                         let r = client
                             .accept_answer(&answer)
-                            .map(|()| (user_id, session, at));
+                            .map(|()| (user_id, session, ice_restart, at));
                         if let Some(tx) = joined_tx.take() {
                             let _ = tx.send(r);
                         }
@@ -413,12 +587,14 @@ async fn join(a: &Args, n: usize, video: bool) -> Result<Speaker, String> {
         })
     };
     match tokio::time::timeout(Duration::from_secs(10), joined_rx).await {
-        Ok(Ok(Ok((user_id, session, at)))) => Ok(Speaker {
+        Ok(Ok(Ok((user_id, session, ice_restart, at)))) => Ok(Speaker {
             client,
             task,
             sink,
             user_id,
             session,
+            n,
+            ice_restart,
             join_ms: at.duration_since(start).as_secs_f64() * 1000.0,
         }),
         Ok(Ok(Err(e))) => Err(format!("speaker {n}: {e}")),
@@ -694,7 +870,8 @@ async fn run(a: Args) -> Result<bool, String> {
             kept.push(s);
         }
     }
-    let speakers = kept;
+    let mut speakers = kept;
+    let (changes, change_errors) = network_changes(&a, &mut speakers).await;
     println!(
         "join: joined median {:.1} ms max {:.1} ms; media connected median {:.1} ms max {:.1} ms",
         median(&join_ms),
@@ -709,6 +886,21 @@ async fn run(a: Args) -> Result<bool, String> {
             median(&resume_ms),
             resume_errors.len(),
             resume_errors
+        );
+    }
+    if !changes.is_empty() || !change_errors.is_empty() {
+        let detect: Vec<f64> = changes.iter().map(|c| c.detect_ms).collect();
+        let recover: Vec<f64> = changes.iter().map(|c| c.recover_ms).collect();
+        println!(
+            "network change ({:?}, {:?}): {} done; detected median {:.0} ms; media back both ways median {:.0} ms, max {:.0} ms; {} failed {:?}",
+            a.trigger,
+            a.recovery,
+            changes.len(),
+            median(&detect),
+            median(&recover),
+            recover.iter().copied().fold(0.0, f64::max),
+            change_errors.len(),
+            change_errors
         );
     }
     for s in &speakers {
@@ -762,6 +954,13 @@ async fn run(a: Args) -> Result<bool, String> {
             "resume_supported": resume_supported,
             "resume_ms": resume_ms,
             "resume_errors": resume_errors,
+            "network_change": {
+                "trigger": format!("{:?}", a.trigger).to_lowercase(),
+                "recovery": format!("{:?}", a.recovery).to_lowercase(),
+                "detect_ms": changes.iter().map(|c| c.detect_ms).collect::<Vec<_>>(),
+                "recover_ms": changes.iter().map(|c| c.recover_ms).collect::<Vec<_>>(),
+                "errors": change_errors,
+            },
         });
         std::fs::write(path, format!("{summary:#}\n"))
             .map_err(|e| format!("--json {path}: {e}"))?;
@@ -773,7 +972,7 @@ async fn run(a: Args) -> Result<bool, String> {
 async fn main() {
     let args = parse_args().unwrap_or_else(|e| {
         eprintln!(
-            "vesper-loadtest: {e}\nusage: vesper-loadtest --url ws://127.0.0.1:PORT/ws --origin http://127.0.0.1:PORT --tokens FILE --room-id N --speakers N --seconds S [--sharers N] [--share-mbps M] [--packet-ms MS] [--reconnects N] [--pid PID] [--json FILE]"
+            "vesper-loadtest: {e}\nusage: vesper-loadtest --url ws://127.0.0.1:PORT/ws --origin http://127.0.0.1:PORT --tokens FILE --room-id N --speakers N --seconds S [--sharers N] [--share-mbps M] [--packet-ms MS] [--reconnects N] [--network-changes N] [--trigger network|lost] [--recovery restart|rejoin] [--pid PID] [--json FILE]"
         );
         std::process::exit(2);
     });
