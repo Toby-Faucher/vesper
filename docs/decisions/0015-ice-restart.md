@@ -1,4 +1,4 @@
-# 0014. A lost media connection is restarted, not rejoined
+# 0015. A lost media connection is restarted, not rejoined
 
 Status: accepted, 2026-11-28. Builds on [ADR 0001](0001-str0m-sfu.md) (the str0m SFU).
 

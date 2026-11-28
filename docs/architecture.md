@@ -207,7 +207,7 @@ call at once, so a closed laptop does not stay in the room for the whole grace.
 ### The media comes back with an ICE restart
 
 When a client's network changes or its media connection drops, the call keeps its session: the client sends `restart_ice`,
-and the SFU's next `offer` carries new ICE credentials ([ADR 0014](decisions/0014-ice-restart.md)). The SFU sends it at once,
+and the SFU's next `offer` carries new ICE credentials ([ADR 0015](decisions/0015-ice-restart.md)). The SFU sends it at once,
 or after the answer to an offer it is waiting for. The client answers it as any offer, restarts ICE and gathers its candidates
 again, and the SFU learns the new address from the checks. The tracks and DTLS stay, so nobody else sees a leave or a join.
 `joined` says `ice_restart: true` when the server takes `restart_ice`; a socket not in a call gets `bad_message`. While a

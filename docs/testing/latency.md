@@ -40,7 +40,7 @@ The server's `no advertised addresses` warning is expected on loopback; the fake
 how long until the speaker hears every other speaker and every other speaker hears it again. The old socket closes, as a network
 change kills the old address. The WebSocket stays up. `--trigger` says what tells the speaker: `network` (it knows at once, like
 the browser's `online` event or the desktop app's route check) or `lost` (ICE Disconnected, or nothing from the SFU for 5 s, as
-the desktop app). `--recovery` is `restart` (`restart_ice` on the same call, [ADR 0014](../decisions/0014-ice-restart.md)) or
+the desktop app). `--recovery` is `restart` (`restart_ice` on the same call, [ADR 0015](../decisions/0015-ice-restart.md)) or
 `rejoin` (a new join on a new socket, the fallback). The figures are in `--json` under `network_change`.
 
 ```sh
