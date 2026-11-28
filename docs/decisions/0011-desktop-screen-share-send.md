@@ -30,7 +30,7 @@ Decision:
   engine opens the screen, the model sends `share_start` once it is open (so a cancelled picker sends nothing), and the encoder runs
   only while the server's `watchers` count is above 0, as the web turns its encoder off. A viewer's PLI comes through the SFU and makes
   the next frame a keyframe; a still screen's last picture is encoded again for it.
-- **Quality options are the web's** (the presets of [ADR 0014](0013-share-presets.md) replaced these): 30 or 60 fps, 0.5 to 30 Mbps (8 Mbps until set: the web's suggestion without a measured upload),
+- **Quality options are the web's** (the presets of [ADR 0013](0013-share-presets.md) replaced these): 30 or 60 fps, 0.5 to 30 Mbps (8 Mbps until set: the web's suggestion without a measured upload),
   and "Keep text sharp" (up to 1920x1080 worth of pixels) or "Keep motion smooth" (up to 1280x720). The server's answers are the web's
   too: a lowered bitrate is used and said, a refusal puts the old settings back, a cut or a moderator's stop ends the share.
 

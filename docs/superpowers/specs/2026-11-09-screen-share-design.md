@@ -31,7 +31,7 @@ They have far more bandwidth than that stream used. Toby's connection (which als
 
 1. Anyone in a group voice call can share a screen or window. Several people can share at once, one share each.
 2. A share is sent at the screen's own size (never rescaled to a fixed 1080p) at up to 60 fps, at a bitrate the sharer picks.
-   Changed by [ADR 0014](../../decisions/0013-share-presets.md): Sharp sends up to 1440p at 15 fps, Smooth up to 1080p at 60 fps, and
+   Changed by [ADR 0013](../../decisions/0013-share-presets.md): Sharp sends up to 1440p at 15 fps, Smooth up to 1080p at 60 fps, and
    "The screen's own size" is a choice in the dialog.
 3. The sharer sees what they are sending: a preview, size, fps, bitrate and how many people are watching.
 4. Viewers see every share in one panel and can switch between three layouts. The choice is remembered on that browser.
