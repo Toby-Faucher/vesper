@@ -439,6 +439,14 @@ pub fn install(staged: &Staged, target: &Path, key: &str) -> Result<(), String> 
 /// the last step fails the old file is put back. `new` must be on the same disk (it is unpacked beside `target`).
 pub fn swap(target: &Path, new: &Path) -> io::Result<()> {
     let old = with_suffix(target, ".old");
+    // Before the last copy for a rollback goes: the new file must be there (on every system, not only where the
+    // permissions step below would notice).
+    if !std::fs::metadata(new)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the new app is not a file",
+        ));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -845,10 +853,15 @@ mod tests {
             b"v1"
         );
         assert!(!new.exists());
-        // A failed swap puts the old file back.
+        // A failed swap leaves the app and its rollback copy as they were.
         let e = swap(&app, &dir.path().join("missing")).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::NotFound);
         assert_eq!(std::fs::read(&app).unwrap(), b"v2");
+        assert_eq!(
+            std::fs::read(dir.path().join("vesper-desktop.old")).unwrap(),
+            b"v1",
+            "the rollback copy is kept"
+        );
         rollback(&app).unwrap();
         assert_eq!(std::fs::read(&app).unwrap(), b"v1");
         assert_eq!(
