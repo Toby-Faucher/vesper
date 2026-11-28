@@ -91,6 +91,7 @@ Last updated 2026-11-13. This is a personal project. The latest release is v1.7.
 - [docs/env.md](docs/env.md): every environment variable.
 - [docs/architecture.md](docs/architecture.md): how the parts fit.
 - [docs/deploy.md](docs/deploy.md): Docker, Caddy, ports.
+- [docs/firewall.md](docs/firewall.md): ports, firewall rules and NAT pitfalls for your own server.
 - [docs/runbook.md](docs/runbook.md): running it and fixing it.
 - [docs/decisions/](docs/decisions/README.md): why it is built this way.
 - [docs/known-issues.md](docs/known-issues.md): small things left on purpose.
