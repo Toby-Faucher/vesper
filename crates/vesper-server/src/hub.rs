@@ -165,8 +165,29 @@ struct Inner {
 }
 
 impl Hub {
+    /// A poisoned hub is not served from: the caller's task panics, `/health` says 503 and an
+    /// operator restart recovers (docs/deploy.md).
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.0.lock().expect("hub lock poisoned")
+        self.0.lock().unwrap_or_else(|_| {
+            tracing::error!("hub lock poisoned by an earlier panic; restart the server");
+            panic!("hub lock poisoned")
+        })
+    }
+
+    /// True once a task panicked while it held the hub lock. `/health` reports it.
+    pub fn poisoned(&self) -> bool {
+        self.0.is_poisoned()
+    }
+
+    /// Test seam: poison the hub lock, as a panic in a socket task would.
+    #[doc(hidden)]
+    pub fn poison_for_test(&self) {
+        let hub = self.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = hub.0.lock();
+            panic!("poison_for_test");
+        })
+        .join();
     }
 
     /// Test seam: while the guard lives, upgraded sockets wait in [`Hub::wait_gate`], which is

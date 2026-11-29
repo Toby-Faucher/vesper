@@ -272,14 +272,35 @@ impl Voice {
         self.0.sfu.is_alive()
     }
 
+    /// A poisoned voice state is not served from: the caller's task panics, `/health` says 503
+    /// and an operator restart recovers (docs/deploy.md).
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.0.state.lock().expect("voice lock poisoned")
+        self.0.state.lock().unwrap_or_else(|_| {
+            tracing::error!("voice lock poisoned by an earlier panic; restart the server");
+            panic!("voice lock poisoned")
+        })
+    }
+
+    /// True once a task panicked while it held the voice lock. `/health` reports it.
+    pub fn poisoned(&self) -> bool {
+        self.0.state.is_poisoned()
+    }
+
+    /// Test seam: poison the voice lock, as a panic in a socket task would.
+    #[doc(hidden)]
+    pub fn poison_for_test(&self) {
+        let voice = self.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = voice.0.state.lock();
+            panic!("poison_for_test");
+        })
+        .join();
     }
 
     /// Test seam: how long a dropped socket's call waits for a `resume` ([`CALL_GRACE`]).
     #[doc(hidden)]
     pub fn set_call_grace(&self, grace: Duration) {
-        *self.0.grace.lock().expect("grace lock poisoned") = grace;
+        *self.0.grace.lock().unwrap_or_else(PoisonError::into_inner) = grace;
     }
 
     /// Check access, replace any earlier session of the same user, start the SFU session and
@@ -499,7 +520,7 @@ impl Voice {
             // Under the lock, like every SFU command that must not pass a leave.
             self.0.sfu.hold(user_id, true);
         }
-        let grace = *self.0.grace.lock().expect("grace lock poisoned");
+        let grace = *self.0.grace.lock().unwrap_or_else(PoisonError::into_inner);
         let (voice, user_id) = (self.clone(), user_id.to_string());
         tokio::spawn(async move {
             tokio::time::sleep(grace).await;

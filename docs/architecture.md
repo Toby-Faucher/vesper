@@ -20,7 +20,7 @@ The "Not verified" list at the end says what was only read.
 ```
 
 - **vesper-server** is one binary. It serves the built web app, `/health` and `/ws` on one TCP port, and runs the SFU on one UDP port.
-  `/health` answers `{"status":"ok","version":"<release>","build":"<id>"}` (503 with `"status":"sfu down"`). The build id is the git commit compiled in by
+  `/health` answers `{"status":"ok","version":"<release>","build":"<id>"}` (503 with `"status":"sfu down"`, `"hub lock poisoned"` or `"voice lock poisoned"`). The build id is the git commit compiled in by
   `build.rs` (the Dockerfile's `VESPER_BUILD_ID` arg, else `build-id.txt` as `git archive` fills it in, else the version), or `VESPER_BUILD_ID` at run time.
   At start, before the migrations run, it backs the database up into `<data>/backups` when migrations are pending, and does not start if that fails (`backup_before_migration`, `lib.rs`).
   It does no TLS; Caddy does. Media never goes through Caddy. (`crates/vesper-server/src/lib.rs`, `deploy/Caddyfile.example`)

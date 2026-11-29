@@ -135,6 +135,8 @@ Upgrade: first tag the current image, `docker tag vesper:latest vesper:previous`
 
 If the voice engine thread dies (a bug on hostile input), `/health` returns 503 and the server process exits non-zero so Docker (`restart: unless-stopped`) or systemd (`Restart=on-failure`) restarts it; look for "voice engine (SFU thread) died" in `docker compose logs` / `journalctl -u vesper`. Covered by a test of the watcher, not verified with a real container.
 
+If a task panics while it holds the hub or voice lock, the lock stays poisoned: voice is broken until a restart. The server does not exit for this. `/health` returns 503 with `"status":"hub lock poisoned"` or `"voice lock poisoned"` and logs an error on each check, so after 3 failed checks (90 s) `docker compose ps` shows `unhealthy`. Docker does not restart an unhealthy container (`restart: unless-stopped` acts only when the process exits), so restart it yourself: `docker compose -f deploy/compose.yaml restart`. Look for "lock poisoned" in the logs. Covered by a test that poisons each lock; not verified with a real container.
+
 ## Backup
 
 `vesper-server backup <dir>` writes two things into `<dir>` (created with mode 0700 if missing):

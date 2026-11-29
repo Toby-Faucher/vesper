@@ -27,7 +27,7 @@ Everything else below is from reading code, and says so where a cost is estimate
 |---|---|---|---|---|
 | 1 | Two re-joins in one SFU command drain leave two live sessions for one user | `crates/vesper-sfu/src/room.rs:225` | S | Fixed in #253 (test fails 5/5 before, passes 10/10 after) |
 | 2 | One throwing WebSocket handler in the web client stops every later handler from seeing that message (an SFU `offer` can be lost) | `web/src/lib/signaling.ts:46` | S | Fixed in #255 (merged) |
-| 3 | A panic while the hub or voice lock is held poisons it: every later join, broadcast and push panics, and `/health` still says 200 | `crates/vesper-server/src/hub.rs:112`, `voice.rs:243,249,469`, `push.rs:505,513,590,622,691` | S | Needs a policy call (below) |
+| 3 | A panic while the hub or voice lock is held poisons it: every later join, broadcast and push panics, and `/health` still says 200 | `crates/vesper-server/src/hub.rs:112`, `voice.rs:243,249,469`, `push.rs:505,513,590,622,691` | S | Fixed: `/health` says 503 with the reason, push recovers (Toby, 2026-11-29) |
 | 4 | Each broadcast deep-clones the `ServerMsg` per socket under the hub lock, then each socket serializes it again | `crates/vesper-server/src/hub.rs:155-180`, `ws.rs:461` | M | Proposed |
 | 5 | The desktop audio callbacks lock a `Mutex<VecDeque>` that the 20 ms engine thread also locks, and can reallocate inside the callback | `desktop/src/voice/device.rs:176,199,219,242` | M | Proposed |
 | 6 | The desktop crate does not have the workspace clippy lints (`redundant_clone`, `format_collect`, `ignore_without_reason` and 5 more) | `desktop/Cargo.toml:80` vs `Cargo.toml:73-83` | S | Fixed in #258 (129 hits) |
@@ -56,7 +56,7 @@ work (notify, chime, badge, `seedActivity`). If it throws, the call's handlers f
 that message. A bad frame is also dropped with no trace (`signaling.ts:43`). The fix runs each handler in its own try and logs
 both cases.
 
-### 3. Server: a poisoned lock is permanent
+### 3. Server: a poisoned lock is permanent (fixed)
 
 Nine `.expect("... poisoned")` calls in `hub.rs`, `voice.rs` and `push.rs`. The workspace unwinds on panic, so one panic in a
 socket task while it holds the hub or voice lock makes every later call panic in its own task. Voice is then dead until a
@@ -66,6 +66,8 @@ restart, and `/health` still answers 200. `limits.rs:105,113,119` and `api_passk
 What I would do: recover with `into_inner` for push's dedupe maps (losing a dedupe entry is harmless). For the hub and voice,
 treat a poisoned lock like a dead SFU: mark health down and exit 1, as `watch_sfu` does, so systemd or Docker restarts the
 server. **[Toby]**: pick recover or restart for hub and voice.
+
+Done: a poisoned hub or voice lock makes `/health` answer 503 with `"hub lock poisoned"` or `"voice lock poisoned"` and logs an error; calls still panic rather than use the state. The process does not exit; an operator restarts it. Push and the call-grace setting recover with `into_inner`. Test: `poisoned_hub_or_voice_lock_fails_health` in `tests/signaling.rs`.
 
 ### 4. Server: encode broadcasts once
 

@@ -13,7 +13,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::rand::SystemRandom;
@@ -502,7 +502,11 @@ impl Push {
 
     /// Failed sends in the last 24 hours.
     pub fn failures_24h(&self) -> usize {
-        let mut f = self.0.failures.lock().expect("push lock poisoned");
+        let mut f = self
+            .0
+            .failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         while f.front().is_some_and(|t| t.elapsed() >= FAILURE_WINDOW) {
             f.pop_front();
         }
@@ -510,7 +514,11 @@ impl Push {
     }
 
     fn failed(&self) {
-        let mut f = self.0.failures.lock().expect("push lock poisoned");
+        let mut f = self
+            .0
+            .failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if f.len() >= MAX_FAILURES_KEPT {
             f.pop_front();
         }
@@ -587,7 +595,7 @@ impl Push {
         };
         let mut who = recipients(&users, room, &sender.user_id, |id| self.0.hub.online(id));
         {
-            let mut d = self.0.dm.lock().expect("push lock poisoned");
+            let mut d = self.0.dm.lock().unwrap_or_else(PoisonError::into_inner);
             let now = Instant::now();
             who.retain(|id| d.take_within(room.id, id, now, DM_EVERY));
         }
@@ -619,7 +627,7 @@ impl Push {
         };
         let mut who = recipients(&users, room, &starter.user_id, |id| self.0.hub.online(id));
         {
-            let mut d = self.0.voice.lock().expect("push lock poisoned");
+            let mut d = self.0.voice.lock().unwrap_or_else(PoisonError::into_inner);
             let now = Instant::now();
             who.retain(|id| d.take(room.id, id, now));
         }
@@ -688,7 +696,11 @@ impl Push {
     /// A push was dropped at the queue cap: warn at most once a minute, debug otherwise.
     fn dropped(&self) {
         self.0.counts.dropped.fetch_add(1, Ordering::Relaxed);
-        let mut last = self.0.dropped_warned.lock().expect("push lock poisoned");
+        let mut last = self
+            .0
+            .dropped_warned
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
         if last.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(60)) {
             *last = Some(now);
