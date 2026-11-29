@@ -141,7 +141,7 @@ is the instant change it has under reduced motion).
 | --- | --- | --- |
 | `pop` | scale 0.97, 160 ms | popovers, menus, dialogs including the switcher and search (open, and an empty box with their fill fading out on close), the mention list, the drop overlay; the CSS tooltip does the same pose in CSS |
 | `rise` | 6 px up, 220 ms (under the timeline's 8 px bottom margin, so it keeps following) | the call bar, a new message, the timeline pills |
-| `swap` | 4 px up, 160 ms | the timeline when another room opens, a settings or admin section, the connection bar |
+| `swap` | 4 px up, 160 ms | a settings or admin section, the connection bar, the reply bar |
 | `row` | 8 px from the left, 160 ms | an unpinned row leaving |
 | `bump` | scale 0.6 with a small overshoot, 160 ms | a reaction coming, going or changing its count; a sidebar unread count |
 
@@ -174,6 +174,13 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   over the pane, so only its own box lays out again. Popovers and menus scale from the middle of their anchor's facing
   edge (`transform-origin`); dialogs stay centred. The desktop's popovers fade only (GPUI has no element scale).
 
+**The room switch** (`room-switch.ts`, in the chat chunk): opening another room crossfades the header (and the
+composer) in place over `--dur-2`, then the messages on screen rise 10 px and fade in one after another, newest first,
+24 ms apart, each over `--dur-2` x 1.1, starting at `--dur-2` x 0.3. At most nine rows move; the rest, and rows off
+screen, are there at once. It replaces the `swap` preset there. Each room opens where it always has (the New row, else
+the bottom). In a call the switch is instant, so the call screen stays cheap; under reduced motion the pane fades in over
+100 ms. The desktop does the same with the rows its list draws.
+
 Also: the fold chevron of a room's people turns over `--dur-2` (one icon rotated, not two swapped), and the reply bar
 comes in with `swap`. An unpinned row leaves with `row`. The call timer counts from when the bar appeared on this
 device, m:ss, then h:mm:ss. The selected room's fill
@@ -194,8 +201,8 @@ the LED and the press position, with no bar.
 
 Rules: under `prefers-reduced-motion` every preset, the voice list's join and leave and the number flip are an 80 ms opacity fade, and the glide, the slides,
 the theme reveal, the call bar's morph, the chevron, the jump flash, the row highlight, the intent fill and the sidebar are instant. Nothing
-animates on a speaking change; the ring toggles instantly (a fade once cost about 60 percent more CPU in a call). History, a room open and
-"Load older" do not animate; only live arrivals do, three at most. The rooms, counts and people that come with the first hello appear
+animates on a speaking change; the ring toggles instantly (a fade once cost about 60 percent more CPU in a call). History and "Load older"
+do not animate; a room open plays only the room switch below (nine rows at most), and live arrivals rise, three at most. The rooms, counts and people that come with the first hello appear
 at once (`settle()`), and at most three transitions start in one task. A dialog or popover closes at once, so focus moves on; the fading
 box is empty (no text twice in the page) and hidden from screen readers. A leaving element is inert at once, so it takes no focus,
 click or second Enter. Nothing with `role="status"` animates its text. Typing never animates: the composer's text and caret stay put.

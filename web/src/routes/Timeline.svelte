@@ -12,6 +12,7 @@
   import { session } from '../lib/session.svelte';
   import * as I from '../lib/ui/icons';
   import { enter, flash, motion } from '../lib/ui/motion';
+  import { roomSwitch } from '../lib/ui/room-switch';
   import { UI_MESSAGES } from '../lib/ui/messages';
   import { arrivals, firstUnreadInPage, follows, plain, rows } from '../lib/ui/timeline';
   import { lazy } from '../lib/ui/lazy';
@@ -130,7 +131,7 @@
   function place() {
     if (!list || !log) return;
     ready = true;
-    if (shown !== null && shown !== roomId) enter(list, 'swap');
+    const switched = shown !== null && shown !== roomId;
     shown = roomId;
     if (chat.jump === null) {
       // A New row in the last screenful would only scroll to the bottom anyway: be at the bottom and follow it.
@@ -142,6 +143,7 @@
         toBottom();
       }
     }
+    if (switched) roomSwitch(list); // after the scroll, so it knows which rows are on screen
     if (empty) onempty();
     afterChange();
   }
