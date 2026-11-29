@@ -340,6 +340,10 @@ impl Client {
                         .iter()
                         .any(|t| t.mid == data.mid && t.kind == MediaKind::Video);
                     if video {
+                        // Read before the drop below: a dependency descriptor's structure rides on a keyframe, and
+                        // a keyframe dropped here (it beat the share's start to the SFU) must still teach the
+                        // reader the layers, or every later frame reads as unlayered until the next keyframe.
+                        let frame = self.layer_reader.read(&data);
                         let sharing = self.sharing;
                         if !self.share_within_ceiling(data.data.len(), data.network_time) {
                             let why = if sharing {
@@ -350,7 +354,7 @@ impl Client {
                             stats.media_dropped(MediaKind::Video, why);
                             return Propagated::Noop;
                         }
-                        let layered = self.layer_reader.read(&data).map(|frame| {
+                        let layered = frame.map(|frame| {
                             self.layer_rates
                                 .add(frame.layer, data.data.len(), data.network_time);
                             Layered {

@@ -1903,10 +1903,14 @@ async fn dead_sfu_fails_health_and_joins_say_why() {
     }
 }
 
-#[tokio::test]
+// Multi-threaded: the fake clients' setup and SDP work is blocking CPU work, and on one thread a
+// busy machine stalls it past the 400 ms idle window, so `a` (or `b` before its freeze) went too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn unanswered_pings_remove_presence() {
     let server = TestServer::with(
-        |c| c.ping_interval = Duration::from_millis(200),
+        // 1 s, so a live socket may go 2 s without a pong: at 200 ms (400 ms) a busy machine
+        // stalled the process long enough that `a` was dropped with `b`.
+        |c| c.ping_interval = Duration::from_secs(1),
         spawn_sfu(),
     )
     .await;
@@ -1927,10 +1931,10 @@ async fn unanswered_pings_remove_presence() {
     })
     .await;
     b.freeze();
-    // `a` keeps answering pings, so it outlives several intervals and sees bob go, well before
-    // the SFU's ICE (~19 s) or answer (10 s) timeouts could.
-    let left = tokio::time::timeout(Duration::from_secs(3), a.msgs.recv()).await;
-    match left.expect("PeerLeft within 3 s").expect("a still open") {
+    // `a` keeps answering pings, so it outlives several intervals and sees bob go after about
+    // 2 s, before the SFU's answer (10 s) or ICE (~19 s) timeouts could.
+    let left = tokio::time::timeout(Duration::from_secs(6), a.msgs.recv()).await;
+    match left.expect("PeerLeft within 6 s").expect("a still open") {
         ServerMsg::PeerLeft { user_id } => assert_eq!(user_id, b_id),
         other => panic!("expected PeerLeft, got {other:?}"),
     }

@@ -98,15 +98,28 @@ struct Buckets {
     pruned: Option<Instant>,
     /// Added to the clock by [`Limiter::now`]; only tests move it.
     skew: Duration,
+    /// Where [`Limiter::freeze`] stopped the clock; only tests set it.
+    frozen: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
 pub struct Limiter(Arc<Mutex<Buckets>>);
 
 impl Limiter {
-    /// The limiter's clock: `Instant::now()` plus what [`Limiter::advance`] added.
+    /// The limiter's clock: `Instant::now()` (or where [`Limiter::freeze`] stopped it) plus what
+    /// [`Limiter::advance`] added.
     pub fn now(&self) -> Instant {
-        Instant::now() + self.0.lock().unwrap_or_else(PoisonError::into_inner).skew
+        let b = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        b.frozen.unwrap_or_else(Instant::now) + b.skew
+    }
+
+    /// Stops [`Limiter::now`] where it is, so only [`Limiter::advance`] moves it. A test that
+    /// counts tokens needs this: on a busy machine its requests take long enough in real time
+    /// to refill one. Only tests may call this, as for [`Limiter::advance`].
+    #[doc(hidden)]
+    pub fn freeze(&self) {
+        let mut b = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        b.frozen.get_or_insert_with(Instant::now);
     }
 
     /// Moves [`Limiter::now`] forward, so a test can wait for a refill without sleeping.
