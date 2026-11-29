@@ -27,6 +27,7 @@
   import { tray } from '../lib/ui/tray.svelte';
   import UploadTray from './UploadTray.svelte';
   import EmojiPicker from './EmojiPicker.svelte';
+  import NewPoll from './NewPoll.svelte';
 
   let { roomId, replyTo = $bindable(null) }: { roomId: number; replyTo?: Message | null } = $props();
 
@@ -44,6 +45,8 @@
   let help = $state({ mounted: false, open: false });
   let emojiEl = $state<HTMLButtonElement | null>(null);
   let emojiPop = $state({ mounted: false, open: false });
+  let poll = $state({ mounted: false, open: false });
+  const polls = $derived(session.features.includes('polls'));
   let error = $state('');
   let sending = $state(false);
   let lastTyping = 0;
@@ -321,6 +324,7 @@
       {#if count >= COUNT_FROM}
         <span class="count" class:over={over > 0}>{count}/{MAX}</span>
       {/if}
+      {#if polls}<IconButton icon={I.poll} label="New poll" onclick={() => (poll = { mounted: true, open: true })} />{/if}
       <IconButton icon={I.smile} label="Emoji" bind:el={emojiEl} onclick={() => (emojiPop = { mounted: true, open: !emojiPop.open })} />
       <IconButton icon={I.help} label="Formatting help" bind:el={helpEl} onclick={() => (help = { mounted: true, open: !help.open })} />
       <button type="submit" class="send" aria-label="Send" aria-disabled={!canSend} aria-busy={sending || undefined} data-tip={busy ? UI_MESSAGES.waitUploads : 'Send'} data-tip-up>
@@ -356,6 +360,10 @@
     onopen={(p) => p.querySelector<HTMLElement>('input')?.focus()}>
     <EmojiPicker onpick={(t) => { emojiPop.open = false; void insert(t); }} />
   </Popover>
+{/if}
+
+{#if poll.mounted}
+  <NewPoll {roomId} open={poll.open} onclose={() => (poll.open = false)} />
 {/if}
 
 {#if help.mounted}

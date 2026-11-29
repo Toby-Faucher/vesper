@@ -17,6 +17,8 @@
   import { isEmoji } from '../lib/twemoji';
   import Emoji from '../lib/ui/c/Emoji.svelte';
   import { chat, edit, pin, react, remove } from '../lib/chat.svelte';
+  import { vote } from '../lib/polls';
+  import PollCard from './PollCard.svelte';
   import type { Message } from '../lib/gen/Message';
   import * as I from '../lib/ui/icons';
   import { namesOnly } from '../lib/ui/attachments';
@@ -205,8 +207,11 @@
         Enter saves, Esc cancels.
       </p>
     {:else}
+      {#if m.poll}
+        <PollCard poll={m.poll} {myId} {names} onvote={(o) => act(() => vote(m.id, o))} />
+      {/if}
       <div class="body" class:clamp={long && !expanded}>
-        {#if !filler}<Markdown {nodes} me={myName} />{/if}
+        {#if !filler && !m.poll}<Markdown {nodes} me={myName} />{/if}
         {#if m.edited_at || (!head && m.pinned)}
           <span class="note quiet">{m.edited_at ? '(edited)' : ''}{!head && m.pinned ? `${m.edited_at ? ' ' : ''}Pinned` : ''}</span>
         {/if}
@@ -245,7 +250,7 @@
 
 {#if menu.mounted}
   <Menu anchor={moreEl} open={menu.open} onclose={() => (menu.open = false)} label="Message actions">
-    {#if mine}<MenuItem icon={I.edit} onselect={() => startEditing()}>Edit</MenuItem>{/if}
+    {#if mine && !m.poll}<MenuItem icon={I.edit} onselect={() => startEditing()}>Edit</MenuItem>{/if}
     <MenuItem icon={I.copy} onselect={() => copy(m.body)}>Copy text</MenuItem>
     <MenuItem icon={I.link} onselect={() => copy(`${location.origin}/r/${m.room_id}#m${m.id}`)}>Copy link</MenuItem>
     {#if mine || isMod}<MenuItem icon={I.trash} danger onselect={() => (confirm = { mounted: true, open: true })}>Delete</MenuItem>{/if}

@@ -69,6 +69,7 @@ export const UI_MESSAGES = {
   emojiName: 'Use 2 to 32 lowercase letters, digits or _.',
   emojiTaken: 'An emoji with that name exists, or the server holds 200 already.',
   emojiRefused: 'The server did not take that picture. Use a still PNG, JPEG or WebP.',
+  pollBad: 'A poll needs a question and 2 to 6 different options, one line each.',
   viewerFailed: 'Could not open the image. Check your connection and try again.',
   pinsFull: 'This room has 50 pins, the most it can hold. Unpin one first.',
   copyFailed: 'Could not copy. Select the text and copy it yourself.',
