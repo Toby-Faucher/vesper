@@ -1790,6 +1790,11 @@ fn device_lists_keep_only_real_devices_once() {
         ("dmix:CARD=PCH,DEV=0", "HDA Intel PCH, ALC3234 Analog"),
         ("hdmi:CARD=PCH,DEV=0", "HDA Intel PCH, HDMI 0"),
         ("hw:CARD=PCH,DEV=0", "HDA Intel PCH, ALC3234 Analog"),
+        (
+            "sysdefault:CARD=Microphone",
+            "Yeti Stereo Microphone, USB Audio",
+        ),
+        ("usbstream:CARD=Microphone", "Yeti Stereo Microphone"),
         ("{0.0.1.00000000}.{abc}", "Speakers (Realtek Audio)"),
     ];
     let names =
@@ -1800,6 +1805,7 @@ fn device_lists_keep_only_real_devices_once() {
             "PipeWire Sound Server",
             "HDA Intel PCH, ALC3234 Analog",
             "HDA Intel PCH, HDMI 0",
+            "Yeti Stereo Microphone, USB Audio",
             "Speakers (Realtek Audio)"
         ]
     );

@@ -50,8 +50,9 @@ pub fn device_names() -> (Vec<String>, Vec<String>) {
 }
 
 /// ALSA plugins that are not a device to pick: the null sink, the rate converters, the channel mixers, JACK and OSS
-/// shims, `dmix`/`dsnoop` sharing layers, and `default` (the list's own "System default" is that one).
-const NOT_A_DEVICE: [&str; 11] = [
+/// shims, `dmix`/`dsnoop` sharing layers, `usbstream` (a USB card's direct stream, which cpal cannot open: it fails as
+/// "not available" under a second name for the card), and `default` (the list's own "System default" is that one).
+const NOT_A_DEVICE: [&str; 12] = [
     "null",
     "default",
     "lavrate",
@@ -63,6 +64,7 @@ const NOT_A_DEVICE: [&str; 11] = [
     "vdownmix",
     "dmix",
     "dsnoop",
+    "usbstream",
 ];
 
 /// The names worth listing from `(pcm id, name)` pairs, in order: no ALSA plugin (by the id before its `:`), and each
