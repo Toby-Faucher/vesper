@@ -59,6 +59,8 @@ pub struct Config {
     pub body_total: Duration,
     /// Where `/metrics` (Prometheus text) listens, on a listener of its own (`VESPER_METRICS_BIND`). None is off.
     pub metrics_bind: Option<SocketAddr>,
+    /// Who may add soundboard clips (`VESPER_SOUNDS_ADD`). Moderators and the owner rename and remove them.
+    pub sounds_add: vesper_protocol::Role,
 }
 
 impl Config {
@@ -178,6 +180,15 @@ impl Config {
                         .map_err(|e| format!("VESPER_METRICS_BIND={v}: {e}"))?,
                 ),
                 None => None,
+            },
+            sounds_add: match get("VESPER_SOUNDS_ADD").as_deref() {
+                None | Some("" | "members") => vesper_protocol::Role::Member,
+                Some("moderators") => vesper_protocol::Role::Moderator,
+                Some(v) => {
+                    return Err(format!(
+                        "VESPER_SOUNDS_ADD={v}: must be members or moderators"
+                    ));
+                }
             },
         })
     }
@@ -389,6 +400,19 @@ mod tests {
         ] {
             assert!(set(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn sounds_add_is_members_or_moderators() {
+        use vesper_protocol::Role;
+        let with = |v: &str| lookup(&[("VESPER_SOUNDS_ADD", v)]);
+        assert_eq!(lookup(&[]).unwrap().sounds_add, Role::Member);
+        assert_eq!(with("").unwrap().sounds_add, Role::Member);
+        assert_eq!(with("moderators").unwrap().sounds_add, Role::Moderator);
+        assert_eq!(
+            with("owner").unwrap_err(),
+            "VESPER_SOUNDS_ADD=owner: must be members or moderators"
+        );
     }
 
     #[test]

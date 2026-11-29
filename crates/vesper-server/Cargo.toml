@@ -34,6 +34,7 @@ tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
 vesper-protocol.workspace = true
+vesper-clip = { path = "../vesper-clip", features = ["transcode"] }
 vesper-sfu.workspace = true
 vesper-store.workspace = true
 webpki-roots = "1"

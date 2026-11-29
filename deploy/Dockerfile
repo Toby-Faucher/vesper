@@ -30,6 +30,8 @@ WORKDIR /src
 COPY . .
 # Install the pinned toolchain explicitly; do not rely on rustup auto-installing it.
 RUN rustup toolchain install
+# cmake builds the bundled libopus (opusic-sys) for the soundboard's transcoding (crates/vesper-clip).
+RUN apt-get update && apt-get install -y --no-install-recommends cmake && rm -rf /var/lib/apt/lists/*
 # The build id in `hello` and /health (crates/vesper-server/build.rs). .git is not in the context, so
 # without this arg it comes from build-id.txt as `git archive` filled it in, else it is the version.
 ARG VESPER_BUILD_ID=
