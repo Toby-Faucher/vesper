@@ -20,8 +20,9 @@ export function splitEmoji(text: string): (string | { e: string })[] {
   const out: (string | { e: string })[] = [];
   let at = 0;
   for (const m of text.matchAll(EMOJI)) {
-    // A digit, # or * alone matches only as part of a keycap; a bare pictograph like © needs FE0F to be an emoji.
-    if (/^[©®‼-㊙]$/u.test(m[0])) continue;
+    // A digit, # or * alone matches only as part of a keycap; a bare pictograph like © needs FE0F to be an emoji. One
+    // that is an emoji by default (✋ ☕ ⚡ ⭐) does not.
+    if (/^[©®‼-㊙]$/u.test(m[0]) && !/^\p{Emoji_Presentation}$/u.test(m[0])) continue;
     if (m.index > at) out.push(text.slice(at, m.index));
     out.push({ e: m[0] });
     at = m.index + m[0].length;

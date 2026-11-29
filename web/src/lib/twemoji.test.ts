@@ -20,6 +20,9 @@ describe('twemoji', () => {
     // © and ® without FE0F are text.
     expect(splitEmoji('© 2026 ®')).toEqual(['© 2026 ®']);
     expect(splitEmoji('©️')).toEqual([{ e: '©️' }]);
+    // Emoji by default in that range need no FE0F; ↔ and ✔ do.
+    expect(splitEmoji('✋☕⚡⭐')).toEqual([{ e: '✋' }, { e: '☕' }, { e: '⚡' }, { e: '⭐' }]);
+    expect(splitEmoji('↔ ✔')).toEqual(['↔ ✔']);
     expect(splitEmoji('')).toEqual([]);
   });
 
