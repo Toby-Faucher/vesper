@@ -3,15 +3,19 @@
    Raw steps are hex so src/lib/ui/tokens.test.ts can check contrast; components use only the roles. */
 :root {
   color-scheme: dark;
-  /* warm grey, oklch(L 0.0055 75), steps 1..12 */
-  --gray-1: #100e0c; --gray-2: #151311; --gray-3: #1a1816; --gray-4: #201e1b;
-  --gray-5: #262422; --gray-6: #2d2b29; --gray-7: #3a3835; --gray-8: #4f4d4a;
-  --gray-9: #767471; --gray-10: #888683; --gray-11: #b3b1ad; --gray-12: #eeecea;
+  /* warm grey, the 3.0 Horizon steps (docs/design/3.0-refresh-mockups.html). 0 is the canvas the panels sit on; the
+     sidebar and the main pane are both step 1 (two panels of one colour), and the panel lines (6) sit under the selected
+     row (5) because they edge a panel on the darker canvas. */
+  --gray-0: #0b0a09;
+  --gray-1: #131110; --gray-2: #131110; --gray-3: #1b1916; --gray-4: #1f1c1a;
+  --gray-5: #282521; --gray-6: #24211f; --gray-7: #34312e; --gray-8: #4a4744;
+  --gray-9: #6c6965; --gray-10: #8e8a85; --gray-11: #b8b4ae; --gray-12: #efece8;
   /* amber from the logo; step 9 is the brand fill */
   --amber-1: #1b1204; --amber-2: #231702; --amber-3: #2f1e00; --amber-4: #3c2500;
   --amber-5: #482d00; --amber-6: #583900; --amber-7: #754c00; --amber-8: #a27000;
   --amber-9: #f0b010; --amber-10: #ffbe15; --amber-11: #f7c243; --amber-12: #fae7b3;
   /* roles */
+  --bg-canvas: var(--gray-0); /* under the panels, and the gutters between them */
   --bg-app: var(--gray-1); --bg-sidebar: var(--gray-2); --bg-raised: var(--gray-3);
   --bg-element: var(--gray-3); --bg-hover: var(--gray-4); --bg-selected: var(--gray-5);
   --line-subtle: var(--gray-6); --line: var(--gray-7); --line-strong: var(--gray-8);
@@ -19,6 +23,16 @@
   --accent: var(--amber-9); --accent-hover: var(--amber-10); --on-accent: var(--gray-1);
   --accent-fg: var(--amber-11); --accent-subtle: var(--amber-3); --accent-line: var(--amber-7);
   --focus: var(--amber-9);
+  /* the glow: a band of light along the foot of both panels, a bright edge over a long faint tail. --glow-rgb follows
+     the accent (accent.ts roles() derives it; this is amber's). --glow-peak is the total alpha at the bottom edge, where
+     the call tray's text sits: tokens.test.ts checks text over it stays at 4.5:1. The edge layer takes what the tail
+     leaves: edge alpha = (peak - tail) / (1 - tail). */
+  --glow-rgb: 243 138 44; --glow-peak: 0.12; --glow-tail: 0.03; --glow-edge: 22%; --glow-h: 260px;
+  /* the band as a background, mixed in Oklab: the tail under, the edge over it. A component sets it on a
+     pointer-events: none layer --glow-h tall at the foot of a panel. */
+  --glow-band:
+    linear-gradient(to top in oklab, rgb(var(--glow-rgb) / calc((var(--glow-peak) - var(--glow-tail)) / (1 - var(--glow-tail)))), transparent var(--glow-edge)),
+    linear-gradient(to top in oklab, rgb(var(--glow-rgb) / var(--glow-tail)), transparent);
   /* text selection, everywhere (page, inputs, the composer): the accent at 30% over whatever is under it, so it follows
      a custom accent and both schemes. docs/ui-design.md has the value for the desktop app. */
   --selection: color-mix(in srgb, var(--accent) 30%, transparent);
@@ -39,7 +53,12 @@
   --font-sans: ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif,
     'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji';
   --font-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
-  --radius-sm: 4px; --radius: 6px; --radius-lg: 10px;
+  --radius-sm: 5px; --radius: 8px; --radius-lg: 14px; --radius-bar: 12px;
+  /* layout: 8 px gutters around the inset panels, the sidebar's width and its room row */
+  --gutter: 8px; --sidebar-w: 264px; --row-h: 32px;
+  /* chat text (messages) is a step above the UI's 13/20; numbers (times, counts, the call timer) are tabular */
+  --text-chat: 15px; --lh-chat: 23px;
+  --font-num: var(--font-sans);
   --shadow-float: 0 4px 16px rgb(0 0 0 / 0.35);
   --dur-1: 100ms; --dur-2: 160ms; --dur-3: 220ms; --ease-out: cubic-bezier(0.2, 0, 0, 1);
   /* exits are shorter and ease in; --dur-calm is every preset under reduced motion; --ease-pop overshoots a little;
@@ -52,12 +71,15 @@
    The accent roles are what accent.ts roles(amber, 'light') gives: a darker amber with white text on it. applyAccent repaints them. */
 html[data-scheme='light'] {
   color-scheme: light;
+  --gray-0: #e9e6e1;
   --gray-1: #fbfaf8; --gray-2: #f4f2ef; --gray-3: #ffffff; --gray-4: #ece9e5;
   --gray-5: #e3e0db; --gray-6: #d9d6d0; --gray-7: #c8c5bf; --gray-8: #a8a59f;
   --gray-9: #8d8a85; --gray-10: #6a6763; --gray-11: #4d4b47; --gray-12: #1b1917;
   --accent: #976f0a; --accent-hover: #856209; --on-accent: #ffffff;
   --accent-fg: #856209; --accent-subtle: #ede7d7; --accent-line: #c9b581;
   --focus: #976f0a;
+  /* light glows at about half: the bright fill's colour (not the darkened --accent), at a lower peak */
+  --glow-rgb: 243 138 44; --glow-peak: 0.06;
   --danger-fg: #b42318; --danger-solid: #c4281f; --on-danger: #ffffff; --danger-subtle: #fde8e6;
   --warn-fg: #a14a00; --warn-subtle: #fdebd9;
   --ok-fg: #1a7a3a; --ok-subtle: #e1f4e6;

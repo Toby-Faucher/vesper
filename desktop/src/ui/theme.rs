@@ -14,22 +14,22 @@ use gpui::{
 };
 use gpui_component::{Theme, ThemeMode};
 
-pub const BG_APP: u32 = 0x100e0c;
-pub const BG_SIDEBAR: u32 = 0x151311;
-pub const BG_RAISED: u32 = 0x1a1816;
-pub const BG_HOVER: u32 = 0x201e1b;
-pub const BG_SELECTED: u32 = 0x262422;
-pub const LINE_SUBTLE: u32 = 0x2d2b29;
-pub const LINE: u32 = 0x3a3835;
-pub const FG: u32 = 0xeeecea;
-pub const FG_2: u32 = 0xb3b1ad;
-pub const FG_3: u32 = 0x888683;
+pub const BG_APP: u32 = 0x131110;
+pub const BG_SIDEBAR: u32 = 0x131110;
+pub const BG_RAISED: u32 = 0x1b1916;
+pub const BG_HOVER: u32 = 0x1f1c1a;
+pub const BG_SELECTED: u32 = 0x282521;
+pub const LINE_SUBTLE: u32 = 0x24211f;
+pub const LINE: u32 = 0x34312e;
+pub const FG: u32 = 0xefece8;
+pub const FG_2: u32 = 0xb8b4ae;
+pub const FG_3: u32 = 0x8e8a85;
 pub const ACCENT: u32 = 0xf0b010;
 /// The accent roles are what `accent.ts` computes from amber (the web app paints them over tokens.css at start).
 pub const ACCENT_HOVER: u32 = 0xf2bc34;
-pub const ACCENT_FG: u32 = 0xf0bc3c;
-pub const ACCENT_SUBTLE: u32 = 0x382b0d;
-pub const ON_ACCENT: u32 = 0x100e0c;
+pub const ACCENT_FG: u32 = 0xf0bc3b;
+pub const ACCENT_SUBTLE: u32 = 0x3b2e10;
+pub const ON_ACCENT: u32 = 0x131110;
 pub const DANGER_FG: u32 = 0xf66d67;
 pub const DANGER_SOLID: u32 = 0xba2b2e;
 pub const WARN_FG: u32 = 0xf7945a;
@@ -43,6 +43,11 @@ pub struct TextStep {
 pub const TEXT_XS: TextStep = TextStep {
     size: 12.,
     line: 16.,
+};
+/// Chat text (messages): `--text-chat` / `--lh-chat`.
+pub const TEXT_CHAT: TextStep = TextStep {
+    size: 15.,
+    line: 23.,
 };
 /// The body text: `body { text-sm }`.
 pub const TEXT_SM: TextStep = TextStep {
@@ -146,12 +151,34 @@ impl Motion {
     }
 }
 
+/// The glow band along the foot of both panels (`--glow-*`): a bright edge over a long faint tail, drawn as two
+/// stacked linear gradients from `color` to transparent. `peak` is the total alpha at the bottom edge; the tail starts at
+/// `tail` and spans `height`, the edge layer takes the rest (`edge_alpha`) and spans `edge` of the height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glow {
+    pub color: Rgba,
+    pub peak: f32,
+    pub tail: f32,
+    /// The edge layer's height, a fraction of `height` (`--glow-edge: 22%`).
+    pub edge: f32,
+    pub height: Pixels,
+}
+
+impl Glow {
+    /// The edge layer's alpha at the bottom: over the tail it makes `peak` (`1 - (1 - e)(1 - t) = peak`).
+    pub fn edge_alpha(&self) -> f32 {
+        (self.peak - self.tail) / (1. - self.tail)
+    }
+}
+
 /// Every role of tokens.css for one scheme and accent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tokens {
     pub scheme: Scheme,
     /// The accent fill as chosen (`fillOf`), before the light scheme darkens it: the logo is tinted to it.
     pub fill: u32,
+    /// Under the panels and in the gutters between them.
+    pub bg_canvas: Rgba,
     pub bg_app: Rgba,
     pub bg_sidebar: Rgba,
     pub bg_raised: Rgba,
@@ -197,6 +224,18 @@ pub struct Tokens {
     pub radius_sm: Pixels,
     pub radius: Pixels,
     pub radius_lg: Pixels,
+    /// The call bar when it floats (`--radius-bar`); the docked tray has none.
+    pub radius_bar: Pixels,
+    /// Around and between the inset panels.
+    pub gutter: Pixels,
+    pub sidebar_w: Pixels,
+    /// A room row in the sidebar.
+    pub row_h: Pixels,
+    /// Message text (`--text-chat`).
+    pub text_chat: TextStep,
+    /// Times, counts and the call timer: the sans, drawn with tabular figures where the font has them.
+    pub font_num: SharedString,
+    pub glow: Glow,
     pub shadow_float: Vec<BoxShadow>,
     pub motion: Motion,
 }
@@ -209,10 +248,13 @@ impl Default for Tokens {
     }
 }
 
+/// tokens.css `--gray-1` to `--gray-12` (the 3.0 Horizon steps); `--gray-0`, the canvas, is `*_CANVAS`.
 const DARK_GRAY: [u32; 12] = [
-    0x100e0c, 0x151311, 0x1a1816, 0x201e1b, 0x262422, 0x2d2b29, 0x3a3835, 0x4f4d4a, 0x767471,
-    0x888683, 0xb3b1ad, 0xeeecea,
+    0x131110, 0x131110, 0x1b1916, 0x1f1c1a, 0x282521, 0x24211f, 0x34312e, 0x4a4744, 0x6c6965,
+    0x8e8a85, 0xb8b4ae, 0xefece8,
 ];
+const DARK_CANVAS: u32 = 0x0b0a09;
+const LIGHT_CANVAS: u32 = 0xe9e6e1;
 const LIGHT_GRAY: [u32; 12] = [
     0xfbfaf8, 0xf4f2ef, 0xffffff, 0xece9e5, 0xe3e0db, 0xd9d6d0, 0xc8c5bf, 0xa8a59f, 0x8d8a85,
     0x6a6763, 0x4d4b47, 0x1b1917,
@@ -241,10 +283,15 @@ impl Tokens {
         };
         let g = |i: usize| rgb(gray[i - 1]);
         let (sans, mono) = fonts();
+        let fill = fill_of(accent);
         // :root, with the grays of the scheme.
         let mut t = Tokens {
             scheme,
-            fill: fill_of(accent),
+            fill,
+            bg_canvas: rgb(match scheme {
+                Scheme::Light => LIGHT_CANVAS,
+                Scheme::Dark => DARK_CANVAS,
+            }),
             bg_app: g(1),
             bg_sidebar: g(2),
             bg_raised: g(3),
@@ -286,11 +333,27 @@ impl Tokens {
             syn_com: g(10),
             weight_strong: FontWeight(600.),
             weight_ui: FontWeight(500.),
+            font_num: sans.clone(),
             font_sans: sans,
             font_mono: mono,
-            radius_sm: px(4.),
-            radius: px(6.),
-            radius_lg: px(10.),
+            radius_sm: px(5.),
+            radius: px(8.),
+            radius_lg: px(14.),
+            radius_bar: px(12.),
+            gutter: px(8.),
+            sidebar_w: px(264.),
+            row_h: px(32.),
+            text_chat: TEXT_CHAT,
+            glow: Glow {
+                color: rgb(glow(fill)),
+                peak: match scheme {
+                    Scheme::Light => 0.06,
+                    Scheme::Dark => 0.12,
+                },
+                tail: 0.03,
+                edge: 0.22,
+                height: px(260.),
+            },
             shadow_float: vec![shadow(0., 4., 16., 0., 0x00000059)],
             motion: Motion::default(),
         };
@@ -310,6 +373,7 @@ impl Tokens {
         self.accent_subtle = rgb(r.accent_subtle);
         self.accent_line = rgb(r.accent_line);
         self.focus = rgb(r.focus);
+        self.glow.color = rgb(r.glow);
     }
 
     /// `html[data-scheme='light']`, past the grays.
@@ -322,6 +386,7 @@ impl Tokens {
             accent_subtle: 0xede7d7,
             accent_line: 0xc9b581,
             focus: 0x976f0a,
+            glow: glow(self.fill),
         });
         (
             self.danger_fg,
@@ -455,10 +520,12 @@ pub struct AccentRoles {
     pub accent_subtle: u32,
     pub accent_line: u32,
     pub focus: u32,
+    /// `--glow-rgb`, from the bright fill in both schemes.
+    pub glow: u32,
 }
 
 /// The surfaces the accent rules check against: app, sidebar, raised, fg (`SURFACE` and `SURFACE_LIGHT`).
-const SURFACE: [u32; 4] = [0x100e0c, 0x151311, 0x1a1816, 0xeeecea];
+const SURFACE: [u32; 4] = [0x131110, 0x131110, 0x1b1916, 0xefece8];
 const SURFACE_LIGHT: [u32; 4] = [0xfbfaf8, 0xf4f2ef, 0xffffff, 0x1b1917];
 const WHITE: u32 = 0xffffff;
 const BLACK: u32 = 0x000000;
@@ -493,6 +560,57 @@ fn mix(a: u32, b: u32, t: f64) -> u32 {
     })
 }
 
+fn lin(x: f64) -> f64 {
+    let x = x / 255.;
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn gam(x: f64) -> f64 {
+    255. * if x <= 0.003_130_8 {
+        12.92 * x
+    } else {
+        1.055 * x.powf(1. / 2.4) - 0.055
+    }
+}
+
+/// The glow's colour for an accent fill (`accent.ts` `glow`): the fill's Oklab hue turned 25 degrees clockwise and its
+/// lightness 8 % lower. Amber gives 0xf38a2c.
+#[allow(clippy::excessive_precision, clippy::unreadable_literal)]
+pub fn glow(fill: u32) -> u32 {
+    let [r, g, b] = chans(fill).map(lin);
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    let lab = [
+        0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ];
+    let t = (-25f64).to_radians();
+    let (ll, a, b) = (
+        lab[0] * 0.92,
+        lab[1] * t.cos() - lab[2] * t.sin(),
+        lab[1] * t.sin() + lab[2] * t.cos(),
+    );
+    let l = (ll + 0.3963377774 * a + 0.2158037573 * b).powi(3);
+    let m = (ll - 0.1055613458 * a - 0.0638541728 * b).powi(3);
+    let s = (ll - 0.0894841775 * a - 1.291485548 * b).powi(3);
+    [
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+    ]
+    .iter()
+    // JS Math.round of the clamped channel
+    .fold(0, |acc, &x| {
+        (acc << 8) | (gam(x).clamp(0., 255.) + 0.5).floor() as u32
+    })
+}
+
 /// Every accent role from one fill, for the scheme (`accent.ts` `roles`, the same steps and rounding).
 pub fn roles(fill: u32, scheme: Scheme) -> AccentRoles {
     if scheme == Scheme::Light {
@@ -516,6 +634,7 @@ pub fn roles(fill: u32, scheme: Scheme) -> AccentRoles {
             accent_subtle: subtle,
             accent_line: mix(f, s[0], 0.5),
             focus: f,
+            glow: glow(fill),
         };
     }
     AccentRoles {
@@ -526,6 +645,7 @@ pub fn roles(fill: u32, scheme: Scheme) -> AccentRoles {
         accent_subtle: mix(fill, SURFACE[0], 0.82),
         accent_line: mix(fill, SURFACE[0], 0.5),
         focus: fill,
+        glow: glow(fill),
     }
 }
 
@@ -585,7 +705,7 @@ mod tests {
         (b(c.r) << 16) | (b(c.g) << 8) | b(c.b)
     }
 
-    fn r(a: [u32; 7]) -> AccentRoles {
+    fn r(a: [u32; 8]) -> AccentRoles {
         AccentRoles {
             accent: a[0],
             accent_hover: a[1],
@@ -594,6 +714,7 @@ mod tests {
             accent_subtle: a[4],
             accent_line: a[5],
             focus: a[6],
+            glow: a[7],
         }
     }
 
@@ -605,42 +726,42 @@ mod tests {
                 "amber",
                 Scheme::Dark,
                 [
-                    0xf0b010, 0xf2bc34, 0x100e0c, 0xf0bc3c, 0x382b0d, 0x805f0e, 0xf0b010,
+                    0xf0b010, 0xf2bc34, 0x131110, 0xf0bc3b, 0x3b2e10, 0x826110, 0xf0b010, 0xf38a2c,
                 ],
             ),
             (
                 "amber",
                 Scheme::Light,
                 [
-                    0x976f0a, 0x856209, 0xffffff, 0x856209, 0xede7d7, 0xc9b581, 0x976f0a,
+                    0x976f0a, 0x856209, 0xffffff, 0x856209, 0xede7d7, 0xc9b581, 0x976f0a, 0xf38a2c,
                 ],
             ),
             (
                 "sky",
                 Scheme::Dark,
                 [
-                    0x4db9ee, 0x68c4f1, 0x100e0c, 0x6dc3ed, 0x1b2d35, 0x2f647d, 0x4db9ee,
+                    0x4db9ee, 0x68c4f1, 0x131110, 0x6dc3ed, 0x1d2f38, 0x30657f, 0x4db9ee, 0x00aec2,
                 ],
             ),
             (
                 "sky",
                 Scheme::Light,
                 [
-                    0x347ea2, 0x2e6f8f, 0xffffff, 0x2d6e8d, 0xdfe9ec, 0x98bccd, 0x347ea2,
+                    0x347ea2, 0x2e6f8f, 0xffffff, 0x2d6e8d, 0xdfe9ec, 0x98bccd, 0x347ea2, 0x00aec2,
                 ],
             ),
             (
                 "rose",
                 Scheme::Dark,
                 [
-                    0xf0819f, 0xf294ad, 0x100e0c, 0xf096ae, 0x382326, 0x804856, 0xf0819f,
+                    0xf0819f, 0xf294ad, 0x131110, 0xf096ae, 0x3b252a, 0x824958, 0xf0819f, 0xcd72b3,
                 ],
             ),
             (
                 "rose",
                 Scheme::Light,
                 [
-                    0xad5d72, 0x985264, 0xffffff, 0x985264, 0xf0e4e5, 0xd4acb5, 0xad5d72,
+                    0xad5d72, 0x985264, 0xffffff, 0x985264, 0xf0e4e5, 0xd4acb5, 0xad5d72, 0xcd72b3,
                 ],
             ),
         ];
@@ -651,6 +772,151 @@ mod tests {
                 "{id} {scheme:?}"
             );
         }
+    }
+
+    /// The `--name: value;` pairs of one rule of tokens.css, with `var(--x)` followed.
+    fn block(css: &str, selector: &str) -> std::collections::HashMap<String, String> {
+        let at = css.find(&format!("{selector} {{")).expect(selector);
+        let body = &css[at..];
+        let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
+        let mut out = std::collections::HashMap::new();
+        let mut rest = body;
+        // Drop comments, then split on ';'.
+        let mut clean = String::new();
+        while let Some(i) = rest.find("/*") {
+            clean.push_str(&rest[..i]);
+            rest = &rest[rest[i..].find("*/").unwrap() + i + 2..];
+        }
+        clean.push_str(rest);
+        for decl in clean.split(';') {
+            if let Some((k, v)) = decl.split_once(':')
+                && k.trim().starts_with("--")
+            {
+                out.insert(k.trim().to_string(), v.trim().to_string());
+            }
+        }
+        out
+    }
+
+    /// tokens.css and `Tokens` for each scheme can't drift: every raw value the desktop copies is read back from the
+    /// file the web app ships.
+    #[test]
+    fn tokens_match_tokens_css() {
+        let css = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../web/src/styles/tokens.css"
+        ));
+        let root = block(css, ":root");
+        let mut light = root.clone();
+        light.extend(block(css, "html[data-scheme='light']"));
+        for (scheme, vars) in [(Scheme::Dark, &root), (Scheme::Light, &light)] {
+            let t = Tokens::new(scheme, None);
+            let get = |name: &str| -> String {
+                let mut v = vars.get(name).unwrap_or_else(|| panic!("{name}")).clone();
+                while let Some(r) = v.strip_prefix("var(").and_then(|x| x.strip_suffix(')')) {
+                    v = vars.get(r).unwrap_or_else(|| panic!("{r}")).clone();
+                }
+                v
+            };
+            let colour = |name: &str| -> u32 {
+                let v = get(name);
+                u32::from_str_radix(
+                    v.strip_prefix('#').unwrap_or_else(|| panic!("{name}: {v}")),
+                    16,
+                )
+                .unwrap()
+            };
+            let num = |name: &str| -> f32 {
+                let v = get(name);
+                v.trim_end_matches("px")
+                    .trim_end_matches('%')
+                    .parse()
+                    .unwrap_or_else(|_| panic!("{name}: {v}"))
+            };
+            for (name, got) in [
+                ("--bg-canvas", t.bg_canvas),
+                ("--bg-app", t.bg_app),
+                ("--bg-sidebar", t.bg_sidebar),
+                ("--bg-raised", t.bg_raised),
+                ("--bg-element", t.bg_element),
+                ("--bg-hover", t.bg_hover),
+                ("--bg-selected", t.bg_selected),
+                ("--line-subtle", t.line_subtle),
+                ("--line", t.line),
+                ("--line-strong", t.line_strong),
+                ("--fg", t.fg),
+                ("--fg-2", t.fg_2),
+                ("--fg-3", t.fg_3),
+                ("--fg-disabled", t.fg_disabled),
+                ("--accent", t.accent),
+                ("--danger-fg", t.danger_fg),
+                ("--danger-solid", t.danger_solid),
+                ("--warn-fg", t.warn_fg),
+                ("--ok-fg", t.ok_fg),
+                ("--info-fg", t.info_fg),
+                ("--on-avatar", t.on_avatar),
+            ] {
+                assert_eq!(hex(got), colour(name), "{scheme:?} {name}");
+            }
+            for (i, a) in t.avatar.iter().enumerate() {
+                assert_eq!(
+                    hex(*a),
+                    colour(&format!("--avatar-{}", i + 1)),
+                    "{scheme:?}"
+                );
+            }
+            let g: Vec<u32> = get("--glow-rgb")
+                .split(' ')
+                .map(|c| c.parse().unwrap())
+                .collect();
+            assert_eq!(
+                hex(t.glow.color),
+                (g[0] << 16) | (g[1] << 8) | g[2],
+                "{scheme:?} glow"
+            );
+            assert_eq!(t.glow.peak, num("--glow-peak"), "{scheme:?}");
+            assert_eq!(t.glow.tail, num("--glow-tail"), "{scheme:?}");
+            assert_eq!(t.glow.edge * 100., num("--glow-edge"), "{scheme:?}");
+            for (name, got) in [
+                ("--glow-h", t.glow.height),
+                ("--radius-sm", t.radius_sm),
+                ("--radius", t.radius),
+                ("--radius-lg", t.radius_lg),
+                ("--radius-bar", t.radius_bar),
+                ("--gutter", t.gutter),
+                ("--sidebar-w", t.sidebar_w),
+                ("--row-h", t.row_h),
+            ] {
+                assert_eq!(f32::from(got), num(name), "{scheme:?} {name}");
+            }
+            assert_eq!(t.text_chat.size, num("--text-chat"));
+            assert_eq!(t.text_chat.line, num("--lh-chat"));
+        }
+    }
+
+    #[test]
+    fn the_glow_keeps_text_readable_at_its_peak() {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            for (id, _, _) in PRESETS {
+                let t = Tokens::new(scheme, Some(id));
+                let under = |bg: Rgba| -> u32 {
+                    let (b, g) = (chans(hex(bg)), chans(hex(t.glow.color)));
+                    (0..3).fold(0, |acc, i| {
+                        (acc << 8)
+                            | (b[i] + (g[i] - b[i]) * f64::from(t.glow.peak) + 0.5).floor() as u32
+                    })
+                };
+                for bg in [t.bg_app, t.bg_sidebar] {
+                    for fg in [t.fg, t.fg_2, t.fg_3] {
+                        let c = contrast(hex(fg), under(bg));
+                        assert!(c >= 4.5, "{scheme:?} {id}: {c}");
+                    }
+                }
+            }
+        }
+        let g = Tokens::default().glow;
+        let total = 1. - (1. - g.edge_alpha()) * (1. - g.tail);
+        assert!((total - g.peak).abs() < 1e-6);
     }
 
     #[test]

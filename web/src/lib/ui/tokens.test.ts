@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import tokens from '../../styles/tokens.css?raw';
 import app from '../../app.css?raw';
-import { contrast as ratio } from './accent';
+import { contrast as ratio, under } from './accent';
 import { block } from './cssvars';
 
 // Each look to check: the base block is Vesper dark; the light block overrides it.
@@ -49,6 +49,18 @@ describe.each(Object.entries(LOOKS))('%s', (_look, vars) => {
     expect(low).toEqual([]);
   });
 
+  // The glow band: text in the call tray and the sidebar's last rows sits on the panel with the glow over it. At the
+  // band's brightest (the bottom edge, --glow-peak) every text grey still reads at 4.5:1.
+  it('text_over_the_glow_peak_meets_4_5', () => {
+    const peak = Number(vars.get('--glow-peak'));
+    expect(peak).toBeGreaterThan(0);
+    const low = ['--fg', '--fg-2', '--fg-3'].flatMap((f) => ['--bg-app', '--bg-sidebar'].map((b) => {
+      const bg = under(resolve(vars, b), vars.get('--glow-rgb')!, peak);
+      return [f, b, ratio(resolve(vars, f), bg)] as const;
+    })).filter((p) => p[2] < 4.5);
+    expect(low).toEqual([]);
+  });
+
   // --fg-3 is borderline on hover rows and fails on selected ones: selected rows use --fg-2 for meta (checked above).
   it.runIf(_look.startsWith('vesper'))('fg_3_passes_on_hover_and_fails_on_selected', () => {
     expect(contrast('--fg-3', '--bg-hover')).toBeGreaterThanOrEqual(4.5);
@@ -60,6 +72,17 @@ it('measured_values_match_the_plan', () => {
   const contrast = (a: string, b: string) => ratio(resolve(base, a), resolve(base, b));
   expect(contrast('--fg', '--bg-app')).toBeCloseTo(16.4, 0);
   expect(contrast('--on-accent', '--accent')).toBeCloseTo(10.0, 0);
+});
+
+it('the_light_glow_is_about_half_the_dark_one', () => {
+  const light = block(tokens, "html[data-scheme='light']");
+  expect(Number(light.get('--glow-peak')) / Number(base.get('--glow-peak'))).toBeCloseTo(0.5, 1);
+});
+
+it('panels_sit_on_a_darker_canvas', () => {
+  for (const vars of Object.values(LOOKS)) {
+    expect(ratio(resolve(vars, '--bg-canvas'), resolve(vars, '--bg-app'))).toBeGreaterThan(1.05);
+  }
 });
 
 it('light_redefines_roles_and_adds_none', () => {
