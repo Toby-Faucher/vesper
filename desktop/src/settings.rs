@@ -119,6 +119,9 @@ pub struct Settings {
     pub on_close: OnClose,
     /// The window's place and size when it last moved, restored at the next start.
     pub window: Option<SavedWindow>,
+    /// The emoji picked last (in the composer or as a reaction), most recent first, on this device like the web's
+    /// `vesper.emoji.recent`. The picker's Recent tab shows them; before any pick it shows QUICK (`emoji_sets`).
+    pub recent_emoji: Vec<String>,
 }
 
 /// What the window's close button does.
@@ -186,6 +189,7 @@ impl Default for Settings {
             start_in_tray: false,
             on_close: OnClose::Call,
             window: None,
+            recent_emoji: vec![],
         }
     }
 }
@@ -224,6 +228,7 @@ impl Settings {
         self.window = self.window.filter(|w| {
             [w.x, w.y, w.w, w.h].iter().all(|v| v.is_finite()) && w.w >= 200. && w.h >= 200.
         });
+        crate::emoji_sets::clean_recent(&mut self.recent_emoji);
         let max = crate::voice::mix::MAX_VOLUME;
         self.volumes.retain(|_, v| v.is_finite());
         self.volumes
@@ -390,13 +395,14 @@ mod tests {
                 h: 800.,
                 maximized: true,
             }),
+            recent_emoji: vec!["🎉".into(), ":sambruh:".into()],
         };
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p), s);
 
         std::fs::write(
             &p,
-            r#"{"bitrate_kbps": 9000, "ptt_key": "Nope", "denoise": "off", "volumes": {"a": 900, "b": -5}, "share_fps": 45, "share_kbps": 90000}"#,
+            r#"{"bitrate_kbps": 9000, "ptt_key": "Nope", "denoise": "off", "volumes": {"a": 900, "b": -5}, "share_fps": 45, "share_kbps": 90000, "recent_emoji": ["", "🙂", "🙂"]}"#,
         )
         .unwrap();
         let s = Settings::load(&p);
@@ -410,6 +416,7 @@ mod tests {
             "volumes clamped"
         );
         assert!(s.echo_cancel, "on when the file does not say");
+        assert_eq!(s.recent_emoji, ["🙂"], "no blanks or repeats");
         assert_eq!(
             (s.share_fps, s.share_kbps, s.share_size),
             (15, None, Size::P1440),

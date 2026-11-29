@@ -2,6 +2,7 @@
 //! `ui` draws it with GPUI, `voice` runs a call.
 
 pub mod duck;
+pub mod emoji_sets;
 pub mod files;
 pub mod highlight;
 pub mod link;

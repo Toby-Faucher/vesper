@@ -387,6 +387,12 @@ impl RenderOnce for IconButton {
     }
 }
 
+/// A tooltip view with `label`, for `.tooltip(move |_, cx| tip(label, cx))`.
+pub fn tip(label: impl Into<SharedString>, cx: &mut App) -> gpui::AnyView {
+    let label = label.into();
+    cx.new(|_| Tip(label)).into()
+}
+
 /// The `[data-tip]::after` box of app.css: 4 px by 8 px, a `--line-subtle` border, `--radius-sm`, `--bg-raised`,
 /// 12/16 text in `--fg`, one line.
 struct Tip(SharedString);
