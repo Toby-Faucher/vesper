@@ -34,7 +34,8 @@ scripts/fetch-twemoji.sh --desktop  # also desktop/assets/twemoji/: the 72 px PN
 ```
 
 It downloads Twemoji (jdecked/twemoji, the version pinned in the script, sha256 checked; [THIRD_PARTY.md](../THIRD_PARTY.md)). Nothing
-it writes is committed. Without it the web app shows emoji as text from the system font. CI's e2e job and the Docker build run it.
+it writes is committed. Without it the web app shows emoji as text from the system font, and the desktop app builds without
+them and draws emoji with the system font too (its `build.rs` bundles what is in `desktop/assets/twemoji`, about 4.4 MiB). CI's e2e job and the Docker build run it.
 
 ## Run
 
@@ -116,6 +117,7 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
 - `VESPER_DEV_SHARE=1280x720` (debug builds, with `VESPER_DEV_VOICE`) shares moving colour bars in place of the screen through the
   real encoder and sender. `desktop/src/ui/dev.rs` lists the `VESPER_DEV_*` variables.
 - Check: `scripts/check-desktop.sh` (fmt, clippy `-D warnings`, tests). It is not part of `scripts/check.sh`; CI runs it as its own job.
+- Emoji pictures: run `scripts/fetch-twemoji.sh --desktop` once; the next build bundles them (CI's desktop jobs fetch them, cached).
 - `desktop/vendor/` holds patched copies of `gpui` 0.2.2, `gpui-component` 0.5.1, `vpx-rs` 0.2.1, `env-libvpx-sys` 5.1.3 and
   `wasapi` 0.27.0 (`[patch.crates-io]` in `desktop/Cargo.toml`). Each `PATCHED.txt` says what changed and when to drop it. `vpx-rs` passed the
   encoder's speed to libvpx as a pointer, so it was never set; `env-libvpx-sys` needs a newer bindgen for libclang 23; `wasapi`

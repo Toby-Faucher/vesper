@@ -278,6 +278,24 @@ pub(super) fn fail_text(f: Fail) -> String {
     f.text().to_string()
 }
 
+/// A link in a line of text: `--accent-fg`, underlined, opened in the system browser.
+fn credit_link(
+    id: &'static str,
+    label: &'static str,
+    url: &'static str,
+    t: &theme::Tokens,
+    cx: &mut Context<Vesper>,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .text_color(t.accent_fg)
+        .underline()
+        .cursor_pointer()
+        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+        .child(label)
+}
+
 impl Vesper {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_page(At::Settings(Section::Voice), window, cx);
@@ -1618,6 +1636,25 @@ impl Vesper {
                 t.fg_2,
                 false,
             ))
+            // The CC-BY credit for the emoji pictures (THIRD_PARTY.md), as the web's Appearance says it.
+            .child(
+                h_flex()
+                    .debug_selector(|| "twemoji-credit".into())
+                    .flex_wrap()
+                    .text_step(TEXT_SM)
+                    .text_color(t.fg_2)
+                    .child("Emoji pictures are\u{a0}")
+                    .child(credit_link("twemoji-link", "Twemoji", "https://github.com/jdecked/twemoji", &t, cx))
+                    .child(", by Twitter and the Twemoji contributors, under\u{a0}")
+                    .child(credit_link(
+                        "cc-by-link",
+                        "CC-BY 4.0",
+                        "https://creativecommons.org/licenses/by/4.0/",
+                        &t,
+                        cx,
+                    ))
+                    .child("."),
+            )
     }
 
     fn render_desktop(&mut self, cx: &mut Context<Self>) -> Div {

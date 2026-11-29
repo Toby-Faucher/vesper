@@ -19,6 +19,7 @@ pub mod state;
 pub mod store;
 pub mod switcher;
 pub mod timeline;
+pub mod twemoji;
 pub mod ui;
 pub mod update;
 pub mod uploads;

@@ -12,7 +12,7 @@ licenses` lists the allowed ones in `deny.toml`, and `web/package-lock.json` nam
   [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/). Code MIT. The license file is copied next to the pictures
   (`LICENSE-GRAPHICS`).
 - **Changes:** none. The files are used as they are.
-- **Credit in the apps:** Settings > Appearance.
+- **Credit in the apps:** Settings > Appearance, in the web app and the desktop app.
 
 ## DeepFilterNet3 model
 

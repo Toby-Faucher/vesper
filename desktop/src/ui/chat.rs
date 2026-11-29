@@ -205,6 +205,22 @@ const EMOJI_SETS: [(&str, &str); 4] = [
     ),
 ];
 
+/// A standard emoji's Twemoji picture, when it is one emoji and this build has its picture.
+pub(super) fn twemoji(e: &str, cx: &App) -> Option<Arc<RenderImage>> {
+    if !crate::twemoji::is_emoji(e) {
+        return None;
+    }
+    cx.try_global::<c::Twemoji>().and_then(|t| t.get(e))
+}
+
+/// An emoji in a reaction or picker cell: its Twemoji picture at `size`, else the character.
+pub(super) fn glyph(e: &str, size: f32, cx: &App) -> AnyElement {
+    match twemoji(e, cx) {
+        Some(i) => md::emoji_img(i, size).into_any_element(),
+        None => div().child(e.to_string()).into_any_element(),
+    }
+}
+
 /// How many of the custom emoji a message uses (in its text or as reactions) have their picture here: a row is drawn
 /// again when one comes or goes.
 pub(super) fn emoji_shown(m: &Message, pics: &HashMap<String, Arc<RenderImage>>) -> usize {
@@ -844,6 +860,7 @@ impl Vesper {
                 }),
             );
             ctx.emoji = emoji_pictures(cx);
+            ctx.twemoji = c::Twemoji::of(cx);
             text = md::render(&nodes, &ctx);
         }
         if let Some(n) = note {
@@ -1040,7 +1057,7 @@ impl Vesper {
     }
 
     /// What drawing a message's Markdown needs.
-    fn md_ctx(&self, id: i64, t: &Tokens, on_copy: md::OnCopy) -> md::Ctx {
+    pub(super) fn md_ctx(&self, id: i64, t: &Tokens, on_copy: md::OnCopy) -> md::Ctx {
         let s = &self.model.state;
         md::Ctx {
             me: s
@@ -1061,6 +1078,7 @@ impl Vesper {
                 .map(|c| c.1),
             on_copy,
             emoji: HashMap::new(),
+            twemoji: Rc::new(|_| None),
         }
     }
 
@@ -1136,6 +1154,7 @@ impl Vesper {
             if !filler(msg) {
                 let mut ctx = self.md_ctx(id, tokens(cx), Rc::new(|_, _, _, _| {}));
                 ctx.emoji = emoji_pictures(cx);
+                ctx.twemoji = c::Twemoji::of(cx);
                 for (part, text) in md::texts(&parse(&msg.body), &ctx) {
                     put(part, text);
                 }
@@ -1358,7 +1377,7 @@ impl Vesper {
                     .hover(move |s| s.bg(hover))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| this.act(|m| m.react(id, e), cx)))
-                    .child(*e)
+                    .child(glyph(e, 20., cx))
             }));
         // The group's own emoji under the quick three, six to a row (feature `custom_emoji`).
         let pics = emoji_pictures(cx);
@@ -1518,7 +1537,9 @@ impl Vesper {
                 let emoji = r.emoji.clone();
                 let pick = r.emoji.clone();
                 // A custom emoji's `:name:` draws its picture once loaded; its name until then, or once deleted.
-                let pic = vesper_protocol::emoji_token(&r.emoji).and_then(|n| pics.get(n).cloned());
+                let pic = vesper_protocol::emoji_token(&r.emoji)
+                    .and_then(|n| pics.get(n).cloned())
+                    .or_else(|| twemoji(&r.emoji, cx));
                 let bump = self
                     .tl
                     .bumps
@@ -2786,7 +2807,7 @@ impl Vesper {
                     }))
                     .map(|d| match look {
                         Ok(i) => d.child(md::emoji_img(i, 24.)),
-                        Err(g) => d.child(g),
+                        Err(g) => d.child(glyph(g, 24., cx)),
                     })
             }));
         let add = self.model.can_add_emoji().then(|| {

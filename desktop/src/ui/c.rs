@@ -750,6 +750,37 @@ impl Pictures {
     }
 }
 
+/// Standard emoji as Twemoji pictures (`crate::twemoji`), decoded the first time each is drawn and kept (a few dozen
+/// small pictures in practice). `None` is kept too: this build has no picture for that emoji.
+#[derive(Default, Clone)]
+pub struct Twemoji(pub Rc<std::cell::RefCell<HashMap<String, Option<Arc<RenderImage>>>>>);
+
+impl Global for Twemoji {}
+
+impl Twemoji {
+    /// The picture of `e` (one emoji), decoded now if it was not yet.
+    pub fn get(&self, e: &str) -> Option<Arc<RenderImage>> {
+        if crate::twemoji::count() == 0 {
+            return None;
+        }
+        let name = crate::twemoji::file_name(e);
+        if let Some(got) = self.0.borrow().get(&name) {
+            return got.clone();
+        }
+        let image = crate::twemoji::png(e)
+            .and_then(crate::files::decode_picture)
+            .and_then(super::chat::render_image);
+        self.0.borrow_mut().insert(name, image.clone());
+        image
+    }
+
+    /// The cache of the app, as a function for `md::Ctx`.
+    pub fn of(cx: &App) -> super::md::TwemojiOf {
+        let t = cx.try_global::<Twemoji>().cloned().unwrap_or_default();
+        Rc::new(move |e| t.get(e))
+    }
+}
+
 /// Custom emoji pictures by name, each with its version: the same cache as [`Pictures`], kept in step with
 /// `Model::emoji` (`Vesper::sync_pictures`).
 #[derive(Default)]
