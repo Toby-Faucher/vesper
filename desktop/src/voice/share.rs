@@ -29,6 +29,15 @@ pub struct Shot {
     pub data: Vec<u8>,
 }
 
+impl Shot {
+    /// The same size, layout and pixels: nothing on the screen changed.
+    pub fn same_picture(&self, o: &Shot) -> bool {
+        (self.width, self.height, self.stride, self.bpp, self.rgb)
+            == (o.width, o.height, o.stride, o.bpp, o.rgb)
+            && self.data == o.data
+    }
+}
+
 /// A screen being captured. Dropping it stops the capture.
 pub trait Screen: Send {
     /// Waits a moment for the next picture: none if the screen stayed still, so a stop is not missed. An error ends
@@ -291,6 +300,9 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
     let mut pictures = I420::default();
     let mut held: Option<Shot> = None;
     let mut fresh = false;
+    // Frames of this picture encoded since it changed or since the last keyframe, that one counted: from `SETTLE` on,
+    // the same picture again is not encoded.
+    let mut settled = 0u32;
     let mut due = start;
     let (mut since, mut frames, mut bytes) = (start, 0u32, 0usize);
     while !shared.stop.load(Ordering::Relaxed) {
@@ -298,6 +310,9 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
             .slot
             .take(due.max(Instant::now() + Duration::from_millis(1)))
         {
+            if !held.as_ref().is_some_and(|h| h.same_picture(&s)) {
+                settled = 0;
+            }
             (held, fresh) = (Some(s), true);
             if Instant::now() < due {
                 continue;
@@ -311,8 +326,24 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
             continue;
         }
         let key = shared.keyframe.load(Ordering::Relaxed);
-        let Some(shot) = held.as_ref().filter(|_| fresh || key || enc.is_none()) else {
+        let still = settled >= SETTLE;
+        let Some(shot) = held
+            .as_ref()
+            .filter(|_| (fresh && !still) || key || enc.is_none())
+        else {
             due = Instant::now() + Duration::from_millis(10);
+            fresh = false;
+            // A still screen sends nothing; the figures say so.
+            let secs = since.elapsed().as_secs_f32();
+            if let Some(e) = enc.as_ref().filter(|_| secs >= 2.) {
+                let _ = out.send(Out::Figures {
+                    width: e.w,
+                    height: e.h,
+                    fps: frames as f32 / secs,
+                    kbps: bytes as f32 * 8. / secs / 1000.,
+                });
+                (since, frames, bytes) = (Instant::now(), 0, 0);
+            }
             continue;
         };
         let now = Instant::now();
@@ -343,6 +374,7 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         else {
             continue;
         };
+        settled = if since_key == 0 { 1 } else { settled + 1 };
         (frames, bytes) = (frames + 1, bytes + data.len());
         if out
             .send(Out::Frame {
@@ -366,6 +398,12 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         }
     }
 }
+
+/// Frames of a picture encoded after it changes (or from a keyframe on), then no more until it changes. libvpx
+/// sharpens a still picture with each frame: share_bench's text page after a scroll went from 26 dB to 50 dB of luma
+/// PSNR in about 180 frames at 1080p (3 s at 60 fps) and 30 to 50 dB in 120 at 1440p (8 s at 15 fps). Past that each
+/// frame costs a whole encode for no visible gain. X11 capture sends a picture every frame, changed or not.
+const SETTLE: u32 = 180;
 
 /// libvpx's VP8 speed in realtime: -n is a fixed speed n (higher is faster), +n lets libvpx pick by the time left.
 /// share_bench: -6 (WebRTC's) scrolls 1080p text in 2.4 ms at 11 KB a frame; -8 and faster send twice the bytes on
@@ -840,6 +878,69 @@ mod tests {
         }
         s.keyframe();
         assert!((0..5).any(|_| is_key(&frame())), "a keyframe on request");
+    }
+
+    /// A screen that shows one colour until `shade` changes, at 60 pictures a second (paced by a [`Pattern`]), as X11
+    /// capture sends them.
+    struct Still(Pattern, Arc<AtomicU32>);
+
+    impl Screen for Still {
+        fn next(&mut self) -> Result<Option<Shot>, String> {
+            self.0.next()?;
+            let shade = self.1.load(Ordering::Relaxed) as u8;
+            Ok(Some(Shot {
+                width: 64,
+                height: 32,
+                stride: 64 * 4,
+                bpp: 4,
+                rgb: [2, 1, 0],
+                data: vec![shade; 64 * 32 * 4],
+            }))
+        }
+    }
+
+    #[test]
+    fn a_still_screen_is_sharpened_then_not_sent_until_it_changes_or_a_keyframe_is_asked() {
+        let shade = Arc::new(AtomicU32::new(40));
+        let sh = shade.clone();
+        let open: OpenScreen =
+            Box::new(move |_| Ok(Box::new(Still(Pattern::new(1, 1, 60), sh)) as Box<dyn Screen>));
+        let setup = ShareSetup {
+            fps: 60,
+            kbps: 500,
+            size: Size::P1440,
+            active: true,
+            source: None,
+        };
+        let s = Sending::start(open, setup);
+        // Frames until none comes for half a second.
+        let frames = || {
+            let mut n = 0;
+            loop {
+                match s.out.recv_timeout(Duration::from_millis(500)) {
+                    Ok(Out::Frame { .. }) => n += 1,
+                    Ok(_) => {}
+                    Err(_) => return n,
+                }
+            }
+        };
+        assert_eq!(
+            frames(),
+            SETTLE,
+            "the keyframe and the same picture again: SETTLE frames"
+        );
+        shade.store(200, Ordering::Relaxed);
+        assert_eq!(
+            frames(),
+            SETTLE,
+            "a change: SETTLE frames of the new picture"
+        );
+        s.keyframe();
+        assert_eq!(
+            frames(),
+            SETTLE,
+            "a keyframe asked for while still starts them again"
+        );
     }
 
     #[test]

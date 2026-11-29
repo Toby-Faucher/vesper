@@ -96,3 +96,19 @@ encoder's threads; only a new size picks them again.
 
 Not verified: a slow laptop (the Framework 12) at 1080p60 on one thread, where 8 ms a frame may be 15 or more; it then
 sends fewer frames rather than falling behind (the encode loop takes the newest picture).
+
+## 2026-11-29: a still screen is not encoded again once it is sharp
+
+X11 capture sends a picture every frame, changed or not, and each was converted and encoded. libvpx sharpens a still picture
+with each frame it encodes: `share_bench`'s page of text right after a scroll went from 26 dB to 50 dB of luma PSNR in about
+180 frames at 1080p60 (3 s), and from 31 to 50 dB in about 120 frames at 1440p15 (8 s). Encoding it at a lower frame rate does
+not sharpen it as fast per second: at 5 fps 1080p reached 42 dB after 3 s, at 2 fps 34 dB.
+
+So the encoder takes `SETTLE` (180) frames of a picture after it changes, or from a keyframe on, then skips the same picture
+until it changes (`Shot::same_picture`) or a viewer asks for a keyframe. A still screen then sends nothing, and the share's
+figures read 0 fps. Measured with the real send path and a still 1080p page at 60 pictures a second (load 27 to 30, two runs
+each): the process used 85% of a core before, 12% after, most of it the test screen copying each picture.
+
+Not changed: damage-driven capture (Windows, most Wayland compositors) sends no picture while nothing changes, so there the
+encoder stopped at once, before the picture was sharp. A text page that stops after a scroll stays at its first frame's
+quality until something changes. Not measured on a real Windows or Wayland share.
