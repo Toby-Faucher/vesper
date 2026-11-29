@@ -1,5 +1,5 @@
 // Custom emoji in real Chromium: a member adds one from the composer's picker, another person picks it from the "Ours"
-// tab and sends it, it shows inline as a picture, someone reacts with it, a moderator deletes it in Admin > Emoji, and
+// tab and sends it (the composer draws the picture over its `:name:` as it is typed), it shows inline as a picture, someone reacts with it, a moderator deletes it in Admin > Emoji, and
 // the message and the reaction then show the name. Needs ../target/release/vesper-server and dist/ (npm run build).
 // Run: node e2e/emoji.mjs
 import assert from 'node:assert/strict';
@@ -50,6 +50,16 @@ try {
   await a.getByRole('button', { name: 'Emoji', exact: true }).click();
   await a.getByRole('dialog', { name: 'Emoji' }).getByRole('button', { name: ':sambruh:' }).click();
   assert.equal(await composer(a).inputValue(), 'count me in :sambruh:', 'picked into the composer');
+  // The text box keeps the name; its layer draws the picture over it, centred on the name, and an unknown name stays text.
+  const drawn = a.locator('[data-composer] .mirror img');
+  await drawn.waitFor();
+  await a.waitForFunction((el) => el.complete && el.naturalWidth > 0, await drawn.elementHandle());
+  const [pic, name] = await drawn.evaluate((el) => [el.getBoundingClientRect(), el.parentElement.getBoundingClientRect()].map((r) => r.left + r.width / 2));
+  assert.ok(Math.abs(pic - name) < 1, `picture on its name: ${pic} vs ${name}`);
+  await composer(a).pressSequentially(' :nope:');
+  assert.equal(await a.locator('[data-composer] .mirror img').count(), 1, 'an unknown name stays text');
+  await composer(a).fill('count me in :sambruh:');
+  console.log('the composer draws a known emoji as its picture: ok');
   await composer(a).press('Enter');
   const msg = b.locator('article', { hasText: 'count me in' });
   const inline = msg.locator('img[alt=":sambruh:"]');
@@ -84,6 +94,9 @@ try {
   await inline.waitFor({ state: 'detached' });
   await msg.getByText('count me in :sambruh:').waitFor();
   await msg.getByRole('button', { name: 'React :sambruh:, 1' }).getByText(':sambruh:').waitFor();
+  await composer(b).fill(':sambruh:');
+  await b.locator('[data-composer] .mirror').getByText(':sambruh:').waitFor();
+  assert.equal(await b.locator('[data-composer] .mirror img').count(), 0, 'a deleted emoji is text in the composer');
   console.log('deleted in Admin > Emoji, the name stays: ok');
 
   assert.deepEqual([...(await cspViolations(a)), ...(await cspViolations(b))], [], 'CSP violations');

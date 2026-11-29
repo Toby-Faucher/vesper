@@ -6,11 +6,14 @@
   // Live preview: the textarea's own text is transparent (only while the layer matches, see `live`) and a mirror layer under it draws the same characters, styled by
   // decorate() (markers dimmed, content styled). The textarea stays the real control, so IME, undo, paste, the caret and
   // selection are the browser's. The layer may only change colour, background and decoration, never glyph widths.
+  // A known custom emoji keeps its `:name:` in the layer, see-through, with the picture drawn over it out of the flow:
+  // the text box, a copy and the sent message all keep `:name:`. A picture that fails to load shows the name again.
   import { tick, untrack } from 'svelte';
   import { motion } from '../lib/ui/motion';
   import { ApiFailure, errorText } from '../lib/api';
   import { chat, lastOwn, send, typers } from '../lib/chat.svelte';
   import type { Message } from '../lib/gen/Message';
+  import { emojiOf, emojiUrl, findEmoji } from '../lib/emoji.svelte';
   import { decorate, parse } from '../lib/markdown';
   import { session } from '../lib/session.svelte';
   import { findRoom } from '../lib/state';
@@ -70,6 +73,7 @@
   });
   // The textarea's text turns transparent only while the layer is in the page and shows exactly the draft.
   let live = $state(false);
+  let broken = $state<string[]>([]); // emoji pictures that failed to load: their names show as text
   $effect(() => {
     void runs;
     live = !!mirror?.isConnected && mirror.textContent === `${draft} `;
@@ -313,7 +317,7 @@
       </label>
       <div class="field" class:live>
       <!-- The trailing space keeps a last empty line as tall as the textarea's. -->
-      <div class="mirror" aria-hidden="true" bind:this={mirror}>{#each runs as r}<span class={r.k}>{r.v}</span>{/each}{' '}</div>
+      <div class="mirror" aria-hidden="true" bind:this={mirror}>{#each runs as r}{@const e = emojiOf(r)}{@const ce = e ? findEmoji(e) : undefined}{@const src = ce && emojiUrl(ce)}{#if src && !broken.includes(src)}<span class="{r.k} pic">{r.v}<img {src} alt="" draggable="false" onerror={() => broken.push(src)} /></span>{:else}<span class={r.k}>{r.v}</span>{/if}{/each}{' '}</div>
       <textarea bind:this={el} rows="1" aria-label="Message" placeholder="Message {room?.name ?? ''}"
         aria-autocomplete="list" aria-controls={listOpen ? `${uid}-people` : undefined}
         aria-activedescendant={listOpen ? `${uid}-p${active}` : undefined}
@@ -456,6 +460,9 @@
   .mirror :global(.code), .mirror :global(.pre) { border-radius: var(--radius-sm); background: var(--bg-selected); }
   .mirror :global(.q) { color: var(--fg-2); }
   .mirror :global(.link) { text-decoration: underline; text-underline-offset: 2px; }
+  /* A custom emoji: the name keeps its width, unseen, and the picture sits on its middle at line height. */
+  .mirror .pic { position: relative; color: transparent; -webkit-text-stroke: 0; text-decoration: none; }
+  .mirror .pic img { position: absolute; top: 50%; left: 50%; width: 20px; height: 20px; max-width: none; object-fit: contain; transform: translate(-50%, -50%); }
   /* Forced colours repaint the textarea's text: then it is the only layer. */
   @media (forced-colors: active) {
     .mirror { display: none; }

@@ -77,6 +77,17 @@ describe('markdown', () => {
     expect(decorate('hi :pog: x').map((r) => r.v).join('')).toBe('hi :pog: x');
   });
 
+  it('decorate gives each custom emoji a run of its own', () => {
+    // Side by side, a picture each: the runs are never joined.
+    const runs = decorate('a :pog::fire: **:ok:** 10:30:45 `:no:`');
+    expect(runs.map((r) => r.v).join('')).toBe('a :pog::fire: **:ok:** 10:30:45 `:no:`');
+    expect(runs.filter((r) => r.k.endsWith('emo'))).toEqual([
+      { v: ':pog:', k: 'emo' }, { v: ':fire:', k: 'emo' }, { v: ':ok:', k: 'b emo' },
+    ]);
+    // Text after an emoji starts a new run, even with the same style.
+    expect(decorate(':pog: x')).toEqual([{ v: ':pog:', k: 'emo' }, { v: ' x', k: '' }]);
+  });
+
   it('markdown_unclosed_is_text', () => {
     expect(parse('**a')).toEqual([text('**a')]);
     expect(parse('a **b *c')).toEqual([text('a **b *c')]);

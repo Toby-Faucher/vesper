@@ -95,7 +95,9 @@ The "Not verified" list at the end says what was only read.
   in half shows as typed.
   The composer is a live preview: the textarea's text is transparent and a layer under it draws the same characters from `decorate()`,
   which cuts the source into styled runs by the same rules, markers dimmed. The layer changes only colour, background, stroke and
-  decoration, so its glyphs keep the textarea's widths; italic is therefore not slanted there.
+  decoration, so its glyphs keep the textarea's widths; italic is therefore not slanted there. A known custom emoji's `:name:` stays in
+  the layer, see-through, with the picture placed over its middle and out of the flow: the textarea, a copy and the sent message keep
+  `:name:`, and a long name leaves space around its picture. An unknown name, or a picture that fails to load, shows as text.
 
 ## Crates
 

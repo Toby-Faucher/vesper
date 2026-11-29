@@ -6,7 +6,8 @@ vi.mock('./api', () => ({ api: vi.fn(async () => ({ emoji: [{ name: 'pog', versi
 
 import { api } from './api';
 import { flushSync } from 'svelte';
-import { emoji, emojiToken, emojiUrl, findEmoji } from './emoji.svelte';
+import { emoji, emojiOf, emojiToken, emojiUrl, findEmoji } from './emoji.svelte';
+import { decorate } from './markdown';
 import { emojiName, fitSize } from './emoji-edit';
 import { session } from './session.svelte';
 
@@ -14,6 +15,12 @@ describe('custom emoji', () => {
   it('reads a reaction token', () => {
     expect(emojiToken(':sambruh:')).toBe('sambruh');
     for (const s of ['👍', 'sambruh', ':Sam:', ':a:', ':a b:', '::']) expect(emojiToken(s)).toBeNull();
+  });
+
+  it('names the emoji in the composer runs', () => {
+    expect(decorate('a :pog::fire: **:ok:** 10:30 :no').map(emojiOf).filter(Boolean)).toEqual(['pog', 'fire', 'ok']);
+    expect(emojiOf({ v: ':pog:', k: 'b emo' })).toBe('pog');
+    for (const k of ['', 'mk', 'demo', 'emo b']) expect(emojiOf({ v: ':pog:', k })).toBeNull();
   });
 
   it('loads the list only when the socket has the feature, and takes each new list', async () => {
