@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Face from '../lib/ui/c/Face.svelte';
   import { slides } from '../lib/ui/motion-lazy';
   import * as I from '../lib/ui/icons';
   import { tick, untrack } from 'svelte';
@@ -221,7 +222,8 @@
     {:else if oneShort}
       <p class="px-4 py-6 text-center text-fg-2">Type at least 2 letters to search as you type.</p>
     {:else if nothingToSearch(words) || (s.status === 'done' && !s.hits.length)}
-      <div class="px-4 py-6 text-center text-fg-2">
+      <div class="flex flex-col items-center px-4 py-6 text-center text-fg-2">
+        <span class="mb-2"><Face size={56} /></span>
         <p>No messages found.</p>
         <p class="mt-1 text-xs text-fg-3">Try other words, or fewer filters.</p>
       </div>

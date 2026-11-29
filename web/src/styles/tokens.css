@@ -70,6 +70,10 @@
   --text-chat: 15px; --lh-chat: 23px;
   --font-num: var(--font-sans);
   --shadow-float: 0 4px 16px rgb(0 0 0 / 0.35);
+  /* The empty states' amber face (Face.svelte: the logo's amber, lit from the top left) and the room-gone sign
+     (Gone.svelte), which swings toward the pointer over --dur-swing with an overshoot. Both schemes. */
+  --face-hi: #ffcf55; --face-lo: #d88f08; --face-ink: #2a1a02; --face-halo: rgb(var(--glow-rgb) / 0.12);
+  --dur-swing: 600ms; --ease-swing: cubic-bezier(0.3, 1.6, 0.5, 1);
   --dur-1: 100ms; --dur-2: 160ms; --dur-3: 220ms; --ease-out: cubic-bezier(0.2, 0, 0, 1);
   /* exits are shorter and ease in; --dur-calm is every preset under reduced motion; --ease-pop overshoots a little;
      --dur-reveal is the theme switch, a whole window and rare */
