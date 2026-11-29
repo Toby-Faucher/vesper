@@ -120,7 +120,7 @@ impl Vesper {
             // At the foot of the list, where the first message will land, 68 px in like the message text, under the
             // amber face (motion B, idea 4), which holds still while you are in a call.
             let still = self.model.call.phase == Phase::Joined;
-            let face = c::face("empty-room-face", 56., still, window, cx);
+            let face = super::face::face("empty-room-face", 56., still, window, cx);
             let t = tokens(cx);
             v_flex()
                 .flex_1()

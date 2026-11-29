@@ -223,8 +223,10 @@ the tokens are mirrored in `desktop/src/ui/theme.rs`):
 - **Buttons, switches, checks** (`c.rs`): a hovered primary or secondary button gets an amber shadow (the web's pointer
   light is a radial gradient). The switch knob springs and stretches while held. The member picker's check draws in
   from the left; it does not shrink while pressed.
-- **The face** (`c::face`): an SVG picture on the empty room and on a search with no results. Its blink is two frames, and
-  a timer wakes the window only at each change. It does not turn toward the pointer. In a call it holds still.
+- **The face** (`face.rs`): on the empty room and on a search with no results. It turns toward the pointer with the web's
+  sphere and spring math, drawn from rounded quads and a stroked path; the shading is a linear gradient (GPUI has no
+  radial one). Frames are drawn only while it moves. Its blink is two frames, and a timer wakes the window only at each
+  change. In a call it holds still; under reduced motion it turns at once and does not blink.
 
 Reduced motion on the desktop follows `Motion::reduced` the same way as the web: a still band and no rise, no shake, no
 pad bar, no blink, and everything else at once.

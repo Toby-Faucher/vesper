@@ -3654,6 +3654,60 @@ fn an_empty_room_shows_the_face_and_switches_spring(cx: &mut TestAppContext) {
     );
     let face = cx.debug_bounds("face-open").expect("the face, eyes open");
     assert_eq!(face.size.width, px(56.));
+    // It turns toward the pointer (under reduced motion: at once, no spring).
+    let rest = cx.debug_bounds("face-eye").unwrap();
+    cx.update(|_, cx| {
+        let mut t = super::theme::tokens(cx).clone();
+        t.motion.reduced = true;
+        cx.set_global(t);
+    });
+    cx.simulate_mouse_move(
+        face.center() + point(px(900.), px(0.)),
+        None,
+        Modifiers::none(),
+    );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let turned = cx.debug_bounds("face-eye").unwrap();
+    assert!(
+        turned.left() > rest.left() + px(4.) && (turned.top() - rest.top()).abs() < px(1.),
+        "the eyes look right: {turned:?} {rest:?}"
+    );
+    // In a call it holds still, facing you.
+    click(cx, "join-voice");
+    apply(
+        &view,
+        cx,
+        Event::Voice {
+            call: 1,
+            ev: VoiceEvent::Offer("offer".into()),
+        },
+    );
+    let joined = ServerMsg::Joined {
+        user_id: "a".into(),
+        answer: "answer".into(),
+        peers: vec![],
+        session: 0,
+        ice_restart: false,
+    };
+    apply(&view, cx, Event::Server(Box::new(joined)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("face-open-still").is_some(),
+        "still in a call"
+    );
+    let still = cx.debug_bounds("face-eye").unwrap();
+    assert!(
+        (still.left() - rest.left()).abs() < px(0.5),
+        "facing you: {still:?} {rest:?}"
+    );
+    view.update_in(cx, |v, _, cx| v.act(crate::model::Model::leave_voice, cx));
+    cx.update(|_, cx| {
+        let mut t = super::theme::tokens(cx).clone();
+        t.motion.reduced = false;
+        cx.set_global(t);
+    });
     drain(&mut rx);
 
     view.update_in(cx, |v, window, cx| {

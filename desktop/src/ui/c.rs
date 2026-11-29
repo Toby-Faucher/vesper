@@ -8,7 +8,7 @@
 //!
 //! 3.0 motion B: a hovered primary or secondary button gets an amber shadow ([`hover_light`]); a [`Switch`]'s knob
 //! springs and a [`check`] draws in; [`name_bar`] is the speaking mark on a name; [`sun_rise`] is the call's sunrise;
-//! [`face`] is the empty states' amber face.
+//! [`super::face`] has the empty states' amber face.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1851,100 +1851,6 @@ pub fn name_bar(name: impl Into<SharedString>, speaking: bool, key: &str, t: &To
         })
 }
 
-/// The empty states' amber face (motion B, idea 4; `Face.svelte` on the web), as an SVG picture: the logo's amber lit
-/// from the top left (`--face-hi` to `--face-lo`), two eyes and a smile in `--face-ink`, on the glow's halo. `shut` is
-/// the blink's second frame (the eyes at a tenth of their height). Drawn at twice its box so it stays sharp on a HiDPI
-/// screen. Facing you: the web's turn toward the pointer is not ported.
-pub fn face_svg(t: &Tokens, shut: bool) -> String {
-    // Red and blue are written swapped: GPUI 0.2.2 hands an SVG picture to the GPU as RGBA where every other picture is
-    // BGRA (`Image::to_image_data` swaps the others only), so the amber came out blue on screen.
-    let hex = |c: gpui::Rgba| {
-        let h = |v: f32| (v * 255.).round() as u8;
-        format!("#{:02x}{:02x}{:02x}", h(c.b), h(c.g), h(c.r))
-    };
-    let halo = t.face_halo().to_rgb();
-    let ry = if shut { 0.34 } else { 3.4 };
-    format!(
-        concat!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="152" height="152" viewBox="0 0 76 76">"#,
-            r#"<defs><radialGradient id="g" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="{hi}"/>"#,
-            r#"<stop offset="1" stop-color="{lo}"/></radialGradient></defs>"#,
-            r#"<circle cx="38" cy="40" r="30" fill="{halo}" fill-opacity="{a}"/>"#,
-            r#"<circle cx="38" cy="38" r="24" fill="url(#g)"/>"#,
-            r#"<ellipse cx="30" cy="35" rx="2.6" ry="{ry}" fill="{ink}"/>"#,
-            r#"<ellipse cx="46" cy="35" rx="2.6" ry="{ry}" fill="{ink}"/>"#,
-            r#"<path d="M30 45 Q38 51 46 45" stroke="{ink}" stroke-width="2.6" fill="none" stroke-linecap="round"/>"#,
-            "</svg>"
-        ),
-        hi = hex(t.face_hi),
-        lo = hex(t.face_lo),
-        halo = hex(gpui::Rgba { a: 1., ..halo }),
-        a = halo.a,
-        ink = hex(t.face_ink),
-        ry = ry,
-    )
-}
-
-/// [`face_svg`] as a picture, made once per look and frame.
-fn face_image(t: &Tokens, shut: bool) -> Arc<gpui::Image> {
-    thread_local! {
-        static MADE: std::cell::RefCell<HashMap<String, Arc<gpui::Image>>> = Default::default();
-    }
-    let svg = face_svg(t, shut);
-    MADE.with(|m| {
-        m.borrow_mut()
-            .entry(svg.clone())
-            .or_insert_with(|| {
-                Arc::new(gpui::Image::from_bytes(
-                    gpui::ImageFormat::Svg,
-                    svg.into_bytes(),
-                ))
-            })
-            .clone()
-    })
-}
-
-/// The face with its blink, kept per `id`: two frames, the eyes shut for 160 ms every 5 s (`motion::blink`). No frame
-/// is drawn in between: a timer wakes the window at the next change only. While `still` (in a call: the call screen is
-/// cheap) or under reduced motion it does not blink and sets no timer.
-pub fn face(
-    id: impl Into<ElementId>,
-    size: f32,
-    still: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> Div {
-    struct Blink {
-        since: std::time::Instant,
-        wake: Option<gpui::Task<()>>,
-    }
-    let still = still || tokens(cx).motion.reduced;
-    let st = window.use_keyed_state(id, cx, |_, _| Blink {
-        since: std::time::Instant::now(),
-        wake: None,
-    });
-    let since = st.read(cx).since.elapsed();
-    let (shut, next) = if still {
-        (false, None)
-    } else {
-        let (shut, next) = motion::blink(since);
-        (shut, Some(next))
-    };
-    let wake = next.map(|n| {
-        window.spawn(cx, async move |cx| {
-            cx.background_executor().timer(n).await;
-            let _ = cx.update(|window, _| window.refresh());
-        })
-    });
-    st.update(cx, |b, _| b.wake = wake);
-    let t = tokens(cx);
-    div()
-        .debug_selector(move || format!("face-{}", if shut { "shut" } else { "open" }))
-        .flex_none()
-        .size(px(size))
-        .child(img(face_image(t, shut)).size(px(size)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1979,22 +1885,5 @@ mod tests {
             hover_light(&t, Variant::Primary).is_none(),
             "no light under reduced motion"
         );
-    }
-
-    #[test]
-    fn the_face_is_the_mockups_svg_in_two_frames() {
-        let t = Tokens::default();
-        let open = face_svg(&t, false);
-        let shut = face_svg(&t, true);
-        // --face-hi #ffcf55, --face-lo #d88f08, --face-ink #2a1a02, red and blue swapped for GPUI (see face_svg).
-        for part in [
-            "#55cfff",
-            "#088fd8",
-            "#021a2a",
-            r#"d="M30 45 Q38 51 46 45""#,
-        ] {
-            assert!(open.contains(part), "{part}");
-        }
-        assert!(open.contains(r#"ry="3.4""#) && shut.contains(r#"ry="0.34""#));
     }
 }

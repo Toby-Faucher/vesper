@@ -1676,11 +1676,13 @@ impl Vesper {
                 .py(px(24.))
                 .text_center()
                 .text_color(t.fg_2)
-                .child(
-                    div()
-                        .mb(px(8.))
-                        .child(c::face("search-face", 56., still, window, cx)),
-                )
+                .child(div().mb(px(8.)).child(super::face::face(
+                    "search-face",
+                    56.,
+                    still,
+                    window,
+                    cx,
+                )))
                 .child("No messages found.")
                 .child(
                     div()
