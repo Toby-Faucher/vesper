@@ -87,9 +87,10 @@
     border: 1.5px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg-element);
     transition: background-color var(--dur-2) var(--ease-out), border-color var(--dur-2) var(--ease-out), transform var(--dur-spring) var(--ease-pop);
   }
+  /* The check is the box's corner drawn in two borders (no image: the CSP allows none), revealed from the left. */
   input[type='checkbox']:not([role='switch'])::after {
-    content: ''; position: absolute; inset: 0; background: var(--on-accent); clip-path: inset(0 100% 0 0);
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 4.5' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
+    content: ''; position: absolute; left: 4px; top: 1px; width: 5px; height: 9px; box-sizing: border-box;
+    border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); clip-path: inset(0 100% 0 0);
     transition: clip-path var(--dur-3) var(--ease-out) var(--dur-1);
   }
   input[type='checkbox']:not([role='switch']):checked { border-color: var(--accent); background: var(--accent); }
