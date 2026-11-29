@@ -62,6 +62,15 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
   - **Benchmark**: [v2.5.0](benchmarks/v2.5.0.md), run on the tag after the release. It reads FAIL, marked not trusted: bawn had about 9 cores of other work during the run. Peak memory is about 4.8 MiB higher in every case, and server CPU in the share cases about 4.4 points higher; the v2.4.0 report it compares against was also taken on a busy machine (19 cores). Not verified: the release on a quiet machine.
   - Not verified: whether Chrome and Firefox send VP8 L1T3 with layer ids in a real call, a real slow upload, the desktop share and its layers on Windows, the disk cache on Windows, and the call bar and image viewer in a real window.
 
+- **v3.0.0-rc.1** (a release candidate, published as a GitHub prerelease; 3.0.0 itself is not out yet): custom emoji, polls, a soundboard, Twemoji, the Horizon layout, and a wire with its own protocol number. Not for the live instance: it is for a staging server until 3.0.0. Upgrade notes:
+  - **Breaking wire change, handled:** the protocol goes from 2 to 3 ([ADR 0017](decisions/0017-protocol-contract.md), #238, #240, #242). Clients say their protocol and features in the WebSocket URL, and the server answers each socket in its own protocol and serves the one before it, so v2.1.0 to v2.5.x desktop apps keep working and show "This server runs a newer Vesper". They get none of the new features.
+  - **Migrations 0016 to 0018** (custom emoji, soundboard clips, polls), all additive. An older image cannot start on the migrated database: roll back with the backup the server takes before it migrates (see "Rolling back").
+  - **Two new environment variables:** `VESPER_EMOJI_ADD` and `VESPER_SOUNDS_ADD` (`members` by default, or `moderators`), in [env.md](env.md).
+  - **The Docker build downloads Twemoji** (`scripts/fetch-twemoji.sh`, pinned and sha256 checked), so the build host needs to reach github.com.
+  - What is in it: custom emoji in the picker, messages and reactions, with Admin > Emoji (#246, #247, #249, #256); polls in the composer and timeline (#250, #252, #254, #262); soundboard clips in the call tray and Admin > Sounds, played on each client ([ADR 0018](decisions/0018-soundboard-plays-on-each-client.md), #245, #248, #251, #259, #264); Twemoji as the standard emoji set on web and desktop (#261, #269); the Horizon layout (#237, #241, #243); faster voice joins, broadcasts and SFU sends (#263, #265, #270, #273); desktop share encoding that skips a still screen (#267, #271, #275, #276); fixes (#244, #253, #255, #268, #277, #278); and for staging, `VESPER_DEV_AUTOLOGIN` (only with `VESPER_ENV=staging`) and `scripts/seed-staging.py` ([deploy.md](deploy.md#staging), #282).
+  - The desktop release script takes a candidate version (`x.y.z-rc.N`). The app never offers a candidate as an update (`desktop/src/update.rs` reads only `x.y.z`), and a GitHub prerelease is never `releases/latest`. The web "What's new" popup also reads only `x.y.z`, so a candidate shows none.
+  - Not verified: any of this in a real browser or call before staging, the desktop app on Windows outside CI, and the benchmark (it runs for 3.0.0).
+
 ## How a release is cut
 
 1. Work lands on `main` by pull request. CI must be green. Nothing is merged to `main` without a pull request.
@@ -102,6 +111,8 @@ Open tabs: every `hello` and `/api/me` carries the server's version and build id
 ## Pre-release builds
 
 Branch builds are not versions. A build from a pull request is for testing only and is never deployed to the live instance without an explicit decision.
+
+A release candidate (`vX.Y.Z-rc.N`, from v3.0.0-rc.1) is cut like a release, with three differences. The version in `Cargo.toml`, `web/package.json` and `desktop/Cargo.toml` (and its two path dependencies) is `X.Y.Z-rc.N`. The GitHub release is a prerelease: `gh release create vX.Y.Z-rc.N --prerelease --latest=false --generate-notes`. Then `releases/latest` and the desktop updater keep pointing at the last real release; check with `gh api repos/Toby-Faucher/vesper/releases/latest -q .tag_name`. A candidate goes to a staging server, not the live instance, and gets no "What's new" entry or benchmark.
 
 ## Not an agent's decision
 
