@@ -454,7 +454,7 @@ try {
   // The socket goes through Playwright, so the walk can drop it: while `down`, a new socket opens but gets no hello.
   let sock = null;
   let down = false;
-  await k.routeWebSocket(/\/ws$/, (ws) => { sock = ws; if (!down) ws.connectToServer(); });
+  await k.routeWebSocket(/\/ws(\?|$)/, (ws) => { sock = ws; if (!down) ws.connectToServer(); });
   await k.goto(`${ORIGIN}/login`);
   await k.getByLabel('Username').waitFor();
   const tabTo = async (want) => {
