@@ -5,7 +5,7 @@
 // (primitives.mjs, on the dev-only gallery page). After them: layout shift after a join, reduced motion, and a keyboard-only
 // walk with a focus ring on every Tab stop. Needs ../target/release/vesper-server and dist/ (npm run build). Run: npm run e2e
 import assert from 'node:assert/strict';
-import { ORIGIN, browser, cli, composer, cspViolations, devServer, openRoom, png1x1, searchHits, signedIn, signup, sleep, startServer, until } from './lib.mjs';
+import { ORIGIN, browser, cli, composer, cspViolations, devServer, openRoom, png1x1, roomLink, searchHits, signedIn, signup, sleep, startServer, until } from './lib.mjs';
 import { checkPrimitives } from './primitives.mjs';
 
 const BAD_LINK = 'This invite link does not work. Ask the person who sent it for a new one.';
@@ -362,6 +362,15 @@ try {
   assert.notEqual(banned[0], banned[1], 'Banned is in the primary text colour');
   await a.getByRole('button', { name: 'Unban carol' }).waitFor();
   console.log('ban ends the session: ok');
+
+  // The selection pill: another room's fill glides over with a little overshoot (--ease-glide), carrying the amber marker.
+  await openRoom(a, 'general');
+  const pill = a.waitForFunction(() => document.getAnimations().some((x) => x.effect?.target?.querySelector?.('.mark')
+    && /1\.25/.test(x.effect.getComputedTiming().easing ?? '')), null, { polling: 'raf', timeout: 10_000 });
+  await openRoom(a, 'hangout');
+  await pill;
+  assert.equal(await roomLink(a, 'hangout').evaluate((e) => !!e.parentElement.querySelector(':scope > .mark')), true, 'the selected room has no marker');
+  console.log('selection pill: ok');
 
   // Layout shift on bob's page, from after his join: opening a room, a message arriving, an image loading, hovering the
   // messages and the typing line. Every shift counts, also those right after his click (CLS drops those, but a room open
