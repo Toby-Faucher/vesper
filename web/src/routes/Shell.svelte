@@ -167,7 +167,9 @@
   <!-- Hidden, not removed, while collapsed, so the toggles' aria-controls always points at it. Inert from the moment it
        is hidden: while it slides out it is still drawn, fixed over the left edge, out of the grid. -->
   <div id="sidebar" class="min-h-0 min-w-0" class:leaving={sidebar.collapsed && sidebar.sliding} hidden={sidebar.collapsed && !sidebar.sliding} inert={sidebar.collapsed}><Sidebar current={room?.id ?? null} /></div>
-  <main id="main" tabindex="-1" bind:this={mainEl} class="panel relative flex min-h-0 min-w-0 flex-col">
+  <main id="main" tabindex="-1" bind:this={mainEl} class="panel relative isolate flex min-h-0 min-w-0 flex-col">
+    <!-- The band breathing while a call connects and the sun rising when it is up, from the call chunk. -->
+    {#if voice.joining || voice.reconnecting || voice.joined}{#await loadCall() then m}<m.Sun />{/await}{/if}
     <ConnectionBanner />
     {#if room}
       <RoomView {room} />

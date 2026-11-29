@@ -24,5 +24,6 @@ To change a decision, add a new record that supersedes the old one and set the o
 | [0017](0017-protocol-contract.md) | Server and clients agree on a protocol version and a feature list; the server serves N-1 | accepted |
 | [0018](0018-soundboard-plays-on-each-client.md) | Soundboard clips play on each client, from a cached file, on a play event | proposed |
 | [0019](0019-libvpx-decodes-shares.md) | The desktop app decodes screen shares with libvpx, behind checks | accepted |
+| [0020](0020-adaptive-jitter-buffer.md) | The desktop jitter buffer follows the network | proposed |
 
 The design itself is in [the spec](../superpowers/specs/2026-10-30-vesper-design.md).

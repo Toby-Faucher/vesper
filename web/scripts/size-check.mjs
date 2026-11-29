@@ -59,12 +59,13 @@ export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 220, cssFirst: 12, css
 // 2026-11-29: 64.3 to 64.5 for polls (3.0): `poll_updated` in the chat state, which the session applies to every socket
 // message; the poll card, the vote and the dialog stay in the chat chunk. Measured 64.06 on the dev machine on top of the
 // soundboard, and CI reads about 0.25 kB more, so 64.3 left no room.
-// 2026-11-29: 64.5 to 65.0 for the 3.0 motion work, raised once for both motion PR sets (allowed by Toby's master agent,
-// at most 65.0). What grew in first load, measured on the dev machine: the voice rows' join and leave stub (#291, +0.04),
-// the selection pill's marker (#290, about +0.06), the spotlight's attach (#294, +0.06), the typing state (#304, +0.04)
-// and the call screen's motion B work (about +0.12). The motion code itself is in motion-late.ts, which loads with
-// anime.js after the first load; the reactions, the switcher and the room switch are in lazy chunks. CI read 64.5 on
-// #294 against 64.3 on the dev machine.
+// 2026-11-29: 64.5 to 65.0 for the 3.0 motion work, raised once for both motion sets (the master agent's limit for it).
+// What grew in first load, measured on the dev machine (CI reads about 0.2 kB more): motion A, the selection pill's
+// marker (#290, about +0.06), the voice rows' join and leave stub (#291, +0.04), the room list spotlight's attach (#294,
+// +0.06) and the typing state (#304, +0.04); motion B, the call's sunrise mount and the speaking name bar (#292, +0.08)
+// and the pointer light on buttons (#295, +0.06); #297 moved the missing-page strings out (-0.01). The motion code itself
+// is in motion-late.ts, which loads with anime.js after the first load; the reactions, the switcher, the room switch,
+// the sun, the slash, the face, the doorway and the welcome steps are lazy. Lower it again if a trim lands.
 export const RATCHET_GZIP_KB = { first: 65.0 };
 
 // Static imports and re-exports in a built chunk: `import{a as b}from"./x.js"`, `import"./x.js"`, `export*from"./x.js"`.
