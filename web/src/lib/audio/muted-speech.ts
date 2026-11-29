@@ -44,3 +44,5 @@ export function mutedSpeech(prev: MutedSpeech, now: number, o: { listening: bool
 }
 
 export const MUTED_SPEECH = 'You are muted. Unmute to be heard.';
+/** The short form over the mute button, which shakes once as it shows. Screen readers get MUTED_SPEECH. */
+export const MUTED_HINT = "You're muted";
