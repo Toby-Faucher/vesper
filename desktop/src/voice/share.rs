@@ -299,9 +299,11 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
     let mut follow: Option<Follow> = None;
     let mut pictures = I420::default();
     let mut held: Option<Shot> = None;
-    let mut fresh = false;
-    // Frames of this picture encoded since it changed or since the last keyframe, that one counted: from `SETTLE` on,
-    // the same picture again is not encoded.
+    // The size `pictures` holds `held` at, converted; none after a new shot.
+    let mut converted: Option<(u32, u32)> = None;
+    // Frames of this picture encoded since it changed or since the last keyframe, that one counted. Until `SETTLE` the
+    // picture is encoded at the frame rate, a new shot or the one held (damage-driven capture sends none while the
+    // screen is still), so libvpx sharpens it; from then on it is not encoded until it changes.
     let mut settled = 0u32;
     let mut due = start;
     let (mut since, mut frames, mut bytes) = (start, 0u32, 0usize);
@@ -313,7 +315,7 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
             if !held.as_ref().is_some_and(|h| h.same_picture(&s)) {
                 settled = 0;
             }
-            (held, fresh) = (Some(s), true);
+            (held, converted) = (Some(s), None);
             if Instant::now() < due {
                 continue;
             }
@@ -327,12 +329,8 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         }
         let key = shared.keyframe.load(Ordering::Relaxed);
         let still = settled >= SETTLE;
-        let Some(shot) = held
-            .as_ref()
-            .filter(|_| (fresh && !still) || key || enc.is_none())
-        else {
+        let Some(shot) = held.as_ref().filter(|_| !still || key || enc.is_none()) else {
             due = Instant::now() + Duration::from_millis(10);
-            fresh = false;
             // A still screen sends nothing; the figures say so.
             let secs = since.elapsed().as_secs_f32();
             if let Some(e) = enc.as_ref().filter(|_| secs >= 2.) {
@@ -348,9 +346,14 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         };
         let now = Instant::now();
         due = now + Duration::from_secs(1) / setup.fps.max(1);
-        fresh = false;
         let (w, h) = fit(shot.width, shot.height, setup.size);
-        let i420 = pictures.convert(shot, w, h);
+        let i420 = if converted == Some((w, h)) {
+            &pictures.out[..]
+        } else {
+            let i = pictures.convert(shot, w, h);
+            converted = (!i.is_empty()).then_some((w, h));
+            i
+        };
         let link = Some(shared.link.load(Ordering::Relaxed)).filter(|&k| k > 0);
         let kbps = follow
             .get_or_insert_with(|| Follow::new(setup.kbps, now))
@@ -402,7 +405,8 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
 /// Frames of a picture encoded after it changes (or from a keyframe on), then no more until it changes. libvpx
 /// sharpens a still picture with each frame: share_bench's text page after a scroll went from 26 dB to 50 dB of luma
 /// PSNR in about 180 frames at 1080p (3 s at 60 fps) and 30 to 50 dB in 120 at 1440p (8 s at 15 fps). Past that each
-/// frame costs a whole encode for no visible gain. X11 capture sends a picture every frame, changed or not.
+/// frame costs a whole encode for no visible gain. X11 capture sends a picture every frame, changed or not; damage-driven
+/// capture (Windows, most Wayland) sends none while the screen is still, so the held picture is encoded again.
 const SETTLE: u32 = 180;
 
 /// libvpx's VP8 speed in realtime: -n is a fixed speed n (higher is faster), +n lets libvpx pick by the time left.
@@ -897,6 +901,45 @@ mod tests {
                 data: vec![shade; 64 * 32 * 4],
             }))
         }
+    }
+
+    /// A screen that sends one picture, then none while it stays still, as damage-driven capture (Windows, Wayland) does.
+    struct Once(Pattern, bool);
+
+    impl Screen for Once {
+        fn next(&mut self) -> Result<Option<Shot>, String> {
+            self.0.next()?;
+            if std::mem::replace(&mut self.1, true) {
+                return Ok(None);
+            }
+            Ok(Some(Shot {
+                width: 64,
+                height: 32,
+                stride: 64 * 4,
+                bpp: 4,
+                rgb: [2, 1, 0],
+                data: vec![90; 64 * 32 * 4],
+            }))
+        }
+    }
+
+    #[test]
+    fn a_picture_that_comes_once_is_sharpened_all_the_same() {
+        let open: OpenScreen =
+            Box::new(|_| Ok(Box::new(Once(Pattern::new(1, 1, 60), false)) as Box<dyn Screen>));
+        let setup = ShareSetup {
+            fps: 60,
+            kbps: 500,
+            size: Size::P1440,
+            active: true,
+            source: None,
+        };
+        let s = Sending::start(open, setup);
+        let mut n = 0;
+        while let Ok(o) = s.out.recv_timeout(Duration::from_millis(500)) {
+            n += u32::from(matches!(o, Out::Frame { .. }));
+        }
+        assert_eq!(n, SETTLE, "the one picture, encoded SETTLE times");
     }
 
     #[test]
