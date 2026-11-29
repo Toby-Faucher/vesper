@@ -328,3 +328,87 @@ async fn a_cancelled_upload_leaves_the_tray_and_too_large_is_refused_before_send
     assert!(a.model.attach(vec![(big, 4 << 20)]).is_empty());
     assert_eq!(a.model.tray.items[0].error, "Files can be up to 1 MB.");
 }
+
+/// Custom emoji (feature `custom_emoji`) against a real server: Ann adds one, Bob gets the list live and its picture,
+/// and a `:name:` reaction reaches him.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_custom_emoji_is_added_seen_and_used_as_a_reaction() {
+    use vesper_desktop::model::EMOJI_LIST;
+    use vesper_desktop::net::{Json, Png};
+    let (_s, mut a, mut b) = two().await;
+    assert!(
+        b.model.features.has(vesper_protocol::Feature::CustomEmoji),
+        "a 3.0 server gives this app the feature"
+    );
+    let mut png = std::io::Cursor::new(vec![]);
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([200, 120, 40, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    a.run(vec![Cmd::PutEmoji {
+        name: "sambruh".into(),
+        picture: Png(png.into_inner()),
+    }]);
+    let (_, added) = a
+        .event("the add", |ev| match ev {
+            Event::Http { tag, result } if tag == "admin:emoji-add" => Some(result.is_ok()),
+            _ => None,
+        })
+        .await;
+    assert!(added, "the server took it");
+    b.until("emoji_changed", |m| m.find_emoji("sambruh").is_some())
+        .await;
+    let version = b.model.find_emoji("sambruh").unwrap().version.clone();
+
+    // The list route answers the same, and the picture comes.
+    b.run(vec![Cmd::Http {
+        tag: EMOJI_LIST.into(),
+        method: reqwest::Method::GET,
+        path: "/api/emoji".into(),
+        body: None,
+    }]);
+    let (_, list) = b
+        .event("the list", |ev| match ev {
+            Event::Http {
+                tag,
+                result: Ok(Json(v)),
+            } if tag == EMOJI_LIST => Some(v.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(list["emoji"][0]["name"], "sambruh");
+    b.run(vec![Cmd::FetchEmoji {
+        name: "sambruh".into(),
+        version,
+    }]);
+    let (_, size) = b
+        .event("the picture", |ev| match ev {
+            Event::EmojiPicture { picture, .. } => {
+                Some(picture.as_ref().map(|p| (p.width, p.height)))
+            }
+            _ => None,
+        })
+        .await;
+    assert_eq!(size, Some((64, 64)));
+
+    // Ann's message and her :sambruh: reaction reach Bob.
+    let g = a.room("general");
+    send(&mut a, "count me in :sambruh:").await;
+    a.until("her message", |m| {
+        m.chat.rooms[&g]
+            .messages
+            .iter()
+            .any(|x| x.body == "count me in :sambruh:")
+    })
+    .await;
+    let id = find(&a, g, "count me in :sambruh:").unwrap().id;
+    let cmds = a.model.react(id, ":sambruh:");
+    a.run(cmds);
+    b.until("the reaction", |m| {
+        m.chat.rooms.get(&g).is_some_and(|l| {
+            l.messages
+                .iter()
+                .any(|x| x.id == id && x.reactions.iter().any(|r| r.emoji == ":sambruh:"))
+        })
+    })
+    .await;
+}

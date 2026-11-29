@@ -1811,7 +1811,7 @@ fn device_lists_keep_only_real_devices_once() {
     );
 }
 
-/// Admin is in the account menu for staff only; a moderator gets Invites and Members, the owner every section, and
+/// Admin is in the account menu for staff only; a moderator gets Invites, Members and Emoji, the owner every section, and
 /// a moderator sent to an owner page is told so.
 #[gpui::test]
 fn admin_opens_by_role(cx: &mut TestAppContext) {
@@ -1822,9 +1822,9 @@ fn admin_opens_by_role(cx: &mut TestAppContext) {
     assert!(sections_for(Role::Member).is_empty());
     assert_eq!(
         sections_for(Role::Moderator),
-        [Section::Invites, Section::Members]
+        [Section::Invites, Section::Members, Section::Emoji]
     );
-    assert_eq!(sections_for(Role::Owner).len(), 5);
+    assert_eq!(sections_for(Role::Owner).len(), 6);
 
     let (view, cx, mut rx) = open(cx);
     signed_in(&view, cx);
@@ -2310,7 +2310,7 @@ fn the_switcher_opens_settings_and_admin_sections(cx: &mut TestAppContext) {
         .into_iter()
         .filter(|l| l.starts_with("Admin: "))
         .collect();
-    assert_eq!(admin, ["Admin: Invites", "Admin: Members"]);
+    assert_eq!(admin, ["Admin: Emoji", "Admin: Invites", "Admin: Members"]);
     cx.simulate_keystrokes("escape");
 
     as_role(&view, cx, Role::Owner);
@@ -2870,5 +2870,174 @@ fn a_press_ends_a_file_drag_that_never_ended(cx: &mut TestAppContext) {
     assert!(!cx.update(|_, app| app.has_active_drag()));
     view.read_with(cx, |v, _| {
         assert!(v.model.pins.is_some(), "the click went through")
+    });
+}
+
+/// Custom emoji (feature `custom_emoji`): the list loads after a hello that has the feature, each picture is fetched,
+/// `:name:` draws the picture in a message and a reaction pill, the composer picker's Ours tab puts it in the text,
+/// and once the emoji is deleted the name shows as text.
+#[gpui::test]
+fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    signed_in(&view, cx);
+    drain(&mut rx);
+    // A server before 3.0 has no Ours tab.
+    click(cx, "emoji-button");
+    assert!(cx.debug_bounds("emoji-picker").is_some());
+    assert!(cx.debug_bounds("emoji-tab-Ours").is_none());
+    assert!(cx.debug_bounds("emoji-tab-People").is_some());
+    view.update_in(cx, |v, _, cx| {
+        v.tl.emoji = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    let hello: ServerMsg = serde_json::from_value(json!({ "type": "hello", "me": me(),
+        "users": [user("a", "Ann"), user("b", "Bob")],
+        "rooms": [{ "kind": "room", "id": 1, "name": "general", "position": 1, "restricted": false, "members": [],
+                    "archived": false }],
+        "voice": [], "unread": [], "protocol": 3, "features": ["custom_emoji"] }))
+    .unwrap();
+    apply(&view, cx, Event::Server(Box::new(hello)));
+    let cmds = drain(&mut rx);
+    assert!(
+        cmds.iter().any(|c| matches!(c, Cmd::Http { tag, path, .. } if tag == "emoji:list" && path == "/api/emoji")),
+        "{cmds:?}"
+    );
+    let list = json!({ "emoji": [{ "name": "sambruh", "version": "v1", "added_by": "b", "created_at": 1 }],
+        "adders": "members", "max": 200 });
+    apply(
+        &view,
+        cx,
+        Event::Http {
+            tag: "emoji:list".into(),
+            result: Ok(crate::net::Json(list)),
+        },
+    );
+    let cmds = drain(&mut rx);
+    assert!(
+        cmds.iter().any(|c| matches!(c, Cmd::FetchEmoji { name, version } if name == "sambruh" && version == "v1")),
+        "{cmds:?}"
+    );
+    apply(
+        &view,
+        cx,
+        Event::EmojiPicture {
+            name: "sambruh".into(),
+            version: "v1".into(),
+            picture: Some(crate::files::Picture {
+                width: 2,
+                height: 2,
+                bgra: vec![255; 16],
+                delays: vec![],
+            }),
+        },
+    );
+    let mut m = msg(30, "b", "count me in :sambruh:");
+    m["reactions"] = json!([{ "emoji": ":sambruh:", "user_ids": ["a"] }, { "emoji": ":gone:", "user_ids": ["b"] }]);
+    let page: MessagePage = serde_json::from_value(
+        json!({ "messages": [m], "more_before": false, "more_after": false }),
+    )
+    .unwrap();
+    apply(&view, cx, Event::Latest { room: 1, page });
+    let drawn = |cx: &mut VisualTestContext| {
+        (0..6).any(|n| {
+            cx.debug_bounds(tagged(format!("md-emoji-30-{n}")))
+                .is_some()
+        })
+    };
+    assert!(drawn(cx), "the picture sits in the line");
+    assert!(cx.debug_bounds("reaction-30-0").is_some());
+
+    // The reaction picker lists it.
+    click(cx, "react-30");
+    assert!(cx.debug_bounds("picker-ours-30").is_some());
+    click(cx, "pick-30-sambruh");
+    let cmds = drain(&mut rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, Cmd::React { id: 30, on: false, emoji } if emoji == ":sambruh:")),
+        "{cmds:?}"
+    );
+
+    // Ours comes first in the composer's picker; a pick goes into the text.
+    focus_composer(&view, cx);
+    cx.simulate_input("count me in");
+    click(cx, "emoji-button");
+    assert!(cx.debug_bounds("emoji-tab-Ours").is_some());
+    assert!(cx.debug_bounds("emoji-add").is_some(), "members may add");
+    click(cx, "emoji-cell-0");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.composer.read(cx).value(), "count me in :sambruh:");
+        assert!(!v.tl.emoji, "a pick closes it");
+    });
+
+    // Deleted: the name shows as text again.
+    apply(
+        &view,
+        cx,
+        Event::Server(Box::new(ServerMsg::EmojiChanged { emoji: vec![] })),
+    );
+    // (`debug_bounds` keeps what earlier frames drew, so the check is on what the row is drawn from.)
+    view.read_with(cx, |v, cx| {
+        let pics = super::chat::emoji_pictures(cx);
+        assert!(pics.is_empty(), "the picture is let go");
+        let m = v.model.find(30).unwrap();
+        assert_eq!(
+            super::chat::emoji_shown(m, &pics),
+            0,
+            "the row is drawn again, with the name"
+        );
+    });
+}
+
+/// Admin > Emoji lists the group's emoji with who added each, and Delete asks first, then sends the DELETE.
+#[gpui::test]
+fn admin_emoji_lists_and_deletes(cx: &mut TestAppContext) {
+    use super::admin::Section;
+    use super::settings::At;
+    use vesper_protocol::{CustomEmoji, EmojiAdders, EmojiList, Feature, Role};
+
+    let (view, cx, mut rx) = open(cx);
+    signed_in(&view, cx);
+    view.update_in(cx, |v, window, cx| {
+        let id = v.model.state.my_id().to_string();
+        v.model.state.users.get_mut(&id).unwrap().role = Role::Moderator;
+        v.model.features = [Feature::CustomEmoji].into_iter().collect();
+        v.model.emoji_loaded(EmojiList {
+            emoji: vec![CustomEmoji {
+                name: "sambruh".into(),
+                version: "v1".into(),
+                added_by: "b".into(),
+                created_at: 1,
+            }],
+            adders: EmojiAdders::Members,
+            max: 200,
+        });
+        v.open_page(At::Admin(Section::Emoji), window, cx);
+    });
+    cx.run_until_parked();
+    drain(&mut rx);
+    assert!(cx.debug_bounds("emoji-pick").is_some(), "Add emoji");
+    click(cx, "emoji-delete-sambruh");
+    assert!(drain(&mut rx).is_empty(), "asks first");
+    click(cx, "ask-confirm");
+    let sent = drain(&mut rx);
+    assert!(
+        matches!(sent.as_slice(), [Cmd::Http { tag, method, path, .. }]
+            if tag == "admin:emoji-delete:sambruh" && *method == reqwest::Method::DELETE && path == "/api/emoji/sambruh"),
+        "{sent:?}"
+    );
+    apply(
+        &view,
+        cx,
+        Event::Http {
+            tag: "admin:emoji-delete:sambruh".into(),
+            result: Ok(crate::net::Json(serde_json::Value::Null)),
+        },
+    );
+    view.read_with(cx, |v, _| {
+        assert!(v.model.emoji.is_empty());
+        assert!(v.page.admin.ask.is_none(), "the dialog closes");
     });
 }

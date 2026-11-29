@@ -379,6 +379,8 @@ pub fn run() {
 pub struct Vesper {
     pub model: Model,
     cmds: UnboundedSender<Cmd>,
+    /// How the last custom emoji add went (`admin::pick_emoji_file`): shown in the picker foot and on Admin > Emoji.
+    emoji_note: String,
     server: Entity<InputState>,
     username: Entity<InputState>,
     /// Create your account's display name (a `vesper://invite` link).
@@ -639,6 +641,7 @@ impl Vesper {
             watched_toggles: Default::default(),
             os: None,
             badge: 0,
+            emoji_note: String::new(),
             save_later: None,
             ptt_note: None,
             share: Default::default(),
@@ -776,6 +779,20 @@ impl Vesper {
                     let _ = window.drop_image(i);
                 }
             }
+            Event::EmojiPicture {
+                name,
+                version,
+                picture,
+            } => {
+                let image = picture.clone().and_then(chat::render_image);
+                let unused = cx
+                    .default_global::<c::EmojiPictures>()
+                    .0
+                    .loaded(name, version, image);
+                if let Some(i) = unused {
+                    let _ = window.drop_image(i);
+                }
+            }
             Event::Downloaded { path, open: true } if main => chat::open_file(path, cx),
             Event::Latest { room, .. } => drop(self.tl.loaded.insert(*room)),
             Event::Searched { seq, page } => self.searched(*seq, page.clone(), cx),
@@ -875,7 +892,23 @@ impl Vesper {
     }
 
     /// Profile pictures follow the users: a new or changed one is fetched, an old one let go.
-    fn sync_pictures(&mut self, window: &mut Window, cx: &mut App) {
+    pub(super) fn sync_pictures(&mut self, window: &mut Window, cx: &mut App) {
+        // Custom emoji follow the list the same way.
+        let (fetch, gone) = cx.default_global::<c::EmojiPictures>().0.sync(
+            self.model
+                .emoji
+                .iter()
+                .map(|e| (e.name.as_str(), Some(e.version.as_str()))),
+        );
+        for i in gone {
+            let _ = window.drop_image(i);
+        }
+        self.run(
+            fetch
+                .into_iter()
+                .map(|(name, version)| Cmd::FetchEmoji { name, version })
+                .collect(),
+        );
         // Before the first hello there are no users: the pictures read from disk wait for them (`Pictures::loaded`).
         if self.model.state.users.is_empty() {
             return;
@@ -956,6 +989,7 @@ impl Vesper {
         let cmds = self.model.set_mic_open(false);
         self.run(cmds);
         self.page = Default::default();
+        self.emoji_note.clear();
         self.side = sidebar::Side::default();
         self.banner = Default::default();
         self.person = None;
@@ -970,6 +1004,9 @@ impl Vesper {
         self.image_order.clear();
         self.image_sizes.clear();
         for i in cx.default_global::<c::Pictures>().clear() {
+            let _ = window.drop_image(i);
+        }
+        for i in cx.default_global::<c::EmojiPictures>().0.clear() {
             let _ = window.drop_image(i);
         }
         self.composer
@@ -1064,9 +1101,10 @@ impl Vesper {
             || self.tl.menu.is_some()
             || m.picking.is_some()
             || self.tl.help
+            || self.tl.emoji
         {
             self.side.account_open = false;
-            (self.tl.menu, m.picking, self.tl.help) = (None, None, false);
+            (self.tl.menu, m.picking, self.tl.help, self.tl.emoji) = (None, None, false, false);
         } else if m.pins.is_some() {
             m.pins = None;
         } else if let Some(room) = self.model.rings.first().map(|r| r.0) {
@@ -1226,6 +1264,7 @@ impl Vesper {
             new_after.map(|at| (at, m.state.my_id())),
         );
         let images = &self.images;
+        let emoji = chat::emoji_pictures(cx);
         let more_before = m.log().is_some_and(|l| l.more_before);
         let last = msgs.len().saturating_sub(1);
         let rows: Vec<(i64, RowKey)> = msgs
@@ -1237,7 +1276,8 @@ impl Vesper {
                     .attachments
                     .iter()
                     .filter(|a| !matches!(images.get(&a.id), None | Some(chat::Img::Loading)))
-                    .count();
+                    .count()
+                    + chat::emoji_shown(x, &emoji);
                 let open = [m.editing, m.confirm_delete, m.picking].map(|v| v == Some(x.id));
                 let edge = [i == 0 && more_before, i == 0, i == last];
                 (
@@ -1368,7 +1408,7 @@ fn until_midnight(now: chrono::DateTime<chrono::Local>) -> std::time::Duration {
 }
 
 /// What a row's height depends on: `updated_at`, (heads a group, starts a day, has the New row), (editing,
-/// confirming a delete, picking a reaction), (has Load older, is first, is last), pictures loaded.
+/// confirming a delete, picking a reaction), (has Load older, is first, is last), pictures and custom emoji loaded.
 type RowKey = (i64, [bool; 3], [bool; 3], [bool; 3], usize);
 
 /// The list splices that turn rows `old` into `new` (each `(id, look)`, ids ascending): rows put in front (an older

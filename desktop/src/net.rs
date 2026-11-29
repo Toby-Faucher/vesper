@@ -99,6 +99,17 @@ pub enum Cmd {
         user_id: String,
         version: String,
     },
+    /// `GET /api/emoji/{name}?v={version}`: a custom emoji's picture (feature `custom_emoji`).
+    FetchEmoji {
+        name: String,
+        version: String,
+    },
+    /// `PUT /api/emoji/{name}` with this picture (`admin::emoji_picture`); the answer is `Event::Http` with
+    /// `admin:emoji-add`.
+    PutEmoji {
+        name: String,
+        picture: Png,
+    },
     /// `GET /api/search`; the answer comes back with `seq`.
     Search {
         seq: u64,
@@ -256,6 +267,11 @@ pub enum Event {
         picture: Option<Picture>,
     },
     /// `None` when it did not load or decode.
+    EmojiPicture {
+        name: String,
+        version: String,
+        picture: Option<Picture>,
+    },
     Avatar {
         user_id: String,
         version: String,
@@ -758,6 +774,36 @@ impl Api {
             .join("/api/me/avatar")
             .map_err(|_| Fail::NotVesper)?;
         Self::answer(self.http.put(url).body(picture)).await
+    }
+
+    /// `PUT /api/emoji/{name}`: the raw picture; the answer is the new `CustomEmoji`.
+    pub async fn put_emoji(&self, name: &str, picture: Vec<u8>) -> Result<Value, Fail> {
+        if !vesper_protocol::valid_emoji_name(name) {
+            return Err(Fail::NotVesper);
+        }
+        let url = self
+            .base
+            .join(&format!("/api/emoji/{name}"))
+            .map_err(|_| Fail::NotVesper)?;
+        Self::answer(self.http.put(url).body(picture)).await
+    }
+
+    /// A custom emoji's picture, at most the server's 256 KiB. The name must be a valid one.
+    pub async fn emoji(&self, name: &str, version: &str) -> Result<Vec<u8>, Fail> {
+        if !vesper_protocol::valid_emoji_name(name) {
+            return Err(Fail::NotVesper);
+        }
+        let mut res = self
+            .get_ok(&format!("/api/emoji/{name}"), &[("v", version)])
+            .await?;
+        let mut bytes = vec![];
+        while let Some(chunk) = res.chunk().await.map_err(|_| Fail::Network)? {
+            if bytes.len() + chunk.len() > vesper_protocol::EMOJI_MAX_BYTES {
+                return Err(TOO_LARGE);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
     }
 
     /// A profile picture, at most the server's 512 KiB. The id must be the server's 32 hex.
@@ -1512,6 +1558,28 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
             let r = api.download(&id, IMAGE_MAX).await;
             let (res, picture) = decoded(r, Some(files::FULL)).await;
             (res, Event::Full { id, picture })
+        }
+        Cmd::FetchEmoji { name, version } => {
+            let r = api.emoji(&name, &version).await;
+            let (res, picture) = decoded(r, None).await;
+            let ev = Event::EmojiPicture {
+                name,
+                version,
+                picture,
+            };
+            (res, ev)
+        }
+        Cmd::PutEmoji { name, picture } => {
+            let r = api.put_emoji(&name, picture.0).await;
+            let res = r.as_ref().map(|_| ()).map_err(|f| *f);
+            let tag = "admin:emoji-add".into();
+            (
+                res,
+                Event::Http {
+                    tag,
+                    result: r.map(Json),
+                },
+            )
         }
         Cmd::FetchAvatar { user_id, version } => {
             let r = api.cached_avatar(&user_id, &version).await;

@@ -2,14 +2,17 @@
 //! is one `StyledText` built from text runs (so inline code can be monospace), each block its own element. Text is only
 //! ever drawn as text. Links open in the system browser; the parser lets only http and https through.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, ElementId, FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, RenderOnce, StatefulInteractiveElement, StrikethroughStyle, Styled, TextRun,
-    UnderlineStyle, Window, div, font, px, transparent_black,
+    AnyElement, App, ElementId, FontStyle, FontWeight, Hsla, ImageSource, InteractiveElement,
+    IntoElement, ObjectFit, ParentElement, RenderImage, RenderOnce, StatefulInteractiveElement,
+    StrikethroughStyle, Styled, StyledImage, TextRun, UnderlineStyle, Window, div, font, img, px,
+    transparent_black,
 };
 
 use super::c::mix;
@@ -43,7 +46,12 @@ pub struct Ctx {
     pub copied: Option<usize>,
     /// A code block's Copy: its number and its text.
     pub on_copy: OnCopy,
+    /// The custom emoji pictures loaded so far, by name (`c::EmojiPictures`).
+    pub emoji: HashMap<String, Arc<RenderImage>>,
 }
+
+/// A custom emoji in a line: 20 px, the web's 1.4em of the 15 px chat text.
+pub const EMOJI_PX: f32 = 20.;
 
 /// How a run of text looks.
 #[derive(Clone, Copy, PartialEq)]
@@ -163,6 +171,8 @@ fn flat(nodes: &[Md], look: Look, f: &mut Flat, c: &Ctx) {
                     },
                 );
             }
+            // A custom emoji whose picture is not here (deleted, loading, or nested in a style): its name.
+            Md::Emoji(name) => drop(f.push(&format!(":{name}:"), look)),
             // Blocks never sit in an inline run.
             _ => {}
         }
@@ -213,8 +223,55 @@ fn base(color: impl Into<Hsla>) -> Look {
     }
 }
 
-/// One run of inline nodes as text, its links clickable.
+/// A run of inline nodes cut at each top-level custom emoji whose picture is loaded: texts (`Ok`) and pictures
+/// (`Err`), in order. A text run cannot hold an image, so a picture sits between the texts around it.
+fn split<'a>(nodes: &'a [Md], c: &Ctx) -> Vec<Result<&'a [Md], Arc<RenderImage>>> {
+    let mut out = vec![];
+    let mut start = 0;
+    for (i, x) in nodes.iter().enumerate() {
+        let Md::Emoji(name) = x else { continue };
+        let Some(image) = c.emoji.get(name) else {
+            continue;
+        };
+        if start < i {
+            out.push(Ok(&nodes[start..i]));
+        }
+        out.push(Err(image.clone()));
+        start = i + 1;
+    }
+    if start < nodes.len() || out.is_empty() {
+        out.push(Ok(&nodes[start..]));
+    }
+    out
+}
+
+/// One run of inline nodes, its links clickable. With custom emoji in it, its texts and pictures in a row that wraps.
 fn paragraph(nodes: &[Md], color: Hsla, c: &Ctx, n: &mut usize) -> AnyElement {
+    let parts = split(nodes, c);
+    if let [Ok(run)] = parts.as_slice() {
+        return text_run(run, color, c, n);
+    }
+    let mut row = div().flex().flex_wrap().items_center();
+    for p in parts {
+        row = match p {
+            Ok(run) => row.child(text_run(run, color, c, n)),
+            Err(image) => row.child(emoji_img(image, EMOJI_PX)),
+        };
+    }
+    let name = format!("md-emoji-{}-{n}", c.id);
+    row.debug_selector(move || name).into_any_element()
+}
+
+/// A custom emoji's picture in a `size` square, kept whole.
+pub fn emoji_img(image: Arc<RenderImage>, size: f32) -> gpui::Img {
+    img(ImageSource::Render(image))
+        .flex_none()
+        .size(px(size))
+        .object_fit(ObjectFit::Contain)
+}
+
+/// One run of inline nodes as text, its links clickable.
+fn text_run(nodes: &[Md], color: Hsla, c: &Ctx, n: &mut usize) -> AnyElement {
     let mut f = Flat::default();
     flat(nodes, base(color), &mut f, c);
     *n += 1;
@@ -447,6 +504,7 @@ fn is_inline(node: &Md) -> bool {
             | Md::Code(_)
             | Md::Link(_)
             | Md::Mention(_)
+            | Md::Emoji(_)
     )
 }
 
@@ -507,10 +565,13 @@ pub fn texts(nodes: &[Md], c: &Ctx) -> Vec<(u32, String)> {
                 }
                 Err(other) => std::slice::from_ref(other),
             };
-            let mut f = Flat::default();
-            flat(run, base(c.t.fg), &mut f, c);
-            *n += 1;
-            out.push((key(c, *n).2, f.text));
+            for part in split(run, c) {
+                let Ok(run) = part else { continue };
+                let mut f = Flat::default();
+                flat(run, base(c.t.fg), &mut f, c);
+                *n += 1;
+                out.push((key(c, *n).2, f.text));
+            }
         }
     }
     let mut out = vec![];
