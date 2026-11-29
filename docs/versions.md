@@ -1,11 +1,11 @@
 # Versions and releases
 
-Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, the web app and the wire protocol ship together.
+Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, the web app and the desktop app ship together. From v3.0.0 the wire has its own number too, the protocol (`vesper_protocol::PROTOCOL`, [ADR 0017](decisions/0017-protocol-contract.md)): the server serves its own protocol and the one before it, so a desktop app that missed one major update keeps working.
 
 | Part | Meaning |
 |---|---|
-| MAJOR | A change that breaks people or data: a database migration an older image cannot read, a changed wire message, a removed setting. Needs a backup and a note on how to roll back. |
-| MINOR | New features and visible changes. Migrations must only add things. |
+| MAJOR | A change that breaks people or data: a database migration an older image cannot read, a changed or removed wire message, a removed setting. Needs a backup and a note on how to roll back. A changed or removed message also raises `PROTOCOL` by one and freezes the old shape in `vesper-protocol/src/compat.rs` for one more major release. |
+| MINOR | New features and visible changes. Migrations must only add things. New wire messages go behind a `Feature` or are fields an older client may ignore; `PROTOCOL` stays. |
 | PATCH | Bug fixes, docs, dependency bumps and internal cleanups (refactors, lints). A patch can be large inside the code, as long as nothing changes for people: no migration, no changed wire message, no removed setting. |
 
 ## Where we are
