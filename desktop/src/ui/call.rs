@@ -384,8 +384,12 @@ impl Vesper {
                             .min_w_0()
                             .items_center()
                             .gap(px(8.))
+                            // flex_1: without it GPUI sizes the cut-off name to nothing, and the timer sat
+                            // alone on the line, too high.
                             .child(
                                 div()
+                                    .debug_selector(|| "call-room".into())
+                                    .flex_1()
                                     .min_w_0()
                                     .ellipsis()
                                     .text_step(TEXT_SM)
