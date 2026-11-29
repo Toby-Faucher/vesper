@@ -11,6 +11,7 @@ let reduce = false;
 const TOKENS: Record<string, string> = {
   '--dur-1': '100ms', '--dur-2': '160ms', '--dur-3': '220ms', '--dur-out': '120ms', '--dur-calm': '80ms',
   '--ease-out': 'cubic-bezier(0.2, 0, 0, 1)', '--ease-in': 'cubic-bezier(0.4, 0, 1, 1)', '--ease-pop': 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+  '--ease-glide': 'cubic-bezier(0.3, 1.25, 0.5, 1)',
 };
 let now = 10_000;
 
@@ -189,7 +190,7 @@ it('ghost_skips_a_layer_that_is_not_shown', () => {
   expect(animate).not.toHaveBeenCalled();
 });
 
-const row = (top: number, parent: unknown) => ({ offsetParent: parent, offsetTop: top, offsetLeft: 8, offsetWidth: 232, offsetHeight: 28, style: { backgroundColor: '' } }) as unknown as HTMLElement;
+const row = (top: number, parent: unknown) => ({ offsetParent: parent, offsetTop: top, offsetLeft: 8, offsetWidth: 232, offsetHeight: 28, style: { backgroundColor: '' }, dataset: {}, querySelector: () => null }) as unknown as HTMLElement;
 
 it('glide_slides_a_fill_from_the_old_row_to_the_new_one_then_gives_the_row_its_own_back', async () => {
   const finish = held();
@@ -199,15 +200,29 @@ it('glide_slides_a_fill_from_the_old_row_to_the_new_one_then_gives_the_row_its_o
   const g = nav.children[0] as Box;
   expect(g.style).toMatchObject({ position: 'absolute', zIndex: '-1', top: '100px', height: '28px', backgroundColor: 'var(--bg-selected)' });
   expect(to.style.backgroundColor).toBe('transparent');
-  expect(animate).toHaveBeenCalledWith(g, expect.objectContaining({ transform: ['translateY(-60px)', 'translateY(0)'] }));
+  // the pill: --dur-3 with a little overshoot on arrival
+  expect(animate).toHaveBeenCalledWith(g, expect.objectContaining({ transform: ['translateY(-60px)', 'translateY(0)'], duration: 220, ease: TOKENS['--ease-glide'] }));
   await finish();
   expect(g.removed).toBe(true);
   expect(to.style.backgroundColor).toBe('');
 });
 
+it('glide_carries_the_rows_marker_on_the_fill_and_hides_the_rows_own_until_it_lands', async () => {
+  const finish = held();
+  const nav = box();
+  const mark = { cloneNode: () => 'mark copy' };
+  const [from, to] = [row(40, nav), Object.assign(row(100, nav), { querySelector: (q: string) => (q === ':scope > .mark' ? mark : null) })];
+  glide(from, to);
+  const g = nav.children[0] as Box;
+  expect(g.children).toEqual(['mark copy']);
+  expect(to.dataset.gliding).toBe('');
+  await finish();
+  expect(to.dataset.gliding).toBeUndefined();
+});
+
 it('glide_sideways_moves_and_stretches_from_the_old_option', () => {
   const seg = box();
-  const opt = (left: number, width: number) => ({ offsetParent: seg, offsetTop: 2, offsetLeft: left, offsetWidth: width, offsetHeight: 24, style: { backgroundColor: '' } }) as unknown as HTMLElement;
+  const opt = (left: number, width: number) => ({ offsetParent: seg, offsetTop: 2, offsetLeft: left, offsetWidth: width, offsetHeight: 24, style: { backgroundColor: '' }, dataset: {}, querySelector: () => null }) as unknown as HTMLElement;
   glide(opt(2, 80), opt(82, 64));
   expect(animate).toHaveBeenCalledWith(seg.children[0], expect.objectContaining({ transform: ['translate(-80px, 0px) scaleX(1.25)', 'translate(0, 0) scaleX(1)'] }));
   expect((seg.children[0] as Box).style.transformOrigin).toBe('0 0');

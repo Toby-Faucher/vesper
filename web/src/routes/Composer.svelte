@@ -1,17 +1,24 @@
 <script lang="ts">
-  // The message box at the bottom of a room: an auto-growing textarea (Enter sends, Shift+Enter adds a line, Up in an
+  // The message box at the bottom of a room: an auto-growing text box (Enter sends, Shift+Enter adds a line, Up in an
   // empty box edits your last message), the reply bar, attachments, the @ mention list and the formatting help. One
   // 16 px line above the box holds, in order: the offline line, a send error, the too-long line, or who is typing, so
   // nothing moves when one appears. Drafts live in chat.drafts by room, in memory only. Names are untrusted: text nodes.
-  // Live preview: the textarea's own text is transparent (only while the layer matches, see `live`) and a mirror layer under it draws the same characters, styled by
-  // decorate() (markers dimmed, content styled). The textarea stays the real control, so IME, undo, paste, the caret and
-  // selection are the browser's. The layer may only change colour, background and decoration, never glyph widths.
-  import { tick, untrack } from 'svelte';
+  // The box is a contenteditable that holds only text, line breaks and one <img> per custom emoji (lib/ui/editbox.ts):
+  // the draft is read back from it with `:name:` for each picture, so copies, drafts and the sent message keep the text.
+  // A typed or pasted `:name:` of a known emoji becomes its picture by execCommand, so undo and redo take it back. Every
+  // other edit is the browser's (caret, selection, IME, spelling); beforeinput turns away the formatting a rich box
+  // would take (Ctrl+B, pasted HTML), and a box that holds anything else anyway is rewritten from its text.
+  // Live preview: the box's own text is transparent (only while the layer matches, see `live`) and a mirror layer under
+  // it draws the same characters, styled by decorate() (markers dimmed, content styled), with a blank of the picture's
+  // size where the box has one. The layer may only change colour, background and decoration, never glyph widths.
+  import { untrack } from 'svelte';
   import { motion } from '../lib/ui/motion';
   import { ApiFailure, errorText } from '../lib/api';
   import { chat, lastOwn, send, typers } from '../lib/chat.svelte';
   import type { Message } from '../lib/gen/Message';
+  import { emoji, emojiUrl, findEmoji } from '../lib/emoji.svelte';
   import { decorate, parse } from '../lib/markdown';
+  import { boxParts, isFlat, layerRuns, picName, pointAt, readBox, toConvert, type BoxNode } from '../lib/ui/editbox';
   import { session } from '../lib/session.svelte';
   import { findRoom } from '../lib/state';
   import * as I from '../lib/ui/icons';
@@ -39,7 +46,7 @@
     'audio/wav', 'audio/x-wav', 'audio/flac', 'audio/webm', 'video/mp4', 'video/quicktime', 'video/webm'];
   const uid = $props.id();
 
-  let el = $state<HTMLTextAreaElement>();
+  let el = $state<HTMLDivElement>();
   let mirror = $state<HTMLDivElement>();
   let helpEl = $state<HTMLButtonElement | null>(null);
   let help = $state({ mounted: false, open: false });
@@ -60,19 +67,21 @@
   const room = $derived(findRoom(session.state, roomId));
   const draft = $derived(chat.drafts[roomId] ?? '');
   const name = (id: string) => session.state.users[id]?.display_name ?? 'Someone';
-  // A parse that throws leaves the layer empty, and the check below then keeps the textarea's own text visible.
+  // Where the box has pictures, as text ranges: read from the box at each change, so the layer leaves their room.
+  let pics = $state<{ s: number; e: number }[]>([]);
+  // A parse that throws leaves the layer empty, and the check below then keeps the box's own text visible.
   const runs = $derived.by(() => {
     try {
-      return decorate(draft);
+      return layerRuns(decorate(draft), pics);
     } catch {
       return [];
     }
   });
-  // The textarea's text turns transparent only while the layer is in the page and shows exactly the draft.
+  // The box's text turns transparent only while the layer is in the page and shows exactly the draft (less the pictures).
   let live = $state(false);
   $effect(() => {
-    void runs;
-    live = !!mirror?.isConnected && mirror.textContent === `${draft} `;
+    const want = runs.map((r) => r.v).join('');
+    live = !!mirror?.isConnected && mirror.textContent === `${want} ` && want.length + pics.reduce((n, p) => n + p.e - p.s, 0) === draft.length;
   });
   const count = $derived([...draft.trim().normalize('NFC')].length);
   const over = $derived(count - MAX);
@@ -117,12 +126,22 @@
     if (mention || typingIds.some((id) => !session.state.users[id])) loadUsers().catch(() => {});
   });
 
-  // 1 to 10 lines, then it scrolls.
+  // The box follows the draft when the draft changes elsewhere (a room change, a send, the first load of the emoji):
+  // rewritten from the text, with the caret at the end. Typing reads the box into the draft, so then they match.
+  $effect(() => {
+    const d = draft;
+    void emoji.list;
+    untrack(() => {
+      if (!el) return;
+      // A box that says the draft is left alone while focused (its pictures come as the person types), else when it
+      // already has the pictures the draft would get.
+      if (box().text === d && (document.activeElement === el || boxParts(d, known).filter((p) => p.t === 'pic').length === readPics().length)) return;
+      write(d);
+    });
+  });
+
   $effect(() => {
     void draft;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 10 * 20 + 12)}px`; // 20 px lines plus 12 px padding
     sync();
   });
 
@@ -138,7 +157,173 @@
   });
 
   export function focus() {
-    el?.focus();
+    if (!el) return;
+    el.focus();
+    if (!caret()) select(draft.length); // a box focused from outside starts at the end, as a textarea did
+  }
+
+  // ---- The box (see the top). Offsets are in the draft's text; a picture counts as its `:name:`.
+  const known = (n: string) => !!findEmoji(n);
+  const node = (n: Node) => n as unknown as BoxNode;
+  const box = () => readBox(node(el!));
+  const readPics = () => box().leaves.filter((l) => l.pic).map(({ s, e }) => ({ s, e }));
+
+  /** Rewrites the box from `text`: its undo history starts again. The caret goes to the end when it is focused. */
+  function write(text: string) {
+    if (!el) return;
+    el.replaceChildren(...boxParts(text, known).map((p) => (p.t === 'text' ? document.createTextNode(p.v) : picture(p.name))));
+    pics = readPics();
+    if (document.activeElement === el) select(text.length);
+  }
+
+  function picture(name: string): HTMLImageElement {
+    const img = document.createElement('img');
+    img.src = emojiUrl(findEmoji(name)!);
+    dress(img);
+    return img;
+  }
+  // The alt is the text a reader hears; a picture made by execCommand gets it here too.
+  const dress = (img: HTMLImageElement) => {
+    img.alt = `:${picName(img.getAttribute('src'))}:`;
+    img.draggable = false;
+  };
+
+  /** The selection in the box as text offsets, or null when it is elsewhere. */
+  function caret(): { a: number; b: number } | null {
+    const sel = getSelection();
+    if (!el || !sel?.rangeCount) return null;
+    const r = sel.getRangeAt(0);
+    if (!el.contains(r.startContainer) || !el.contains(r.endContainer)) return null;
+    const at = (n: Node, off: number) => {
+      const pre = document.createRange();
+      pre.selectNodeContents(el!);
+      pre.setEnd(n, off);
+      return readBox(node(pre.cloneContents()), false).text.length;
+    };
+    return { a: at(r.startContainer, r.startOffset), b: at(r.endContainer, r.endOffset) };
+  }
+
+  function select(a: number, b = a) {
+    if (!el) return;
+    const p = pointAt(node(el), a);
+    const q = pointAt(node(el), b);
+    const r = document.createRange();
+    r.setStart(p.node as unknown as Node, p.off);
+    r.setEnd(q.node as unknown as Node, q.off);
+    const sel = getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(r);
+  }
+
+  // The selection when focus left (the emoji picker takes it): an insert goes there.
+  let saved = { a: 0, b: 0 };
+  $effect(() => {
+    const keep = () => {
+      const c = document.activeElement === el ? caret() : null;
+      if (c) saved = c;
+    };
+    document.addEventListener('selectionchange', keep);
+    return () => document.removeEventListener('selectionchange', keep);
+  });
+
+  // Where the edit in hand began, so only the emoji it touched turn into pictures. Null: an edit that came without a
+  // beforeinput (a script's execCommand), which may turn any of them up to the caret.
+  let from: number | null = null;
+  let converting = false;
+
+  /** Turns the known emoji that the edit from `a` to the caret touched into pictures, each by execCommand (undoable). */
+  function convert(a: number) {
+    const c = caret();
+    if (!el || !c || c.a !== c.b) return;
+    const { text, leaves } = box();
+    const spots = toConvert(text, leaves, known, a, c.b);
+    if (!spots.length) return;
+    converting = true;
+    try {
+      for (const t of spots.reverse()) {
+        select(t.s, t.e);
+        document.execCommand('insertImage', false, emojiUrl(findEmoji(t.name)!));
+      }
+      for (const img of el.querySelectorAll('img:not([alt])')) dress(img as HTMLImageElement);
+    } finally {
+      converting = false;
+    }
+    select(c.b);
+    pics = readPics();
+  }
+
+  /** Types `text` over the selection as the browser would (undoable): line breaks as line breaks, never markup. */
+  function insertText(text: string) {
+    const c = caret();
+    from = c?.a ?? 0;
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    if (c && c.a !== c.b && !lines[0]) document.execCommand('delete');
+    lines.forEach((line, i) => {
+      if (i) document.execCommand('insertLineBreak');
+      if (line) document.execCommand('insertText', false, line);
+    });
+  }
+
+  // The edits the box takes. The rest (bold, lists, links, pasted or dropped HTML) would put markup in it.
+  const EDITS = /^(insertText|insertReplacementText|insertLineBreak|insertCompositionText|insertFromComposition|insertTranspose|delete.*|history.*)$/;
+  function onBeforeInput(e: InputEvent) {
+    const t = e.inputType;
+    if (t === 'insertParagraph') {
+      e.preventDefault();
+      document.execCommand('insertLineBreak');
+    } else if (t === 'insertFromDrop') {
+      e.preventDefault();
+      const text = e.dataTransfer?.getData('text/plain');
+      const r = e.getTargetRanges()[0];
+      if (text && r) {
+        const range = document.createRange();
+        range.setStart(r.startContainer, r.startOffset);
+        range.setEnd(r.endContainer, r.endOffset);
+        getSelection()?.removeAllRanges();
+        getSelection()?.addRange(range);
+        insertText(text);
+      }
+    } else if (!EDITS.test(t)) {
+      e.preventDefault();
+    } else {
+      from = caret()?.a ?? null;
+    }
+  }
+
+  function onBoxInput(e: Event) {
+    if (!el || converting) return;
+    const ie = e as InputEvent;
+    const { text } = box();
+    if (!isFlat(node(el))) {
+      // Markup the browser added anyway: the text stays, the markup goes.
+      const c = caret();
+      write(text);
+      if (c) select(c.b);
+    }
+    setDraft(text);
+    pics = readPics();
+    // After this handler: an edit made by execCommand (a paste, a pick) may not run another inside its own input event.
+    const start = from ?? 0;
+    from = null;
+    if (!ie.isComposing && !ie.inputType?.startsWith('history')) queueMicrotask(() => convert(start));
+    onInput();
+  }
+
+  // A copy takes the text, with `:name:` for each picture.
+  function onCopy(e: ClipboardEvent, cut = false) {
+    const sel = getSelection();
+    if (!sel?.rangeCount || sel.isCollapsed) return;
+    e.preventDefault();
+    e.clipboardData?.setData('text/plain', readBox(node(sel.getRangeAt(0).cloneContents()), false).text);
+    if (cut) document.execCommand('delete');
+  }
+
+  // A picture that does not load (a deleted emoji) shows its name again.
+  function onPicError(e: Event) {
+    const img = e.target as HTMLElement;
+    if (img.nodeName !== 'IMG' || !el?.contains(img)) return;
+    img.replaceWith(document.createTextNode(img.getAttribute('alt') ?? ''));
+    pics = readPics();
   }
 
   function setDraft(v: string) {
@@ -171,8 +356,9 @@
   }
 
   function findMention() {
-    if (!el) return;
-    const m = el.selectionStart === el.selectionEnd ? mentionQuery(el.value, el.selectionStart) : null;
+    const c = caret();
+    if (!c) return;
+    const m = c.a === c.b ? mentionQuery(draft, c.a) : null;
     if (m?.start !== mention?.start) active = 0;
     if (m && m.start === dismissed) {
       mention = null;
@@ -182,28 +368,22 @@
     mention = m;
   }
 
-  async function pick(username: string) {
-    if (!mention || !el) return;
-    const caret = el.selectionStart;
-    const ins = `@${username} `;
-    setDraft(draft.slice(0, mention.start) + ins + draft.slice(caret));
-    const at = mention.start + ins.length;
+  function pick(username: string) {
+    const c = caret();
+    if (!mention || !el || !c) return;
+    select(mention.start, c.b);
     mention = null;
-    await tick();
-    el.setSelectionRange(at, at);
-    el.focus();
+    insertText(`@${username} `);
   }
 
-  /** Puts `text` at the caret (over a selection), with a space before it when it would touch a word. */
-  async function insert(text: string) {
+  /** Puts `text` where the selection was (over it), with a space before it when it would touch a word. */
+  function insert(text: string) {
     if (!el) return;
-    const [a, b] = [el.selectionStart, el.selectionEnd];
-    const pad = a > 0 && !/\s/.test(draft[a - 1]) ? ' ' : '';
-    setDraft(draft.slice(0, a) + pad + text + draft.slice(b));
-    const at = a + pad.length + text.length;
-    await tick();
-    el.setSelectionRange(at, at);
     el.focus();
+    const { a, b } = saved;
+    select(a, b);
+    const pad = a > 0 && !/\s/.test(draft[a - 1]) ? ' ' : '';
+    insertText(pad + text);
   }
 
   function onKey(e: KeyboardEvent) {
@@ -258,8 +438,12 @@
   const pastedNames = new Set<string>(); // names given this session, so a sent one is not reused in the same minute
   function onPaste(e: ClipboardEvent) {
     const files = [...(e.clipboardData?.files ?? [])].filter((f) => PASTE_TYPES.includes(f.type));
-    if (!files.length) return;
-    e.preventDefault();
+    e.preventDefault(); // never the HTML: the box takes the plain text, or the files
+    if (!files.length) {
+      const text = e.clipboardData?.getData('text/plain');
+      if (text) insertText(text);
+      return;
+    }
     // Browsers name every pasted clipboard image image.png: give it a distinct name (a file with a real name keeps it).
     const taken = new Set([...pastedNames, ...tray.items.map((i) => i.file.name)]);
     attach(files.map((f) => {
@@ -312,14 +496,16 @@
           onchange={(e) => { attach([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
       </label>
       <div class="field" class:live>
-      <!-- The trailing space keeps a last empty line as tall as the textarea's. -->
-      <div class="mirror" aria-hidden="true" bind:this={mirror}>{#each runs as r}<span class={r.k}>{r.v}</span>{/each}{' '}</div>
-      <textarea bind:this={el} rows="1" aria-label="Message" placeholder="Message {room?.name ?? ''}"
-        aria-autocomplete="list" aria-controls={listOpen ? `${uid}-people` : undefined}
+      <!-- The trailing space keeps a last empty line as tall as the box's. A picture's blank has the picture's size. -->
+      {#if !draft}<div class="ph" aria-hidden="true">Message {room?.name ?? ''}</div>{/if}
+      <div class="mirror" aria-hidden="true" bind:this={mirror}>{#each runs as r}{#if r.pic}<span class="pic {r.k}"></span>{:else}<span class={r.k}>{r.v}</span>{/if}{/each}{' '}</div>
+      <div bind:this={el} class="ed" contenteditable="true" role="textbox" tabindex="0" aria-multiline="true" aria-label="Message"
+        aria-placeholder="Message {room?.name ?? ''}" aria-autocomplete="list" aria-controls={listOpen ? `${uid}-people` : undefined}
         aria-activedescendant={listOpen ? `${uid}-p${active}` : undefined}
-        bind:value={() => draft, setDraft} onkeydown={onKey} oninput={onInput} onpaste={onPaste} onclick={findMention}
+        onkeydown={onKey} onbeforeinput={onBeforeInput} oninput={onBoxInput} onpaste={onPaste} oncopy={(e) => onCopy(e)}
+        oncut={(e) => onCopy(e, true)} onclick={findMention} onerrorcapture={onPicError}
         onkeyup={(e) => (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') && !listOpen && findMention()}
-        onblur={() => (mention = null)} onscroll={sync}></textarea>
+        onblur={() => (mention = null)} onscroll={sync}></div>
       </div>
       {#if count >= COUNT_FROM}
         <span class="count" class:over={over > 0}>{count}/{MAX}</span>
@@ -335,7 +521,7 @@
     {#if listOpen}
       <ul class="people" id="{uid}-people" role="listbox" aria-label="People" in:motion={'pop'} out:motion={'pop'}>
         {#each people as p, i (p.username)}
-          <!-- The textarea keeps focus and the keys (aria-activedescendant); a click picks without taking it. -->
+          <!-- The box keeps focus and the keys (aria-activedescendant); a click picks without taking it. -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <li id="{uid}-p{i}" role="option" aria-selected={i === active} class:on={i === active}
             onpointerdown={(e) => e.preventDefault()} onclick={() => pick(p.username)} onpointermove={() => (active = i)}>
@@ -409,8 +595,8 @@
     transition: border-color var(--dur-1) var(--ease-out);
   }
   .box:hover { border-color: var(--line-strong); }
-  /* The box carries the textarea's focus ring. */
-  .box:has(textarea:focus-visible) { border-color: var(--focus); }
+  /* The box carries the text box's focus ring. */
+  .box:has(.ed:focus-visible) { border-color: var(--focus); }
   .bar {
     display: flex;
     align-items: center;
@@ -425,7 +611,7 @@
   .away { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-bottom: 1px solid var(--line-subtle); color: var(--fg-2); font-size: 12px; line-height: 16px; }
   .row { display: flex; align-items: flex-end; gap: 4px; padding: 4px; }
   .field { position: relative; flex: 1; min-width: 0; }
-  textarea, .mirror {
+  .ed, .mirror {
     padding: 6px 4px;
     font-size: 14px;
     line-height: 20px;
@@ -433,19 +619,25 @@
     overflow-wrap: break-word;
     overflow-y: auto;
   }
-  textarea {
+  /* 1 to 10 lines of 20 px plus 12 px padding, then it scrolls. */
+  .ed {
     position: relative;
     display: block;
     width: 100%;
-    resize: none;
+    min-height: 32px;
+    max-height: calc(10 * 20px + 12px);
     background: transparent;
     color: var(--fg);
+    outline: none;
   }
-  /* Only while the layer matches the draft (live): otherwise the textarea draws its own text and the layer hides. */
-  .live textarea { color: transparent; caret-color: var(--fg); }
-  .live textarea::selection { background: var(--selection); color: transparent; } /* see-through: the layer's text shows */
+  /* A picture takes 20 px, top to bottom of its line, so a line is as tall with one as without. The layer's blank is the same. */
+  .ed :global(img), .mirror .pic { display: inline-block; width: 20px; height: 20px; margin: 0 1px; vertical-align: top; object-fit: contain; }
+  /* Only while the layer matches the draft (live): otherwise the box draws its own text and the layer hides. */
+  .live .ed { color: transparent; caret-color: var(--fg); }
+  .live .ed::selection, .live .ed :global(*::selection) { background: var(--selection); color: transparent; } /* see-through: the layer's text shows */
+  .ph { position: absolute; inset: 0; padding: 6px 4px; overflow: hidden; color: var(--fg-3); font-size: 14px; line-height: 20px; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
   .field:not(.live) .mirror { visibility: hidden; }
-  /* Same box, same scroll range, so the same lines wrap; its scrollbar is hidden under the textarea's. */
+  /* Same box, same scroll range, so the same lines wrap; its scrollbar is hidden under the text box's. */
   .mirror { position: absolute; inset: 0; color: var(--fg); pointer-events: none; scrollbar-color: transparent transparent; }
   .mirror :global(.mk) { color: var(--fg-3); }
   /* Bold by a stroke, not a weight: a heavier face is wider and would pull the text away from the caret. */
@@ -456,13 +648,11 @@
   .mirror :global(.code), .mirror :global(.pre) { border-radius: var(--radius-sm); background: var(--bg-selected); }
   .mirror :global(.q) { color: var(--fg-2); }
   .mirror :global(.link) { text-decoration: underline; text-underline-offset: 2px; }
-  /* Forced colours repaint the textarea's text: then it is the only layer. */
+  /* Forced colours repaint the box's text: then it is the only layer. */
   @media (forced-colors: active) {
     .mirror { display: none; }
-    textarea { color: CanvasText; }
+    .ed { color: CanvasText; }
   }
-  textarea::placeholder { color: var(--fg-3); }
-  textarea:focus-visible { outline: none; } /* drawn on .box above */
   .attach, .send {
     display: inline-flex;
     flex-shrink: 0;

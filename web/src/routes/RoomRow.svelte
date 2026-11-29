@@ -26,7 +26,8 @@
 </script>
 
 <li>
-  <div class="row group flex h-(--row-h) items-center rounded-sm" class:current class:unread={!!u?.unread}>
+  <div class="row group relative flex h-(--row-h) items-center rounded-sm" class:current class:unread={!!u?.unread}>
+    {#if current}<span class="mark" aria-hidden="true"></span>{/if}
     <a href={href({ name: 'room', id: room.id })} aria-current={current ? 'page' : undefined} aria-label={label} title={room.name}
       {@attach intent(() => { prefetchRoom(room.id); import('./Chat.svelte').catch(() => {}); }, { cue: true })} class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2">
       {#if dmUser}<Avatar user={dmUser} size={20} />{/if}
@@ -57,6 +58,10 @@
   .row:not(:hover, .current):has(> a:global([data-intent])) { background: color-mix(in oklab, var(--bg-hover) 50%, transparent); }
   .row.unread { color: var(--fg); font-weight: var(--weight-strong); }
   .row.current { background: var(--bg-selected); color: var(--fg); }
+  /* The selected room's marker: a 3 px amber bar in the sidebar's gutter, left of the fill. It rides on the gliding fill
+     (glide in motion.ts copies it), so the row hides its own until the fill lands. */
+  .mark { position: absolute; left: -6px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+  .row:global([data-gliding]) > .mark { visibility: hidden; }
   /* tertiary on the sidebar and on hover; never on the selected surface (4.26:1), where it steps up to --fg-2 */
   .meta { color: var(--fg-3); }
   .current .meta { color: var(--fg-2); }
