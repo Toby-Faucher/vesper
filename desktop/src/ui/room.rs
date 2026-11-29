@@ -269,6 +269,7 @@ impl Vesper {
     /// What floats over the whole window: the person card, its confirm, the ring prompt.
     fn overlays(&mut self, shell: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let card = self.render_person(window, cx);
+        let board = self.render_board(window, cx);
         let confirm = self.person_confirm(cx);
         let ring = self.render_ring(window, cx);
         let layer = self.render_layer(window, cx);
@@ -277,6 +278,7 @@ impl Vesper {
         shell
             .children(send)
             .children(card)
+            .children(board)
             .children(confirm)
             .children(ring)
             .children(viewer)

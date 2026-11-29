@@ -4,6 +4,7 @@
 pub mod account;
 mod admin;
 mod banner;
+mod board;
 pub mod c;
 mod call;
 mod chat;
@@ -482,6 +483,8 @@ pub struct Vesper {
     bar: call::Bar,
     /// The open person card, the opener a press outside closed it on (and when), and where openers were drawn.
     person: Option<person::Card>,
+    /// The soundboard's board in the call tray.
+    board: board::Board,
     person_closed: Option<(String, Instant)>,
     anchors: person::Anchors,
     /// The connection banner and the ring prompt's motion.
@@ -663,6 +666,7 @@ impl Vesper {
             bar_since: None,
             bar: Default::default(),
             person: None,
+            board: board::Board::default(),
             person_closed: None,
             anchors: Default::default(),
             banner: Default::default(),
@@ -810,6 +814,7 @@ impl Vesper {
         let editing = self.model.editing;
         let cmds = self.model.apply(ev);
         self.run(cmds);
+        self.play_clips();
         self.sync_pictures(window, cx);
         if main && self.model.screen != Screen::Main {
             self.reset_view(window, cx);

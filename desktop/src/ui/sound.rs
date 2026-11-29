@@ -67,8 +67,80 @@ pub fn play_ring(audio: Arc<dyn AudioDevices>, speakers: Option<String>, volume:
         });
 }
 
+/// A soundboard clip (ADR 0018) as 48 kHz mono samples at `gain`: its Ogg Opus file decoded with the call's own Opus
+/// decoder, the pre-skip dropped and the padding cut. `None` for a file that is not one.
+pub fn decode_clip(file: &[u8], gain: f32) -> Option<Vec<f32>> {
+    let clip = vesper_clip::ogg::read(file)?;
+    if clip.channels != 1 {
+        return None;
+    }
+    let mut dec = opus::Decoder::new(RATE, opus::Channels::Mono).ok()?;
+    let mut out = Vec::with_capacity(clip.samples as usize + FRAME * 2);
+    let mut buf = vec![0f32; 5760];
+    for p in &clip.packets {
+        let n = dec.decode_float(p, &mut buf, false).ok()?;
+        out.extend_from_slice(&buf[..n]);
+    }
+    let skip = usize::from(clip.pre_skip).min(out.len());
+    out.drain(..skip);
+    out.truncate(clip.samples as usize);
+    out.iter_mut().for_each(|s| *s *= gain);
+    Some(out)
+}
+
+/// Plays a clip once on `speakers` (none: the default), on a thread of its own, apart from the call's audio and never
+/// through the mic path. A file that does not decode or a device that does not open plays nothing.
+pub fn play_clip(
+    audio: Arc<dyn AudioDevices>,
+    speakers: Option<String>,
+    file: Arc<Vec<u8>>,
+    gain: f32,
+) {
+    let _ = std::thread::Builder::new()
+        .name("vesper-clip".into())
+        .spawn(move || {
+            let Some(samples) = decode_clip(&file, gain) else {
+                return;
+            };
+            let Ok(mut out) = audio.output(speakers.as_deref()) else {
+                return;
+            };
+            for chunk in samples.chunks(FRAME) {
+                out.write(chunk);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        });
+}
+
 #[cfg(test)]
 mod tests {
+    /// A clip as the server writes it decodes back to its length, at the gain asked.
+    #[test]
+    fn a_clip_file_decodes_to_its_samples() {
+        use super::{FRAME, RATE, decode_clip};
+        let tone: Vec<f32> = (0..30_000)
+            .map(|n| 0.3 * (n as f32 * 440. * std::f32::consts::TAU / RATE as f32).sin())
+            .collect();
+        let mut enc =
+            opus::Encoder::new(RATE, opus::Channels::Mono, opus::Application::Audio).unwrap();
+        let skip = enc.get_lookahead().unwrap() as u16;
+        let mut padded = tone.clone();
+        padded.resize((tone.len() + usize::from(skip)).div_ceil(FRAME) * FRAME, 0.);
+        let packets: Vec<Vec<u8>> = padded
+            .chunks(FRAME)
+            .map(|f| enc.encode_vec_float(f, 4000).unwrap())
+            .collect();
+        let file = vesper_clip::ogg::write(&packets, skip, tone.len() as u64);
+        let full = decode_clip(&file, 1.).unwrap();
+        assert_eq!(full.len(), tone.len());
+        let peak = |x: &[f32]| x.iter().fold(0f32, |m, s| m.max(s.abs()));
+        assert!((0.25..0.35).contains(&peak(&full)), "{}", peak(&full));
+        let half = decode_clip(&file, 0.25).unwrap();
+        assert!((peak(&half) - peak(&full) * 0.25).abs() < 0.01);
+        assert_eq!(decode_clip(b"not ogg", 1.), None);
+    }
+
     #[test]
     fn the_ring_is_four_quiet_notes() {
         let r = super::ring();

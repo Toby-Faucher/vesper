@@ -1822,9 +1822,14 @@ fn admin_opens_by_role(cx: &mut TestAppContext) {
     assert!(sections_for(Role::Member).is_empty());
     assert_eq!(
         sections_for(Role::Moderator),
-        [Section::Invites, Section::Members, Section::Emoji]
+        [
+            Section::Invites,
+            Section::Members,
+            Section::Emoji,
+            Section::Sounds
+        ]
     );
-    assert_eq!(sections_for(Role::Owner).len(), 6);
+    assert_eq!(sections_for(Role::Owner).len(), 7);
 
     let (view, cx, mut rx) = open(cx);
     signed_in(&view, cx);
@@ -2306,11 +2311,20 @@ fn the_switcher_opens_settings_and_admin_sections(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
 
     as_role(&view, cx, Role::Moderator);
-    let admin: Vec<String> = labels(&view, cx, "> admin")
+    let mut admin: Vec<String> = labels(&view, cx, "> admin")
         .into_iter()
         .filter(|l| l.starts_with("Admin: "))
         .collect();
-    assert_eq!(admin, ["Admin: Emoji", "Admin: Invites", "Admin: Members"]);
+    admin.sort();
+    assert_eq!(
+        admin,
+        [
+            "Admin: Emoji",
+            "Admin: Invites",
+            "Admin: Members",
+            "Admin: Sounds"
+        ]
+    );
     cx.simulate_keystrokes("escape");
 
     as_role(&view, cx, Role::Owner);
@@ -3040,4 +3054,60 @@ fn admin_emoji_lists_and_deletes(cx: &mut TestAppContext) {
         assert!(v.model.emoji.is_empty());
         assert!(v.page.admin.ask.is_none(), "the dialog closes");
     });
+}
+
+/// The soundboard (ADR 0018): the Sounds button in the call tray opens the board, a clip's click asks the server to play
+/// it, and Alt+1 does the same for the first clip. Nothing plays until the server says so.
+#[gpui::test]
+fn the_board_plays_a_clip_from_the_call_tray(cx: &mut TestAppContext) {
+    use vesper_protocol::{Feature, Sound, SoundList};
+    let (view, cx, mut rx) = open(cx);
+    signed_in(&view, cx);
+    view.update(cx, |v, _| {
+        v.model.features = [Feature::Soundboard].into_iter().collect();
+    });
+    click(cx, "join-voice");
+    let voice = |ev| Event::Voice { call: 1, ev };
+    apply(&view, cx, voice(VoiceEvent::Offer("offer".into())));
+    let joined = ServerMsg::Joined {
+        user_id: "a".into(),
+        answer: "answer".into(),
+        peers: vec![],
+        session: 0,
+        ice_restart: false,
+    };
+    apply(&view, cx, Event::Server(Box::new(joined)));
+    let clip = Sound {
+        id: 7,
+        name: "bruh".into(),
+        duration_ms: 1000,
+        added_by: "b".into(),
+        version: "abc".into(),
+    };
+    let list = SoundList {
+        sounds: vec![clip],
+        can_add: true,
+        can_manage: false,
+        max_ms: 5000,
+        max_bytes: 1 << 19,
+    };
+    apply(&view, cx, Event::SoundList(Ok(list)));
+    drain(&mut rx);
+
+    assert!(cx.debug_bounds("board").is_none(), "closed at first");
+    click(cx, "call-sounds");
+    settle(cx);
+    assert!(cx.debug_bounds("board").is_some(), "the board opens");
+    assert!(cx.debug_bounds("board-add").is_some(), "members may add");
+    click(cx, "clip-7");
+    assert!(matches!(
+        drain(&mut rx).as_slice(),
+        [Cmd::Signal(ClientMsg::PlaySound { sound_id: 7 })]
+    ));
+    view.read_with(cx, |v, _| assert!(v.model.sounds.to_play.is_empty()));
+    cx.simulate_keystrokes("alt-1");
+    assert!(matches!(
+        drain(&mut rx).as_slice(),
+        [Cmd::Signal(ClientMsg::PlaySound { sound_id: 7 })]
+    ));
 }

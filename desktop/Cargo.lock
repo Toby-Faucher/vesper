@@ -10231,6 +10231,7 @@ dependencies = [
  "tract-core",
  "tray-icon",
  "url",
+ "vesper-clip",
  "vesper-dsp",
  "vesper-protocol",
  "vesper-server",

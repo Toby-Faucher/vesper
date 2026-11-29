@@ -45,6 +45,8 @@ tray-icon = { version = "0.26", default-features = false, features = ["ksni"] }
 url = "2"
 vesper-dsp = { version = "2.5.0", path = "../crates/vesper-dsp", features = ["tract"] }
 vesper-protocol = { version = "2.5.0", path = "../crates/vesper-protocol" }
+# Soundboard clips: reads their Ogg Opus file. The server's transcoding (feature `transcode`) stays off.
+vesper-clip = { path = "../crates/vesper-clip" }
 vp8-decoder = "=0.1.1"
 # Sending a screen share: libvpx's VP8 encoder in realtime mode, linked statically from desktop/.libvpx
 # (scripts/build-libvpx.sh, docs/dev.md).
