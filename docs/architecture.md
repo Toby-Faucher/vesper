@@ -583,7 +583,7 @@ On the web (`lib/emoji.svelte.ts`, `lib/emoji-edit.ts`, in the chat chunk) the l
 words (`lib/emoji-sets.ts`, about 480, in the chat chunk). The search matches names and words across tabs, and a single symbol typed
 there can be used as is. Add emoji is in the foot (`AddEmoji.svelte`, which scales the picture to fit 128 px). Hovering or focusing
 either button starts fetching the pictures the picker opens on (`preloadPicker`); the other tabs follow at idle once it is open.
-The desktop reaction picker still lists the group's emoji under the three quick ones. Admin > Emoji (moderators and the owner) lists them with who added each, and deletes.
+The desktop (`desktop/src/ui/chat.rs` `emoji_panel`) draws the same picker for both, reading the sets and the quick six from `emoji-sets.ts` and `emoji-recent.ts` at build time (`desktop/src/emoji_sets.rs`), so the two never drift; its Recent is in the settings file. Admin > Emoji (moderators and the owner) lists them with who added each, and deletes.
 
 Custom emoji (`api_emoji.rs`, store `emoji.rs`, migration `0016_custom_emoji.sql`, feature `custom_emoji`): the same checks as a
 profile picture, plus at most 128 px a side and no animation (a png `acTL` chunk, the webp animation flag, or an `ANIM` or `ANMF`

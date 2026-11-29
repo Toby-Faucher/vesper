@@ -1032,7 +1032,7 @@ fn markdown_reactions_links_and_files(cx: &mut TestAppContext) {
     assert_matches!(
         drain(&mut rx).as_slice(), [Cmd::React { id: 20, on: false, emoji }] if emoji == "\u{1f44d}"
     );
-    // The picker adds another.
+    // The picker adds another: it opens on Recent, the quick six before any pick.
     click(cx, "react-21");
     assert!(cx.debug_bounds("picker-21").is_some());
     click(cx, "pick-21-1");
@@ -1041,10 +1041,13 @@ fn markdown_reactions_links_and_files(cx: &mut TestAppContext) {
         [Cmd::React {
             id: 21,
             on: true,
-            ..
-        }]
+            emoji,
+        }] if emoji == "\u{1f602}"
     );
-    view.read_with(cx, |v, _| assert_eq!(v.model.picking, None));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.model.picking, None);
+        assert_eq!(v.model.settings.recent_emoji, ["\u{1f602}"]);
+    });
 
     // A link opens in the browser.
     let link = cx.debug_bounds("md-21-1").unwrap();
@@ -2958,10 +2961,11 @@ fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContex
     assert!(drawn(cx), "the picture sits in the line");
     assert!(cx.debug_bounds("reaction-30-0").is_some());
 
-    // The reaction picker lists it.
+    // The reaction picker is the composer's in react mode: it opens on Ours, ours first. I gave it, so it comes off.
     click(cx, "react-30");
-    assert!(cx.debug_bounds("picker-ours-30").is_some());
-    click(cx, "pick-30-sambruh");
+    assert!(cx.debug_bounds("picker-30").is_some());
+    assert!(cx.debug_bounds("emoji-tab-Ours").is_some());
+    click(cx, "pick-30-0");
     let cmds = drain(&mut rx);
     assert!(
         cmds.iter()
@@ -3024,6 +3028,99 @@ fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContex
             super::chat::emoji_shown(m, &pics),
             0,
             "the row is drawn again, with the name"
+        );
+    });
+}
+
+fn emoji_search(view: &Entity<Vesper>, cx: &mut VisualTestContext, text: &str) {
+    view.update_in(cx, |v, window, cx| {
+        let q = v.tl.emoji_query.clone().expect("a search field");
+        q.update(cx, |q, cx| q.set_value(text.to_string(), window, cx));
+    });
+    cx.run_until_parked();
+}
+
+/// The emoji picker as on the web (`EmojiPicker.svelte`): Recent and the six tabs of `emoji-sets.ts`, 9 columns in
+/// 352 px, a search over the words, a single symbol typed there used as is, and the same picker for a reaction. Each
+/// pick goes first in Recent.
+#[gpui::test]
+fn the_emoji_picker_has_recent_tabs_search_and_a_typed_symbol(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    chat_room(&view, cx);
+    drain(&mut rx);
+    focus_composer(&view, cx);
+    click(cx, "emoji-button");
+    for tab in [
+        "Recent",
+        "People",
+        "Nature",
+        "Food",
+        "Activities",
+        "Things",
+        "Symbols",
+    ] {
+        let sel = tagged(format!("emoji-tab-{tab}"));
+        assert!(cx.debug_bounds(sel).is_some(), "{tab}");
+    }
+    assert!(
+        cx.debug_bounds("emoji-tab-Ours").is_none(),
+        "not before 3.0"
+    );
+    let frame = cx.debug_bounds("emoji-picker").unwrap();
+    assert_eq!(frame.size.width, gpui::px(362.), "352 px and the popover's");
+    // Recent before any pick: the quick six.
+    assert!(cx.debug_bounds("emoji-cell-5").is_some());
+    assert!(cx.debug_bounds("emoji-cell-6").is_none());
+    // Nine to a row.
+    click(cx, "emoji-tab-People");
+    let cell = |cx: &mut VisualTestContext, i: usize| {
+        cx.debug_bounds(tagged(format!("emoji-cell-{i}"))).unwrap()
+    };
+    let (c0, c8, c9) = (cell(cx, 0), cell(cx, 8), cell(cx, 9));
+    assert_eq!(c8.origin.y, c0.origin.y);
+    assert!(c9.origin.y > c0.origin.y);
+    assert_eq!(c9.origin.x, c0.origin.x);
+
+    // A word finds a standard emoji from any tab.
+    emoji_search(&view, cx, "thumb");
+    click(cx, "emoji-cell-0");
+    assert_eq!(composer_text(&view, cx), "\u{1f44d}");
+    // A single symbol typed is offered first, though no tab has it.
+    click(cx, "emoji-button");
+    emoji_search(&view, cx, "\u{1f9a9}");
+    click(cx, "emoji-cell-0");
+    assert_eq!(composer_text(&view, cx), "\u{1f44d} \u{1f9a9}");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.model.settings.recent_emoji, ["\u{1f9a9}", "\u{1f44d}"]);
+    });
+    // Recent shows the picks, the last first.
+    click(cx, "emoji-button");
+    click(cx, "emoji-tab-Recent");
+    click(cx, "emoji-cell-1");
+    assert!(composer_text(&view, cx).ends_with("\u{1f9a9} \u{1f44d}"));
+
+    // A reaction: the same picker with its search; a pick sends the reaction and goes first in Recent.
+    click(cx, "react-21");
+    view.read_with(cx, |v, _| assert!(!v.tl.emoji, "one picker at a time"));
+    emoji_search(&view, cx, "party");
+    drain(&mut rx); // the composer's typing signal
+    click(cx, "pick-21-0");
+    assert_matches!(
+        drain(&mut rx).as_slice(),
+        [Cmd::React { id: 21, on: true, emoji }] if emoji == "\u{1f973}"
+    );
+    // One I gave already comes off: 👍 on message 20, second in Recent now.
+    click(cx, "react-20");
+    click(cx, "emoji-tab-Recent");
+    click(cx, "pick-20-1");
+    assert_matches!(
+        drain(&mut rx).as_slice(),
+        [Cmd::React { id: 20, on: false, emoji }] if emoji == "\u{1f44d}"
+    );
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            v.model.settings.recent_emoji,
+            ["\u{1f44d}", "\u{1f973}", "\u{1f9a9}"]
         );
     });
 }
