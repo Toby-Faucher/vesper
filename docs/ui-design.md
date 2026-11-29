@@ -11,7 +11,7 @@ Who it is for: a voice room for a few friends on desktop Chrome or Firefox. Dark
 3. **Errors say what happened and what to do.** "Microphone blocked. Allow it in the address bar." Device messages live in one table (`DEVICE_MESSAGES` in `web/src/lib/devices.ts`). Errors use `role="alert"`. Routine status uses `role="status"`.
 4. **Missing data shows a dash and a short reason**, not an error box.
 5. **The call screen is cheap.** No animation or effect that costs CPU while audio runs. Motion only on state changes, and none under `prefers-reduced-motion`.
-6. **Keyboard works.** Every control is reachable with Tab and shows a visible focus ring (`:focus-visible` in `web/src/app.css`). Inputs without a visible label get an `aria-label`.
+6. **Keyboard works.** Every control is reachable with Tab and shows a visible focus ring (`:focus-visible` in `web/src/app.css`). A text field's ring is its border in the focus colour plus the focus line along its foot. Inputs without a visible label get an `aria-label`.
 7. **Copy is plain.** `scripts/check-wording.sh` checks the strings in `web/src`.
 8. **Size is watched.** `web/scripts/size-check.mjs` fails the build when, in gzip, the first load JS passes 70 kB, any lazy chunk 35 kB, all JS 220 kB (raised from 150 on 2026-11-02, from 170 on 2026-11-14 by Toby, and from 200 on 2026-11-29 for the emoji picker: only lazily loaded code adds to it, and the first-load ratchet protects what people wait for), the first load CSS 12 kB or all CSS 24 kB (raised from 20 on 2026-11-14). What loads before the first click is the number that counts, for JS and for CSS. The wasm and the model are not counted.
 
@@ -179,6 +179,14 @@ over the room list, and the rows near it catch it on their edge (a 1 px ring, `-
 moved at most once a frame, and only while the pointer is over the list. It is off while you are in a call (a repaint per
 move is not worth it there), under reduced motion and for touch. Web only: GPUI has no radial gradient or mask, so the desktop keeps
 its plain hover fill.
+
+**The focus line**: a focused text field (`input.control`, `textarea.control`) and the composer get a 2 px accent line
+along their foot that grows out from where you clicked, `--dur-3` ease-out (from the start for keyboard focus). With the
+border in the focus colour it is the field's focus ring, so those fields draw no outline. `focus-line` in `motion-late.ts`
+records where the press fell (`--ox`); until that chunk loads the line grows from the start. Reduced motion: it shows at
+once. The mockup's floating label is left out: Vesper's fields put the label above the field (`Field.svelte`), where it
+already stays readable, so there is no placeholder label to float. The desktop draws the line on the composer (the
+`composer-box`), growing from the press.
 
 **The reaction pop** (`reaction-motion.ts`, in the chat chunk): the reaction picker grows out of the React button (6 px
 up and from scale 0.92, `--dur-2` with `--ease-pop`) instead of the plain `pop`. The emoji under the pointer in any emoji

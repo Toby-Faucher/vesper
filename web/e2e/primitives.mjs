@@ -33,15 +33,22 @@ export async function checkPrimitives(open, url) {
     must(f === name, `${what}: focus on ${JSON.stringify(f?.slice(0, 80))}, want ${JSON.stringify(name)}`);
   };
 
-  // Every Tab stop shows an outline. Stops once focus comes back to the first element.
+  // Every Tab stop shows an outline, or (a text field) its border in the focus colour with the focus line (app.css).
+  // Stops once focus comes back to the first element.
   const tabStops = [];
   for (let i = 0; i < 300; i++) {
     await page.keyboard.press('Tab');
-    const s = await page.evaluate(() => {
+    const s = await page.evaluate(async () => {
       const a = document.activeElement;
       if (!a || a === document.body) return null;
+      await Promise.all(a.getAnimations().map((x) => x.finished.catch(() => {}))); // the border and the line ease in
       const cs = getComputedStyle(a);
-      return { id: a.outerHTML.slice(0, 80), name: a.getAttribute('aria-label') || a.textContent?.trim().slice(0, 30) || a.tagName, outline: cs.outlineStyle !== 'none' && cs.outlineWidth !== '0px' };
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'var(--focus)';
+      const focus = getComputedStyle(probe).color;
+      probe.remove();
+      const line = a.matches('input.control, textarea.control') && cs.borderTopColor === focus && cs.backgroundSize.includes('100%');
+      return { id: a.outerHTML.slice(0, 80), name: a.getAttribute('aria-label') || a.textContent?.trim().slice(0, 30) || a.tagName, outline: (cs.outlineStyle !== 'none' && cs.outlineWidth !== '0px') || line };
     });
     if (!s) continue;
     if (tabStops.length && s.id === tabStops[0].id) break;
