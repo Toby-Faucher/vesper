@@ -16,6 +16,16 @@ export function whatsNew(seen: string | null, current: string, notes: readonly N
 
 export const RELEASE_NOTES: readonly Note[] = [
   {
+    version: '2.5.0',
+    items: [
+      'Screen shares hold up better when someone has a slow connection.',
+      'Desktop: a shared screen adjusts to your upload speed.',
+      'Desktop: profile pictures and pictures in chat show at once on start.',
+      'Desktop: the image viewer opens with the picture already there.',
+      'Desktop: the call bar now shows the room name.',
+    ],
+  },
+  {
     version: '2.4.0',
     items: [
       'Screen share asks what you share: Sharp for text and code, Smooth for video.',
