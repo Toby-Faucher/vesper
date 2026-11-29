@@ -216,6 +216,13 @@ at once (`settle()`), and at most three transitions start in one task. A dialog 
 box is empty (no text twice in the page) and hidden from screen readers. A leaving element is inert at once, so it takes no focus,
 click or second Enter. Nothing with `role="status"` animates its text. Typing never animates: the composer's text and caret stay put.
 
+**Empty states and bad links** (3.0): an empty room ("No messages yet."), a search with no results and an invite link
+that no longer works show the amber face (`Face.svelte`, the `--face-*` tokens). It blinks every 5 s and turns to look at
+the pointer: the face is a sphere, the pointer sets a target turn through `tanh`, and a critically damped spring eases
+toward it, so it never overshoots; the loop runs only while it moves. While you are in a call it holds still (no blink, no
+turn), and under reduced motion it turns at once and does not blink. A missing page or room shows an empty doorway with a
+crossed-out sign (`Gone.svelte`, lazy) that swings toward the pointer (`--dur-swing`, `--ease-swing`), still in a call.
+
 ## Components
 
 The primitives live in [`web/src/lib/ui/c/`](../web/src/lib/ui/c/): buttons, fields, switch, range, dialog, popover, menu, avatar,

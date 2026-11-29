@@ -543,6 +543,42 @@ scene('not-found', async ({ alice }) => {
 
 // The first Tab stop from the top of the page is the skip link, shown over the sidebar; Enter moves focus to the main pane.
 // A room open puts focus in the composer, so the scene moves the start of Tab to the body first.
+// 3.0 motion, ideas 4 and 15: the amber face on the empty states (the pointer to its left, so it looks that way) and the
+// drawn doorway for a bad link (the pointer to the right, so the sign swings).
+scene('empty-faces', async ({ alice, api, open }) => {
+  const page = alice.page;
+  const look = async (x, y) => { await page.mouse.move(x, y, { steps: 4 }); await sleep(900); };
+  const save = async (p, name) => { await p.screenshot({ path: `${out}${name}.png` }); console.log(`${out}${name}.png`); };
+  await page.goto(`${ORIGIN}/no/such/page`);
+  await page.getByText('There is no page at this address.').waitFor();
+  await sleep(500);
+  await look(1300, 300);
+  await save(page, 'gone-page');
+  await page.goto(`${ORIGIN}/r/99999`);
+  await page.getByText('This room is not here.').waitFor();
+  await sleep(500);
+  await look(500, 300);
+  await save(page, 'gone-room');
+  await api(page, 'POST', '/api/rooms', { name: 'empty' });
+  await page.goto(`${ORIGIN}/`);
+  await signedIn(page);
+  await openRoom(page, 'empty');
+  await page.getByText('No messages yet.').waitFor();
+  await look(900, 200);
+  await save(page, 'empty-room');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByLabel('Search messages').fill('zebra crossing');
+  await page.getByText('No messages found.').waitFor({ timeout: 10000 });
+  await look(300, 700);
+  await save(page, 'empty-search');
+  await page.keyboard.press('Escape');
+  const inv = await open(`${ORIGIN}/invite#not-a-real-code`);
+  await inv.getByText('You cannot sign up with this link').waitFor();
+  await inv.mouse.move(1200, 150, { steps: 4 });
+  await sleep(900);
+  await save(inv, 'empty-invite');
+});
+
 scene('skip-link', async ({ alice, shot }) => {
   await home(alice.page);
   await alice.page.mouse.move(1439, 899);
