@@ -80,7 +80,7 @@ impl Source {
 }
 
 /// `vesper-desktop.json`, written and signed by the release workflow.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Manifest {
     pub version: String,
     /// The release page.
@@ -90,7 +90,7 @@ pub struct Manifest {
 }
 
 /// One download in the manifest.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Build {
     /// `windows-x64`, `windows-x64-setup`, `linux-x64` or `linux-x64-appimage`.
     pub platform: String,
@@ -189,7 +189,7 @@ pub fn platform(appimage: bool) -> Option<&'static str> {
 }
 
 /// A newer release. `build` is the download for this system, or `None` when this copy only says it is out.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     pub version: String,
     /// The release page (https), or empty.
@@ -237,10 +237,18 @@ fn plain_name(n: &str) -> bool {
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex(&Sha256::digest(bytes))
+}
+
+/// Lowercase hex, two digits a byte.
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        // Writing to a String cannot fail.
+        let _ = write!(s, "{b:02x}");
+    }
+    s
 }
 
 /// The file an update replaces: the AppImage when running from one, else this exe.
@@ -307,7 +315,7 @@ fn record_bad(dir: &Path, version: &str) {
 
 /// When to check again: at start, every [`EVERY`] after an answer, and after a failure [`RETRY`], doubling up to
 /// [`EVERY`]. Kept in the model; the view ticks it once a minute.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Schedule {
     pub busy: bool,
     pub fails: u32,
@@ -397,7 +405,7 @@ pub async fn check(
 }
 
 /// A build downloaded and checked, waiting in the update folder for "Restart to update".
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Staged {
     pub offer: Offer,
     pub file: PathBuf,

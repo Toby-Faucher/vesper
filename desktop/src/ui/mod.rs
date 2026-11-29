@@ -41,7 +41,7 @@ use gpui::{
     App, AppContext, Application, Bounds, Context, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent, ListAlignment,
     ListState, ParentElement, Pixels, Render, Styled, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, actions, div, point, px, rgb, size,
+    WindowBounds, WindowOptions, div, point, px, rgb, size,
 };
 use gpui_component::Root;
 use gpui_component::input::{InputEvent, InputState};
@@ -54,33 +54,43 @@ use crate::store::Keyring;
 use crate::voice::Cpal;
 use crate::voice::ptt::{self, KeyMsg, KeyOut};
 
-actions!(
-    vesper,
-    [
-        SendMessage,
-        NewLine,
-        SaveEdit,
-        CancelEdit,
-        ComposerUp,
-        ComposerDown,
-        ComposerTab,
-        ComposerEscape,
-        PasteFile,
-        Dismiss,
-        CopySelection,
-        SelectAllText,
-        ConfirmDialog,
-        FindUp,
-        FindDown,
-        FindEnter,
-        FindTab,
-        FindHome,
-        FindEnd,
-        FindBack,
-        ViewerPrev,
-        ViewerNext
-    ]
-);
+// In a module of their own so the lint can be expected for these alone.
+#[expect(
+    clippy::derive_partial_eq_without_eq,
+    reason = "gpui's actions! derives PartialEq without Eq"
+)]
+mod keys {
+    use gpui::actions;
+
+    actions!(
+        vesper,
+        [
+            SendMessage,
+            NewLine,
+            SaveEdit,
+            CancelEdit,
+            ComposerUp,
+            ComposerDown,
+            ComposerTab,
+            ComposerEscape,
+            PasteFile,
+            Dismiss,
+            CopySelection,
+            SelectAllText,
+            ConfirmDialog,
+            FindUp,
+            FindDown,
+            FindEnter,
+            FindTab,
+            FindHome,
+            FindEnd,
+            FindBack,
+            ViewerPrev,
+            ViewerNext
+        ]
+    );
+}
+pub use keys::*;
 
 /// The key context of the composer.
 const COMPOSER: &str = "Composer";
@@ -1351,7 +1361,7 @@ fn log_event(ev: &Event) {
         Event::Disconnected => log::warn!("disconnected"),
         Event::Offline { retry_in } => log::warn!("offline, trying again in {retry_in:?}"),
         Event::Server(m) if matches!(**m, vesper_protocol::ServerMsg::Hello { .. }) => {
-            log::info!("connected")
+            log::info!("connected");
         }
         _ => {}
     }

@@ -319,7 +319,7 @@ impl Vesper {
                     .bg(mix(transparent_black(), t.bg_hover.into(), h))
                     .on_hover(on_hover)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_person(user.clone(), key.clone(), true, cx)
+                        this.open_person(user.clone(), key.clone(), true, cx);
                     }))
                     .child(probe)
                     .when(speaking, |d| {

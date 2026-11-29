@@ -31,7 +31,7 @@ pub enum Source {
 }
 
 /// One line of the share dialog's list.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub source: Source,
     pub name: String,
@@ -694,7 +694,7 @@ mod tests {
     /// Needs a real X server (`DISPLAY`, no `WAYLAND_DISPLAY`), run by hand. Xwayland lists its screens, but its root
     /// window has no picture (`GetImage` fails with BadMatch), so the capture fails there.
     #[test]
-    #[ignore]
+    #[ignore = "needs a real X server, run by hand"]
     fn x11_lists_the_screens_and_captures_the_one_chosen() {
         let list = sources();
         eprintln!("{list:?}");

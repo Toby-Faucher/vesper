@@ -22,7 +22,7 @@ use vp8_decoder::{DecodeError, Decoder, Picture};
 pub const QUEUE: usize = 30;
 
 /// A decoded picture of `user_id`'s screen: BGRA, `width * height * 4` bytes, what GPUI's `RenderImage` holds.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Frame {
     pub user_id: String,
     pub width: u32,
@@ -47,7 +47,7 @@ enum In {
 
 /// From a decoder thread to the engine: ask `user_id` for a keyframe. `broken`: a frame did not decode, which
 /// counts as the share struggling; otherwise the decoder only waits for its first keyframe.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Need {
     pub user_id: String,
     pub broken: bool,

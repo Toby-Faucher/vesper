@@ -180,7 +180,7 @@ pub enum Cmd {
 }
 
 /// A picture to send. `Debug` prints its size only.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Png(pub Vec<u8>);
 
 impl std::fmt::Debug for Png {
@@ -190,7 +190,7 @@ impl std::fmt::Debug for Png {
 }
 
 /// A JSON body or answer that may hold a password, an invite or a reset link: `Debug` never prints it.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Json(pub Value);
 
 impl std::fmt::Debug for Json {
@@ -1322,7 +1322,7 @@ impl Net {
                         crate::update::install(&s, &target, crate::update::KEYS)?;
                         Ok::<_, String>(Event::UpdateInstalled {
                             target,
-                            version: s.offer.version.clone(),
+                            version: s.offer.version,
                         })
                     })
                     .await;

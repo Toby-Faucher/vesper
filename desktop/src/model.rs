@@ -441,7 +441,7 @@ pub struct Model {
 }
 
 /// Where an update is. Nothing shows until a build is downloaded and checked; `Failed` says why and offers it again.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Update {
     #[default]
     None,
@@ -2527,10 +2527,7 @@ mod tests {
         m.sign_out();
         assert_eq!(m.update, Update::Ready(s.clone()), "kept over a sign out");
         // The same version again: nothing new.
-        assert!(
-            m.apply(Event::UpdateChecked(Ok(Some(o.clone()))))
-                .is_empty()
-        );
+        assert!(m.apply(Event::UpdateChecked(Ok(Some(o)))).is_empty());
         assert!(matches!(
             m.install_update().as_slice(),
             [Cmd::InstallUpdate(_)]
@@ -3405,7 +3402,7 @@ mod tests {
                         out.last(),
                         Some(&(user_id.clone(), *on)),
                         "the engine follows"
-                    )
+                    );
                 }
                 _ => {}
             }
@@ -3583,10 +3580,7 @@ mod tests {
             m.share(60, 4000, (true, Size::P1440), None).is_empty(),
             "the picker is up"
         );
-        same!(
-            voice(&mut m, VoiceEvent::ShareOpen),
-            [Cmd::Signal(start.clone())]
-        );
+        same!(voice(&mut m, VoiceEvent::ShareOpen), [Cmd::Signal(start)]);
         // Watched: the encoder runs; nobody left: it stops.
         let w = |n| ServerMsg::Watchers { count: n };
         same!(

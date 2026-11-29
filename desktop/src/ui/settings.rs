@@ -1200,7 +1200,7 @@ impl Vesper {
                     Switch::new("settings-echo", "Echo cancellation", echo)
                         .help("Takes the sound of your speakers out of your mic. Turn it off only with headphones.")
                         .on_change(on_bool(cx, |this, on, _, cx| {
-                            this.change_settings(|s| s.echo_cancel = on, cx)
+                            this.change_settings(|s| s.echo_cancel = on, cx);
                         })),
                 ),
             );
@@ -1227,7 +1227,7 @@ impl Vesper {
                     Switch::new("settings-ptt", "Push to talk", s.push_to_talk)
                         .help("Your mic sends only while you hold the key.")
                         .on_change(on_bool(cx, |this, on, _, cx| {
-                            this.change_settings(|s| s.push_to_talk = on, cx)
+                            this.change_settings(|s| s.push_to_talk = on, cx);
                         })),
                 ),
             )
@@ -1241,7 +1241,7 @@ impl Vesper {
                     )
                     .help("The call bar says so when your mic hears you while you are muted. Nothing is sent; the check runs on this computer.")
                     .on_change(on_bool(cx, |this, on, _, cx| {
-                        this.change_settings(|s| s.muted_notice = on, cx)
+                        this.change_settings(|s| s.muted_notice = on, cx);
                     })),
                 ),
             );
@@ -1252,7 +1252,7 @@ impl Vesper {
                     .small()
                     .disabled(key.is_none())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.change_settings(|s| *toggle_key(s, which) = None, cx)
+                        this.change_settings(|s| *toggle_key(s, which) = None, cx);
                     }));
                 h_flex()
                     .min_h(px(32.))
@@ -1311,7 +1311,7 @@ impl Vesper {
                     Switch::new("settings-duck", "Lower other apps while people talk", s.duck)
                         .help("Music, videos and games on this computer get quieter while someone in the call speaks, and come back after. Vesper itself is not changed.")
                         .on_change(on_bool(cx, |this, on, _, cx| {
-                            this.change_settings(|s| s.duck = on, cx)
+                            this.change_settings(|s| s.duck = on, cx);
                         })),
                 ),
             );
@@ -1454,7 +1454,7 @@ impl Vesper {
                                 s.notify_mentions,
                             )
                             .on_change(on_bool(cx, |this, on, _, cx| {
-                                this.change_settings(|s| s.notify_mentions = on, cx)
+                                this.change_settings(|s| s.notify_mentions = on, cx);
                             })),
                         ),
                     )
@@ -1467,7 +1467,7 @@ impl Vesper {
                             )
                             .help("Also when someone calls you while Vesper is in the background. Nothing shows for the room you are looking at.")
                             .on_change(on_bool(cx, |this, on, _, cx| {
-                                this.change_settings(|s| s.notify_dms = on, cx)
+                                this.change_settings(|s| s.notify_dms = on, cx);
                             })),
                         ),
                     )
@@ -1485,7 +1485,7 @@ impl Vesper {
                             Switch::new("settings-ring", "Ring for direct message calls", s.ring)
                                 .help("A repeating tone while someone is calling you in a direct message. The prompt shows either way.")
                                 .on_change(on_bool(cx, |this, on, _, cx| {
-                                    this.change_settings(|s| s.ring = on, cx)
+                                    this.change_settings(|s| s.ring = on, cx);
                                 })),
                         ),
                     )
@@ -1661,31 +1661,30 @@ impl Vesper {
         let t = theme::tokens(cx).clone();
         let s = self.model.settings.clone();
         let error = self.settings_error.clone();
-        let closes =
-            [
-                (
-                    settings::OnClose::Call,
-                    "Quit, but keep a call going in the tray",
-                ),
-                (settings::OnClose::Tray, "Keep running in the tray"),
-                (settings::OnClose::Quit, "Quit, ending a call"),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(i, (choice, name))| {
-                radio_row(
-                    SharedString::from(format!("on-close-{i}")),
-                    s.on_close == choice,
-                    cx,
-                )
-                .h(px(40.))
-                .debug_selector(move || format!("on-close-{i}"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_settings(|s| s.on_close = choice, cx)
-                }))
-                .child(name)
-            })
-            .collect();
+        let closes = [
+            (
+                settings::OnClose::Call,
+                "Quit, but keep a call going in the tray",
+            ),
+            (settings::OnClose::Tray, "Keep running in the tray"),
+            (settings::OnClose::Quit, "Quit, ending a call"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (choice, name))| {
+            radio_row(
+                SharedString::from(format!("on-close-{i}")),
+                s.on_close == choice,
+                cx,
+            )
+            .h(px(40.))
+            .debug_selector(move || format!("on-close-{i}"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.change_settings(|s| s.on_close = choice, cx);
+            }))
+            .child(name)
+        })
+        .collect();
         let copy = cx.listener(|this, _, window, cx| {
             let report = this.diagnostics(window);
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(report));
@@ -1700,7 +1699,7 @@ impl Vesper {
                             Switch::new("settings-autostart", "Start with the computer", s.start_with_computer)
                                 .help("Vesper opens when you sign in to your computer.")
                                 .on_change(on_bool(cx, |this, on, _, cx| {
-                                    this.change_settings(|s| s.start_with_computer = on, cx)
+                                    this.change_settings(|s| s.start_with_computer = on, cx);
                                 })),
                         ),
                     )
@@ -1710,7 +1709,7 @@ impl Vesper {
                                 .help("When it starts with the computer, Vesper waits in the tray without opening its window.")
                                 .disabled(!s.start_with_computer)
                                 .on_change(on_bool(cx, |this, on, _, cx| {
-                                    this.change_settings(|s| s.start_in_tray = on, cx)
+                                    this.change_settings(|s| s.start_in_tray = on, cx);
                                 })),
                         ),
                     )
@@ -1719,7 +1718,7 @@ impl Vesper {
                             Switch::new("settings-updates", "Check for updates", s.check_updates)
                                 .help("Vesper asks GitHub for a new version every few hours. It installs one only when you click Restart to update.")
                                 .on_change(on_bool(cx, |this, on, _, cx| {
-                                    this.change_settings(|s| s.check_updates = on, cx)
+                                    this.change_settings(|s| s.check_updates = on, cx);
                                 })),
                         ),
                     )

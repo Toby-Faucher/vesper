@@ -183,7 +183,7 @@ impl AppState {
 }
 
 /// The loaded slice of one room's history, oldest first.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RoomLog {
     pub messages: Vec<Message>,
     pub more_before: bool,
@@ -519,9 +519,7 @@ pub(crate) mod tests {
         assert_eq!(ids(&c), [1, 2, 3]);
         let mut edit = msg(2, 1, "b", "two, edited");
         edit.updated_at = 50;
-        c.apply(&ServerMsg::MessageUpdated {
-            message: edit.clone(),
-        });
+        c.apply(&ServerMsg::MessageUpdated { message: edit });
         let mut older = msg(2, 1, "b", "late copy");
         older.updated_at = 40;
         c.apply(&ServerMsg::MessageUpdated { message: older });

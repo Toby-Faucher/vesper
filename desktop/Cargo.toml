@@ -82,6 +82,17 @@ embed-resource = "3"
 [lints.rust]
 unsafe_code = "forbid"
 
+# The same set as the root workspace's [workspace.lints.clippy]; keep the two in step.
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+ignore_without_reason = "warn"
+redundant_clone = "warn"
+format_collect = "warn"
+derive_partial_eq_without_eq = "warn"
+semicolon_if_nothing_returned = "warn"
+
 [dev-dependencies]
 gpui = { version = "=0.2.2", features = ["test-support"] }
 # Signs fake releases in tests/update.rs the way the release workflow does.

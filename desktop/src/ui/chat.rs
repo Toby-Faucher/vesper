@@ -469,7 +469,7 @@ impl Vesper {
                     .small()
                     .loading(self.model.loading_older)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.act(|m| m.scrolled(true, m.at_bottom), cx)
+                        this.act(|m| m.scrolled(true, m.at_bottom), cx);
                     })),
             )
         });
@@ -682,7 +682,7 @@ impl Vesper {
             move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                 // A drag over the name selected it: that is not a click on it.
                 if !Selection::active(cx) {
-                    this.open_person(uid.clone(), key.clone(), false, cx)
+                    this.open_person(uid.clone(), key.clone(), false, cx);
                 }
             }
         };
@@ -1295,7 +1295,7 @@ impl Vesper {
                 sel,
                 it.on_select(cx.listener(move |this, _, window, cx| {
                     close(this);
-                    this.start_edit(id, window, cx)
+                    this.start_edit(id, window, cx);
                 })),
             )));
         }
@@ -1324,7 +1324,7 @@ impl Vesper {
                 it.danger(true)
                     .on_select(cx.listener(move |this, _, _, cx| {
                         close(this);
-                        this.act(|m| m.delete(id, false), cx)
+                        this.act(|m| m.delete(id, false), cx);
                     })),
             )));
         }
@@ -1490,7 +1490,7 @@ impl Vesper {
                                 .small()
                                 .primary()
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.save_edit(&SaveEdit, window, cx)
+                                    this.save_edit(&SaveEdit, window, cx);
                                 })),
                         ),
                     )
@@ -1499,7 +1499,7 @@ impl Vesper {
                             .small()
                             .variant(c::Variant::Ghost)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.cancel_edit(&CancelEdit, window, cx)
+                                this.cancel_edit(&CancelEdit, window, cx);
                             })),
                     )
                     .child("Enter saves, Esc cancels."),
@@ -1595,7 +1595,7 @@ impl Vesper {
                 let sel = format!("reaction-{id}-{i}");
                 let el = div()
                     .id(SharedString::from(sel.clone()))
-                    .debug_selector(move || sel.clone())
+                    .debug_selector(move || sel)
                     .relative()
                     .flex_none()
                     .cursor_pointer()
@@ -1827,7 +1827,7 @@ impl Vesper {
                     id,
                     to,
                     open: false,
-                }])
+                }]);
             });
         })
         .detach();
@@ -2514,7 +2514,7 @@ impl Vesper {
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.act(|m| m.retry_upload(key), cx)
+                                    this.act(|m| m.retry_upload(key), cx);
                                 }))
                                 .child(icon("retry").text_color(t.fg))
                                 .child("Retry")
@@ -2593,7 +2593,7 @@ impl Vesper {
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(hover))
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.act(|m| m.remove_upload(key), cx)
+                                            this.act(|m| m.remove_upload(key), cx);
                                         }))
                                         .child(icon("x").text_color(t.fg_2)),
                                 ),
@@ -2672,7 +2672,7 @@ impl Vesper {
                                             }
                                         }))
                                         .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.pick_mention(&name, window, cx)
+                                            this.pick_mention(&name, window, cx);
                                         }))
                                         .child(Avatar::new(
                                             u.user_id.clone(),
@@ -3324,7 +3324,7 @@ impl Vesper {
                                         c::Button::new("confirm-delete", "Delete")
                                             .variant(c::Variant::Danger)
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.act(|m| m.delete(id, true), cx)
+                                                this.act(|m| m.delete(id, true), cx);
                                             })),
                                     ),
                                 ),

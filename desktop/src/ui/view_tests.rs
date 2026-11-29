@@ -201,7 +201,7 @@ fn an_update_shows_a_quiet_bar_once_downloaded_and_installs_on_the_click(cx: &mu
         "quiet while it downloads"
     );
     let staged = crate::update::Staged {
-        offer: offer.clone(),
+        offer,
         file: "/tmp/x".into(),
     };
     apply(&view, cx, Event::UpdateDownloaded(Ok(staged)));
@@ -256,7 +256,7 @@ fn the_room_view_shows_rooms_and_messages_and_sends(cx: &mut TestAppContext) {
 
     // Enter sends, Shift+Enter makes a new line.
     view.update_in(cx, |v, window, cx| {
-        v.composer.update(cx, |i, cx| i.focus(window, cx))
+        v.composer.update(cx, |i, cx| i.focus(window, cx));
     });
     cx.simulate_input("hello");
     cx.simulate_keystrokes("shift-enter");
@@ -526,7 +526,7 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("call-error").is_some());
     view.read_with(cx, |v, _| {
-        assert_eq!(v.model.call.error, "No microphone was found.")
+        assert_eq!(v.model.call.error, "No microphone was found.");
     });
 }
 
@@ -688,7 +688,7 @@ fn the_share_panel_watches_every_share_and_fits_each_picture(cx: &mut TestAppCon
     view.read_with(cx, |v, _| assert!(v.share.full.is_some()));
     // The window's own buttons step aside: they sat on the share's buttons at the top right.
     view.update_in(cx, |v, window, cx| {
-        assert!(v.window_controls(window, cx).is_none())
+        assert!(v.window_controls(window, cx).is_none());
     });
     cx.simulate_keystrokes("escape");
     view.read_with(cx, |v, _| assert!(v.share.full.is_none()));
@@ -697,7 +697,7 @@ fn the_share_panel_watches_every_share_and_fits_each_picture(cx: &mut TestAppCon
     // never went off.
     click(cx, "share-hide-c");
     view.read_with(cx, |v, _| {
-        assert!(v.model.call.hidden.contains("c") && !v.share.screens.contains_key("c"))
+        assert!(v.model.call.hidden.contains("c") && !v.share.screens.contains_key("c"));
     });
     drain(&mut rx);
     click(cx, "share-show-c");
@@ -714,7 +714,7 @@ fn the_share_panel_watches_every_share_and_fits_each_picture(cx: &mut TestAppCon
         assert_eq!(
             v.model.settings.share_layout,
             crate::settings::ShareLayout::Focus
-        )
+        );
     });
     // Dock: one column and the divider; chat beside it.
     click(cx, "share-layout-dock");
@@ -784,7 +784,7 @@ fn the_settings_view_changes_the_settings(cx: &mut TestAppContext) {
     click(cx, "settings-noise");
     click(cx, "settings-noise-2");
     view.read_with(cx, |v, _| {
-        assert!(v.page.select.is_none(), "picking closes it")
+        assert!(v.page.select.is_none(), "picking closes it");
     });
     click(cx, "settings-echo");
     click(cx, "settings-mic");
@@ -810,7 +810,7 @@ fn the_settings_view_changes_the_settings(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("settings-key-problem").is_some());
     cx.simulate_keystrokes("ctrl-v");
     view.read_with(cx, |v, _| {
-        assert!(v.capturing_key, "a key with Ctrl is refused")
+        assert!(v.capturing_key, "a key with Ctrl is refused");
     });
     cx.simulate_keystrokes("v");
     view.read_with(cx, |v, _| {
@@ -913,7 +913,7 @@ fn the_key_thread_hears_when_an_input_has_focus(cx: &mut TestAppContext) {
             .last()
     };
     view.update_in(cx, |v, window, cx| {
-        v.composer.update(cx, |i, cx| i.focus(window, cx))
+        v.composer.update(cx, |i, cx| i.focus(window, cx));
     });
     cx.run_until_parked();
     assert_eq!(typing(&heard), Some(true), "the composer has focus");
@@ -963,7 +963,7 @@ fn tagged(s: String) -> &'static str {
 
 fn focus_composer(view: &Entity<Vesper>, cx: &mut VisualTestContext) {
     view.update_in(cx, |v, window, cx| {
-        v.composer.update(cx, |i, cx| i.focus(window, cx))
+        v.composer.update(cx, |i, cx| i.focus(window, cx));
     });
 }
 
@@ -1000,7 +1000,7 @@ fn markdown_reactions_links_and_files(cx: &mut TestAppContext) {
         assert!(matches!(
             v.images.get(IMAGE_ID),
             Some(super::chat::Img::Ready(_))
-        ))
+        ));
     });
     assert!(
         drain(&mut rx)
@@ -1089,7 +1089,7 @@ fn new_messages_rise_a_jump_flashes_and_a_reaction_bumps(cx: &mut TestAppContext
     let (view, cx, mut rx) = open(cx);
     chat_room(&view, cx);
     view.read_with(cx, |v, _| {
-        assert!(v.tl.rising().is_empty(), "history does not rise")
+        assert!(v.tl.rising().is_empty(), "history does not rise");
     });
     view.update(cx, |v, _| v.side.unsettle());
     let live = |id: i64| -> Event {
@@ -1098,7 +1098,7 @@ fn new_messages_rise_a_jump_flashes_and_a_reaction_bumps(cx: &mut TestAppContext
     };
     apply(&view, cx, live(30));
     view.read_with(cx, |v, _| {
-        assert_eq!(v.tl.rising(), [30], "a live message rises")
+        assert_eq!(v.tl.rising(), [30], "a live message rises");
     });
     // Mine rises too (my send comes back as the same push).
     let m = serde_json::from_value(msg(31, "a", "mine")).unwrap();
@@ -1185,7 +1185,7 @@ fn the_upload_tray_shows_progress_cancels_and_sends(cx: &mut TestAppContext) {
     std::fs::write(&b, "bbbb").unwrap();
     view.update(cx, |v, cx| {
         v.model.state.me.as_mut().unwrap().upload_max = 1 << 20;
-        v.attach_paths(vec![a.clone(), b.clone(), dir.path().to_path_buf()], cx)
+        v.attach_paths(vec![a.clone(), b.clone(), dir.path().to_path_buf()], cx);
     });
     cx.run_until_parked();
     let cmds = drain(&mut rx);
@@ -1292,7 +1292,7 @@ fn edit_reply_delete_mentions_and_typing(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("mention-bob").is_some());
     cx.simulate_keystrokes("tab");
     view.read_with(cx, |v, cx| {
-        assert_eq!(v.composer.read(cx).value(), "hi @bob ")
+        assert_eq!(v.composer.read(cx).value(), "hi @bob ");
     });
     view.read_with(cx, |v, _| assert!(v.mention.is_none()));
     drain(&mut rx);
@@ -1380,11 +1380,11 @@ fn a_name_in_the_timeline_opens_the_card(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click(cx, "name-10");
     view.read_with(cx, |v, _| {
-        assert_eq!(v.person.as_ref().map(|c| c.user_id.as_str()), Some("b"))
+        assert_eq!(v.person.as_ref().map(|c| c.user_id.as_str()), Some("b"));
     });
     click(cx, "name-10");
     view.read_with(cx, |v, _| {
-        assert!(v.person.is_none(), "a second click closes it")
+        assert!(v.person.is_none(), "a second click closes it");
     });
 }
 
@@ -1694,7 +1694,7 @@ fn a_ring_plays_until_it_ends(cx: &mut TestAppContext) {
     };
     apply(&view, cx, Event::Server(Box::new(ring)));
     view.read_with(cx, |v, _| {
-        assert_eq!(v.ring_sound.as_ref().map(|r| r.0), Some(3))
+        assert_eq!(v.ring_sound.as_ref().map(|r| r.0), Some(3));
     });
     apply(
         &view,
@@ -1737,8 +1737,8 @@ fn enter_while_composing_does_not_send(cx: &mut TestAppContext) {
     focus_composer(&view, cx);
     view.update_in(cx, |v, window, cx| {
         v.composer.update(cx, |i, cx| {
-            i.replace_and_mark_text_in_range(None, "ka", None, window, cx)
-        })
+            i.replace_and_mark_text_in_range(None, "ka", None, window, cx);
+        });
     });
     drain(&mut rx);
     cx.simulate_keystrokes("enter");
@@ -1864,7 +1864,7 @@ fn admin_opens_by_role(cx: &mut TestAppContext) {
     assert_eq!(paths, ["/api/invites", "/api/users"]);
 
     view.update_in(cx, |v, window, cx| {
-        v.open_page(At::Admin(Section::Server), window, cx)
+        v.open_page(At::Admin(Section::Server), window, cx);
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("admin-denied").is_some());
@@ -1930,11 +1930,11 @@ fn the_account_form_starts_from_the_profile(cx: &mut TestAppContext) {
     let (view, cx, mut rx) = open(cx);
     signed_in(&view, cx);
     view.update_in(cx, |v, window, cx| {
-        v.open_page(At::Settings(Section::Account), window, cx)
+        v.open_page(At::Settings(Section::Account), window, cx);
     });
     cx.run_until_parked();
     view.read_with(cx, |v, cx| {
-        assert_eq!(v.input_text("account-name", cx), "Ann")
+        assert_eq!(v.input_text("account-name", cx), "Ann");
     });
     drain(&mut rx);
     click(cx, "swatch-3");
@@ -2078,7 +2078,7 @@ fn the_switcher_finds_and_opens_a_room(cx: &mut TestAppContext) {
     });
 
     view.update_in(cx, |v, w, cx| {
-        v.open_layer(super::find::Layer::Switcher, w, cx)
+        v.open_layer(super::find::Layer::Switcher, w, cx);
     });
     cx.simulate_input("p ");
     view.read_with(cx, |v, cx| {
@@ -2099,7 +2099,7 @@ fn search_asks_after_a_pause_and_jumps(cx: &mut TestAppContext) {
     let (view, cx, mut rx) = open(cx);
     signed_in(&view, cx);
     view.update_in(cx, |v, w, cx| {
-        v.open_layer(super::find::Layer::Search, w, cx)
+        v.open_layer(super::find::Layer::Search, w, cx);
     });
     assert!(cx.debug_bounds("search").is_some());
     drain(&mut rx);
@@ -2141,7 +2141,7 @@ fn search_asks_after_a_pause_and_jumps(cx: &mut TestAppContext) {
         },
     );
     view.read_with(cx, |v, _| {
-        assert!(v.find.search.hits.is_empty(), "an older answer is dropped")
+        assert!(v.find.search.hits.is_empty(), "an older answer is dropped");
     });
     apply(
         &view,
@@ -2409,7 +2409,7 @@ fn the_meter_and_the_mic_test(cx: &mut TestAppContext) {
     drain(&mut rx);
     click(cx, "settings-close");
     view.read_with(cx, |v, _| {
-        assert!(!v.model.mic.testing && !v.model.mic.open)
+        assert!(!v.model.mic.testing && !v.model.mic.open);
     });
     let sent = drain(&mut rx);
     assert!(
@@ -2540,7 +2540,7 @@ fn the_share_dialog_picks_a_screen_or_window(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("share-sources").is_some());
     click(cx, "share-source-1");
     view.read_with(cx, |v, _| {
-        assert_eq!(v.send.as_ref().unwrap().pick, Some(Source::Window(9)))
+        assert_eq!(v.send.as_ref().unwrap().pick, Some(Source::Window(9)));
     });
     click(cx, "share-go");
     let cmds = drain(&mut rx);
@@ -2552,7 +2552,7 @@ fn the_share_dialog_picks_a_screen_or_window(cx: &mut TestAppContext) {
         "{cmds:?}"
     );
     view.read_with(cx, |v, _| {
-        assert_eq!(v.share_source, Some(Source::Window(9)))
+        assert_eq!(v.share_source, Some(Source::Window(9)));
     });
 }
 
@@ -2603,7 +2603,7 @@ fn message_text_and_names_select_and_copy(cx: &mut TestAppContext) {
     let (view, cx, _rx) = open(cx);
     signed_in(&view, cx);
     view.update_in(cx, |v, window, cx| {
-        v.composer.update(cx, |i, cx| i.focus(window, cx))
+        v.composer.update(cx, |i, cx| i.focus(window, cx));
     });
     // A drag across "first\nsecond line" (message 10's text) selects all of it; Ctrl+C copies it.
     let b = cx.debug_bounds("md-10-1").expect("the text is drawn");
@@ -2616,13 +2616,13 @@ fn message_text_and_names_select_and_copy(cx: &mut TestAppContext) {
     );
     cx.simulate_mouse_up(b.bottom_right(), MouseButton::Left, none);
     view.read_with(cx, |v, cx| {
-        assert_eq!(v.selected_text(cx).as_deref(), Some("first\nsecond line"))
+        assert_eq!(v.selected_text(cx).as_deref(), Some("first\nsecond line"));
     });
     view.update_in(cx, |v, window, cx| {
         assert!(
             !v.composer.read(cx).focus_handle(cx).is_focused(window),
             "the composer let go of the keys"
-        )
+        );
     });
     cx.simulate_keystrokes("ctrl-c");
     assert_eq!(
@@ -2641,7 +2641,7 @@ fn message_text_and_names_select_and_copy(cx: &mut TestAppContext) {
     });
     cx.simulate_mouse_up(at, MouseButton::Left, none);
     view.read_with(cx, |v, cx| {
-        assert_eq!(v.selected_text(cx).as_deref(), Some("first"))
+        assert_eq!(v.selected_text(cx).as_deref(), Some("first"));
     });
     let room = cx.debug_bounds("composer").unwrap();
     cx.simulate_mouse_down(room.center(), MouseButton::Left, none);
@@ -2664,7 +2664,7 @@ fn message_text_and_names_select_and_copy(cx: &mut TestAppContext) {
         none,
     );
     view.read_with(cx, |v, cx| {
-        assert_eq!(v.selected_text(cx).as_deref(), Some("Bob"))
+        assert_eq!(v.selected_text(cx).as_deref(), Some("Bob"));
     });
     view.read_with(cx, |v, _| assert!(v.person.is_none()));
 }
@@ -2693,7 +2693,7 @@ fn a_drag_across_messages_selects_and_copies_both(cx: &mut TestAppContext) {
     let time = crate::timeline::clock(1_700_000_000_011, crate::timeline::Locale::system(), false);
     let want = format!("first\nsecond line\nReply to Bob: first\nAnn\n{time}\na reply");
     view.read_with(cx, |v, cx| {
-        assert_eq!(v.selected_text(cx).as_deref(), Some(want.as_str()))
+        assert_eq!(v.selected_text(cx).as_deref(), Some(want.as_str()));
     });
     cx.simulate_keystrokes("ctrl-c");
     assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()), Some(want));
@@ -2775,7 +2775,7 @@ fn ctrl_a_in_the_composer_selects_only_the_composer(cx: &mut TestAppContext) {
     let (view, cx, _rx) = open(cx);
     signed_in(&view, cx);
     view.update_in(cx, |v, window, cx| {
-        v.composer.update(cx, |i, cx| i.focus(window, cx))
+        v.composer.update(cx, |i, cx| i.focus(window, cx));
     });
     cx.simulate_input("hello");
     cx.simulate_keystrokes("ctrl-a");
@@ -2802,12 +2802,12 @@ fn the_app_section_and_the_mute_key(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(2400.)));
     signed_in(&view, cx);
     view.update_in(cx, |v, window, cx| {
-        v.open_page(At::Settings(Section::Desktop), window, cx)
+        v.open_page(At::Settings(Section::Desktop), window, cx);
     });
     cx.run_until_parked();
     click(cx, "on-close-1");
     view.read_with(cx, |v, _| {
-        assert_eq!(v.model.settings.on_close, OnClose::Tray)
+        assert_eq!(v.model.settings.on_close, OnClose::Tray);
     });
     click(cx, "copy-diagnostics");
     let report = cx.read_from_clipboard().and_then(|c| c.text()).unwrap();
@@ -2815,7 +2815,7 @@ fn the_app_section_and_the_mute_key(cx: &mut TestAppContext) {
     assert!(!report.contains("Ann"), "no names");
 
     view.update_in(cx, |v, window, cx| {
-        v.open_page(At::Settings(Section::Notifications), window, cx)
+        v.open_page(At::Settings(Section::Notifications), window, cx);
     });
     cx.run_until_parked();
     // A switch without help is one line: its label is at the left, the middle of the row is empty.
@@ -2835,7 +2835,7 @@ fn the_app_section_and_the_mute_key(cx: &mut TestAppContext) {
     let (keys, watched) = std::sync::mpsc::channel();
     view.update(cx, |v, _| v.ptt_tx = Some(keys));
     view.update_in(cx, |v, window, cx| {
-        v.open_page(At::Settings(Section::Voice), window, cx)
+        v.open_page(At::Settings(Section::Voice), window, cx);
     });
     cx.run_until_parked();
     click(cx, "settings-mute-key");
@@ -2858,7 +2858,7 @@ fn the_app_section_and_the_mute_key(cx: &mut TestAppContext) {
         "the window's press goes to the key thread"
     );
     view.update_in(cx, |v, window, cx| {
-        v.open_page(At::Settings(Section::Voice), window, cx)
+        v.open_page(At::Settings(Section::Voice), window, cx);
     });
     cx.run_until_parked();
     click(cx, "clear-key-1");
@@ -2883,7 +2883,7 @@ fn a_press_ends_a_file_drag_that_never_ended(cx: &mut TestAppContext) {
     click(cx, "pins-button");
     assert!(!cx.update(|_, app| app.has_active_drag()));
     view.read_with(cx, |v, _| {
-        assert!(v.model.pins.is_some(), "the click went through")
+        assert!(v.model.pins.is_some(), "the click went through");
     });
 }
 

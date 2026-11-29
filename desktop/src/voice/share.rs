@@ -1014,7 +1014,7 @@ mod tests {
     /// image-viewer`) when it is there, else a page of made-up text. Run:
     /// `cargo test --release --lib -- --ignored share_bench --nocapture --test-threads 1`.
     #[test]
-    #[ignore]
+    #[ignore = "a benchmark, run by hand in release"]
     fn share_bench() {
         let png = concat!(
             env!("CARGO_MANIFEST_DIR"),

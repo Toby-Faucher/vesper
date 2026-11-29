@@ -37,7 +37,7 @@ impl Key {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Parsed {
     pub q: String,
     pub room_id: Option<i64>,
@@ -223,7 +223,7 @@ pub fn key_value(input: &str, key: Key) -> String {
 }
 
 /// A `from:` or `in:` token the caret is in: its key, the text after the colon and its place in `input`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct At {
     pub key: Key,
     pub q: String,
