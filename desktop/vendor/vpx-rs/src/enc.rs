@@ -146,6 +146,8 @@ impl CodecId {
 #[derive(Debug)]
 pub struct Encoder<T: YUVPixelType> {
     ctx: NoDebugWrapper<vpx_sys::vpx_codec_ctx_t>,
+    // vesper patch: the config the encoder runs with, for set_bitrate.
+    cfg: NoDebugWrapper<vpx_sys::vpx_codec_enc_cfg>,
     input_pixel_type: std::marker::PhantomData<T>,
 }
 
@@ -158,7 +160,7 @@ unsafe impl<T: YUVPixelType> Sync for Encoder<T> {}
 impl<T: YUVPixelType> Encoder<T> {
     /// Constructs a new encoder.
     pub fn new(config: EncoderConfig<T>) -> Result<Self> {
-        let (iface, cfg) = unsafe { config.cfg()? };
+        let (iface, mut cfg) = unsafe { config.cfg()? };
         let mut ctx = unsafe {
             MaybeUninit::<vpx_sys::vpx_codec_ctx_t>::zeroed().assume_init()
         };
@@ -172,8 +174,18 @@ impl<T: YUVPixelType> Encoder<T> {
             ),
             Error::VpxCodecInitFailed,
         )?;
+        // vesper patch: kept for set_bitrate, without the stats pointers, which `config` owns.
+        cfg.rc_twopass_stats_in = vpx_sys::vpx_fixed_buf {
+            buf: std::ptr::null_mut(),
+            sz: 0,
+        };
+        cfg.rc_firstpass_mb_stats_in = vpx_sys::vpx_fixed_buf {
+            buf: std::ptr::null_mut(),
+            sz: 0,
+        };
         let mut encoder = Self {
             ctx: NoDebugWrapper(ctx),
+            cfg: NoDebugWrapper(cfg),
             input_pixel_type: std::marker::PhantomData,
         };
         match config.rate_control {
@@ -239,6 +251,21 @@ impl<T: YUVPixelType> Encoder<T> {
     /// Returns information about the stream being produced.
     pub fn stream_info(&mut self) -> Option<StreamInfo> {
         crate::common::get_stream_info(&mut self.ctx.0)
+    }
+    /// vesper patch: change a running encoder's target bitrate (kbps) and,
+    /// with temporal layers, each layer's (cumulative, kbps), through
+    /// `vpx_codec_enc_config_set`, as libwebrtc's VP8 `SetRates` does: no
+    /// new encoder and no keyframe.
+    pub fn set_bitrate(&mut self, kbps: u32, layer_kbps: &[u32]) -> Result<()> {
+        let cfg = &mut self.cfg.0;
+        cfg.rc_target_bitrate = kbps;
+        let layers = (cfg.ts_number_layers as usize).min(layer_kbps.len());
+        cfg.ts_target_bitrate[..layers].copy_from_slice(&layer_kbps[..layers]);
+        cfg.layer_target_bitrate[..layers].copy_from_slice(&layer_kbps[..layers]);
+        call_vpx!(
+            vpx_sys::vpx_codec_enc_config_set(&mut self.ctx.0, &self.cfg.0),
+            Error::EncoderConfigInitFailed,
+        )
     }
     /// Provides fine-grained codec control after initialization.
     pub fn codec_control_set(
@@ -1071,6 +1098,14 @@ pub struct TemporalLayer {
 }
 
 impl TemporalLayer {
+    /// vesper patch: the fields are private, so a layer could not be made.
+    /// `target_bitrate` is in kbps and counts the layers below too.
+    pub fn new(target_bitrate: u32, rate_decimator: u32) -> Self {
+        Self {
+            target_bitrate,
+            rate_decimator,
+        }
+    }
     fn from_cfg(cfg: &vpx_sys::vpx_codec_enc_cfg) -> Vec<Self> {
         let mut layers = vec![];
         for i in 0..cfg.ts_number_layers as usize {

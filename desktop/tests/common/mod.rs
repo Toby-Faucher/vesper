@@ -3,6 +3,7 @@
 //! server turns `Secure` and the `__Host-` name on only for an https origin (`docs/env.md`).
 #![allow(dead_code)] // each test binary uses a different part
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,8 @@ pub const PASSWORD: &str = "test-password-1";
 
 pub struct Server {
     pub state: AppState,
+    /// A slow link in front of the SFU, for `start_relayed`.
+    pub relay: Option<vesper_sfu::testing::link::Relay>,
     /// `http://127.0.0.1:<port>`, the server's `VESPER_ORIGIN`.
     pub origin: String,
     _data: TempDir,
@@ -30,6 +33,15 @@ pub struct Server {
 
 impl Server {
     pub async fn start() -> Server {
+        Server::start_with(false).await
+    }
+
+    /// Like `start`, with every client's media going through a `Relay` the test can slow down.
+    pub async fn start_relayed() -> Server {
+        Server::start_with(true).await
+    }
+
+    async fn start_with(relayed: bool) -> Server {
         let data = TempDir::new().unwrap();
         // The origin must name the port before the server binds it.
         let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -85,9 +97,17 @@ impl Server {
             limits: vesper_server::limits::Limiter::default(),
             hub,
         };
+        let handle = sfu.clone();
         vesper_server::serve(state.clone(), sfu).await.unwrap();
+        // After `serve`, which advertises the SFU's own address.
+        let relay = relayed.then(|| {
+            let relay = vesper_sfu::testing::link::Relay::spawn(handle.local_addr()).unwrap();
+            handle.set_advertised(vec![relay.addr]);
+            relay
+        });
         Server {
             state,
+            relay,
             origin,
             _data: data,
         }
@@ -150,6 +170,32 @@ pub struct FakeAudio {
     pub tone: Arc<Mutex<Option<f32>>>,
     /// Everything played, 48 kHz mono.
     pub played: Arc<Mutex<Vec<f32>>>,
+    /// Share noise (320x180, a new picture each frame, which takes every bit it is given) in place of the bars.
+    pub noise: Arc<AtomicBool>,
+}
+
+/// A screen of noise: libvpx spends its whole bitrate on it, so what is sent is what the encoder was set to. The
+/// moving bars pace it at the frame rate.
+struct Noise {
+    paced: Pattern,
+    seed: u64,
+}
+
+impl share::Screen for Noise {
+    fn next(&mut self) -> Result<Option<share::Shot>, String> {
+        let Some(mut shot) = self.paced.next()? else {
+            return Ok(None);
+        };
+        for px in shot.data.as_chunks_mut::<8>().0 {
+            // xorshift64
+            self.seed ^= self.seed << 13;
+            self.seed ^= self.seed >> 7;
+            self.seed ^= self.seed << 17;
+            // Faint: libvpx can keep full-range noise to no bitrate a test would use.
+            *px = self.seed.to_le_bytes().map(|b| 112 + b % 32);
+        }
+        Ok(Some(shot))
+    }
 }
 
 impl FakeAudio {
@@ -208,8 +254,16 @@ impl AudioDevices for FakeAudio {
         Ok(Box::new(Speakers(self.played.clone())))
     }
 
-    /// A shared screen is the moving colour bars, 320x180.
+    /// A shared screen is the moving colour bars, 320x180, or `noise`.
     fn screen(&self, _: Option<vesper_desktop::voice::capture::Source>) -> OpenScreen {
+        if self.noise.load(Ordering::Relaxed) {
+            return Box::new(|fps| {
+                Ok(Box::new(Noise {
+                    paced: Pattern::new(320, 180, fps),
+                    seed: 0x9e37_79b9_7f4a_7c15,
+                }) as Box<dyn share::Screen>)
+            });
+        }
         Box::new(|fps| Ok(Box::new(Pattern::new(320, 180, fps)) as Box<dyn share::Screen>))
     }
 }
@@ -269,6 +323,17 @@ impl Client {
         }
     }
 
+    /// Applies the next event, waiting for it until `until`; false if none came by then.
+    pub async fn next_event(&mut self, until: Instant) -> bool {
+        let until = tokio::time::Instant::from_std(until);
+        let Ok(Some(ev)) = tokio::time::timeout_at(until, self.rx.recv()).await else {
+            return false;
+        };
+        let cmds = self.model.apply(ev);
+        self.run(cmds);
+        true
+    }
+
     /// Applies the events that came, without waiting.
     pub fn pump(&mut self) {
         self.pump_with(|_| vec![]);
@@ -320,7 +385,11 @@ impl Client {
 
 /// Two signed-in clients: `ann` (owner) and `bob`.
 pub async fn two() -> (Server, Client, Client) {
-    let s = Server::start().await;
+    two_on(Server::start().await).await
+}
+
+/// `two` on a server made by the caller (`Server::start_relayed`).
+pub async fn two_on(s: Server) -> (Server, Client, Client) {
     s.signup("ann", true).await;
     s.signup("bob", false).await;
     let mut a = Client::start(Arc::default()).await;

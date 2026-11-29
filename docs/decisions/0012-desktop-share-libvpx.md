@@ -1,6 +1,6 @@
 # 0012. The desktop app encodes its screen with libvpx, linked statically
 
-Status: accepted, 2026-11-16. Supersedes the encoder part of [ADR 0011](0011-desktop-screen-share-send.md); its capture, threads,
+Status: accepted, 2026-11-16; the bitrate is set in place since [ADR 0016](0016-share-follows-the-link.md). Supersedes the encoder part of [ADR 0011](0011-desktop-screen-share-send.md); its capture, threads,
 peer connection and quality options stand.
 
 Context: ADR 0011 chose `vp8-encoder`, pure Rust and single threaded, and said libvpx was the upgrade if 1080p was too slow. Measured
