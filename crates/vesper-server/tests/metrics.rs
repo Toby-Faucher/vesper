@@ -217,6 +217,19 @@ async fn metrics_carry_the_key_series_on_their_own_port() {
     assert_eq!(value(&m, "vesper_ws_refused_total{reason=\"auth\"}"), 1.0);
     assert_eq!(value(&m, "vesper_ws_refused_total{reason=\"full\"}"), 0.0);
     assert_eq!(
+        value(&m, "vesper_ws_refused_total{reason=\"too_old\"}"),
+        0.0
+    );
+    // This socket said no protocol: a 2.x app.
+    assert_eq!(
+        value(&m, "vesper_ws_protocol_opened_total{protocol=\"2\"}"),
+        1.0
+    );
+    assert_eq!(
+        value(&m, "vesper_ws_protocol_opened_total{protocol=\"3\"}"),
+        0.0
+    );
+    assert_eq!(
         value(&m, "vesper_ws_closed_total{reason=\"read_failed\"}"),
         0.0
     );

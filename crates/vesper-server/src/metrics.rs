@@ -146,6 +146,19 @@ pub fn render(st: &MetricsState) -> String {
     );
     o.sample("vesper_ws_connections_opened_total", &[], w.opened());
     o.family(
+        "vesper_ws_protocol_opened_total",
+        "counter",
+        "Signaling WebSockets opened since start, by the protocol they speak (2 is a desktop app from before 3.0).",
+    );
+    for p in vesper_protocol::MIN_PROTOCOL..=vesper_protocol::PROTOCOL {
+        let label = p.to_string();
+        o.sample(
+            "vesper_ws_protocol_opened_total",
+            &[("protocol", label.as_str())],
+            w.opened_with(p),
+        );
+    }
+    o.family(
         "vesper_ws_refused_total",
         "counter",
         "WebSocket upgrades refused, by reason.",
