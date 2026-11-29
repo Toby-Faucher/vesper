@@ -1666,11 +1666,21 @@ impl Vesper {
         } else if searchq::nothing_to_search(&words)
             || (s.status == Status::Done && s.hits.is_empty())
         {
+            // The amber face (motion B, idea 4), still while you are in a call.
+            let still = self.model.call.phase == Phase::Joined;
             div()
+                .flex()
+                .flex_col()
+                .items_center()
                 .px(px(16.))
                 .py(px(24.))
                 .text_center()
                 .text_color(t.fg_2)
+                .child(
+                    div()
+                        .mb(px(8.))
+                        .child(c::face("search-face", 56., still, window, cx)),
+                )
                 .child("No messages found.")
                 .child(
                     div()

@@ -117,7 +117,10 @@ impl Vesper {
         });
         let (dy, opacity) = self.swap_pose(cx);
         let timeline = if empty {
-            // At the foot of the list, where the first message will land, 68 px in like the message text.
+            // At the foot of the list, where the first message will land, 68 px in like the message text, under the
+            // amber face (motion B, idea 4), which holds still while you are in a call.
+            let still = self.model.call.phase == Phase::Joined;
+            let face = c::face("empty-room-face", 56., still, window, cx);
             let t = tokens(cx);
             v_flex()
                 .flex_1()
@@ -125,6 +128,7 @@ impl Vesper {
                 .pl(px(68.))
                 .pr(px(16.))
                 .pb(px(16.))
+                .child(div().mb(px(8.)).ml(px(-6.)).child(face))
                 .child(
                     div()
                         .text_step(TEXT_BASE)

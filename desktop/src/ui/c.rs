@@ -5,6 +5,10 @@
 //! `data-tip` tooltip, drawn by GPUI after its 500 ms hover (the web's 400) next to the mouse, not centred under the
 //! button. Not ported yet: focus-visible rings (GPUI 0.2.2 has no focus-visible), the press scale (GPUI scales only
 //! an svg).
+//!
+//! 3.0 motion B: a hovered primary or secondary button gets an amber shadow ([`hover_light`]); a [`Switch`]'s knob
+//! springs and a [`check`] draws in; [`name_bar`] is the speaking mark on a name; [`sun_rise`] is the call's sunrise;
+//! [`face`] is the empty states' amber face.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -135,9 +139,10 @@ impl RenderOnce for Button {
                 (t.accent.into(), none, t.on_accent.into()),
                 (t.accent.into(), none, t.on_accent.into()),
             ),
+            // Hovered, the border turns `--accent-line` (motion B, idea 2).
             Variant::Secondary => (
                 (t.bg_element.into(), t.line.into(), t.fg.into()),
-                (t.bg_hover.into(), t.line_strong.into(), t.fg.into()),
+                (t.bg_hover.into(), t.accent_line.into(), t.fg.into()),
             ),
             Variant::Ghost => (
                 (none, none, t.fg_2.into()),
@@ -196,22 +201,21 @@ impl RenderOnce for Button {
         };
         // The hover glow: a 1 px ring and a 16 px blur in the accent, eased with the hover.
         let glow: Hsla = t.accent.into();
-        let shadow = (call && h > 0.).then(|| {
-            vec![
-                gpui::BoxShadow {
-                    color: glow.opacity(0.35 * h),
-                    offset: gpui::point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(1.),
-                },
-                gpui::BoxShadow {
-                    color: glow.opacity(0.45 * h),
-                    offset: gpui::point(px(0.), px(0.)),
-                    blur_radius: px(16.),
-                    spread_radius: px(2.),
-                },
-            ]
-        });
+        let around = |color: Hsla, blur: f32, spread: f32| gpui::BoxShadow {
+            color,
+            offset: gpui::point(px(0.), px(0.)),
+            blur_radius: px(blur),
+            spread_radius: px(spread),
+        };
+        let light = hover_light(t, self.variant).filter(|_| live && h > 0.);
+        let shadow = if call && h > 0. {
+            Some(vec![
+                around(glow.opacity(0.35 * h), 0., 1.),
+                around(glow.opacity(0.45 * h), 16., 2.),
+            ])
+        } else {
+            light.map(|c| vec![around(c.opacity(h), 12., 0.)])
+        };
         let bold = self.variant == Variant::Call;
         div()
             .id(self.id)
@@ -257,6 +261,21 @@ impl RenderOnce for Button {
                         )),
                 )
             })
+    }
+}
+
+/// Motion B, idea 2: the web's light under the pointer is a radial gradient, which GPUI does not draw. A hovered
+/// primary or secondary button gets an amber shadow (12 px blur) with its hover fill instead: the accent at 30 % around
+/// a fill, `--btn-light-line` around an outline. Call keeps its own glow; ghost and danger get none. None under
+/// reduced motion, like the web's light.
+pub fn hover_light(t: &Tokens, v: Variant) -> Option<Hsla> {
+    if t.motion.reduced {
+        return None;
+    }
+    match v {
+        Variant::Primary => Some(Hsla::from(t.accent).opacity(0.3)),
+        Variant::Secondary => Some(t.btn_light_line()),
+        _ => None,
     }
 }
 
@@ -568,7 +587,9 @@ impl RenderOnce for PasswordInput {
 
 /// `Switch.svelte`: the label left, a 28x16 track right on a row at least 32 px tall, `help` under the label. Off: the
 /// track is `--bg-selected` inside a 1 px `--line-strong` ring and the 12 px knob `--fg-2`; on: `--accent` and
-/// `--on-accent`. Locked on (`disabled` and `checked`) stays neutral; disabled is at half opacity.
+/// `--on-accent`. Locked on (`disabled` and `checked`) stays neutral; disabled is at half opacity. The knob springs
+/// (motion B, idea 8): it lands over `--dur-spring` with `--ease-pop` and stretches to 15 px toward its way while held
+/// (`--dur-stretch`); the colours fade over `--dur-2`. All at once under reduced motion. The knob is `<id>-knob` in tests.
 #[derive(IntoElement)]
 pub struct Switch {
     id: ElementId,
@@ -605,19 +626,77 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let m = tokens(cx).motion.clone();
+        let part =
+            |name: &'static str| ElementId::NamedChild(Box::new(self.id.clone()), name.into());
+        // Held down (`:active`): the knob stretches toward its way, 12 to 15 px over `--dur-stretch`.
+        let held_state = window.use_keyed_state(part("held"), cx, |_, _| false);
+        let held = *held_state.read(cx) && !self.disabled;
         let on = self.checked && !self.disabled;
-        let (track, knob) = if on {
-            (t.accent, t.on_accent)
-        } else {
-            (t.bg_selected, t.fg_2)
-        };
         let checked = self.checked;
+        // Motion B, idea 8: the knob lands with `--ease-pop` over `--dur-spring`, so it overshoots a little; the colours
+        // fade over `--dur-2`. All at once under reduced motion.
+        let x = motion::follow_eased(
+            part("x"),
+            match (checked, held) {
+                (false, _) => 0.,
+                (true, false) => 12.,
+                (true, true) => 9.,
+            },
+            m.or(m.dur_spring, Duration::ZERO),
+            m.ease_pop,
+            window,
+            cx,
+        );
+        let w = motion::follow(
+            part("w"),
+            if held { 15. } else { 12. },
+            m.or(m.dur_stretch, Duration::ZERO),
+            window,
+            cx,
+        );
+        let lit = motion::follow(
+            part("on"),
+            if on { 1. } else { 0. },
+            m.or(m.dur_2, Duration::ZERO),
+            window,
+            cx,
+        );
+        let t = tokens(cx);
+        // The off ring is a border; on, it takes the track's colour, so the knob keeps its place inside it.
+        let track = mix(t.bg_selected.into(), t.accent.into(), lit);
+        let ring = mix(t.line_strong.into(), t.accent.into(), lit);
+        let knob = mix(t.fg_2.into(), t.on_accent.into(), lit);
+        let (down, up, up_out) = (held_state.clone(), held_state.clone(), held_state);
+        let set = |s: Entity<bool>, v: bool| {
+            move |_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App| {
+                s.update(cx, |h, cx| {
+                    *h = v;
+                    cx.notify();
+                });
+            }
+        };
+        let release = |s: Entity<bool>| {
+            move |_: &gpui::MouseUpEvent, _: &mut Window, cx: &mut App| {
+                s.update(cx, |h, cx| {
+                    if *h {
+                        *h = false;
+                        cx.notify();
+                    }
+                });
+            }
+        };
+        let knob_sel = format!("{}-knob", self.id);
         div()
             .child(
                 div()
                     .id(self.id)
+                    .when(!self.disabled, |d| {
+                        d.on_mouse_down(gpui::MouseButton::Left, set(down, true))
+                            .on_mouse_up(gpui::MouseButton::Left, release(up))
+                            .on_mouse_up_out(gpui::MouseButton::Left, release(up_out))
+                    })
                     .flex()
                     .min_h(px(32.))
                     .items_center()
@@ -637,18 +716,18 @@ impl RenderOnce for Switch {
                             .h(px(16.))
                             .rounded(px(8.))
                             .bg(track)
-                            .when(!on, |d| d.border_1().border_color(t.line_strong))
+                            .border_1()
+                            .border_color(ring)
                             .when(self.disabled, |d| d.opacity(0.5))
                             .child(
                                 div()
+                                    .debug_selector(move || knob_sel)
                                     .absolute()
-                                    // The ring is a border here, so the knob sits 1 px further in when off.
-                                    .top(px(if on { 2. } else { 1. }))
-                                    .left(px(
-                                        if on { 2. } else { 1. } + if checked { 12. } else { 0. }
-                                    ))
-                                    .size(px(12.))
-                                    .rounded_full()
+                                    .top(px(1.))
+                                    .left(px(1. + x))
+                                    .w(px(w))
+                                    .h(px(12.))
+                                    .rounded(px(6.))
                                     .bg(knob),
                             ),
                     ),
@@ -1650,6 +1729,220 @@ pub fn panel(t: &Tokens, bg: gpui::Rgba, glow: f32) -> Div {
         .when(glow > 0., |d| d.child(glow_band(t, glow)))
 }
 
+/// The sun rising on connect (motion B, idea 5). The web's `--sun-rise` is a radial gradient, which GPUI does not draw:
+/// here it is the panel's full height of glow colour, 2.5 times the band's peak at the foot and gone at the top, as two
+/// stacked linear gradients (a long one and a bright one over the lower 55 %). `opacity` and `drop` (how far below its
+/// rest, a fraction of the height) come from `motion::sunrise`. Under the panel's content, like the band.
+pub fn sun_rise(t: &Tokens, opacity: f32, drop: f32) -> Div {
+    let g = t.glow;
+    let c: Hsla = g.color.into();
+    let (peak, tail) = (g.peak * 2.5, g.peak * 1.2);
+    let low = (peak - tail) / (1. - tail);
+    let band = |alpha: f32| {
+        gpui::linear_gradient(
+            0.,
+            gpui::linear_color_stop(
+                Hsla {
+                    a: alpha * opacity,
+                    ..c
+                },
+                0.,
+            ),
+            gpui::linear_color_stop(Hsla { a: 0., ..c }, 1.),
+        )
+        .color_space(gpui::ColorSpace::Oklab)
+    };
+    div()
+        .debug_selector(|| "sun-rise".into())
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(gpui::relative(drop))
+        .h_full()
+        .bg(band(tail))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(gpui::relative(0.55))
+                .bg(band(low)),
+        )
+}
+
+/// A checkbox (app.css `input[type=checkbox]`, motion B idea 8): a 16 px box with a 1.5 px `--line-strong` border,
+/// `--radius-sm`, on `--bg-element`. Checked, it fills with the accent over `--dur-2`, and the check draws in from the
+/// left over `--dur-3` after `--dur-1` (a box that widens over it, as the web's `clip-path`). At once under reduced
+/// motion. Not ported: the press scale (GPUI scales only an svg). Kept per `id`.
+pub fn check(id: impl Into<ElementId>, on: bool, window: &mut Window, cx: &mut App) -> Div {
+    let id = id.into();
+    let m = tokens(cx).motion.clone();
+    let fill = motion::follow(
+        ElementId::NamedChild(Box::new(id.clone()), "fill".into()),
+        if on { 1. } else { 0. },
+        m.or(m.dur_2, Duration::ZERO),
+        window,
+        cx,
+    );
+    let draw = window.use_keyed_state(
+        ElementId::NamedChild(Box::new(id), "draw".into()),
+        cx,
+        |_, _| motion::Tween::new(if on { 1. } else { 0. }),
+    );
+    let now = std::time::Instant::now();
+    let to = if on { 1. } else { 0. };
+    draw.update(cx, |d, _| {
+        if d.target() != to {
+            let wait = m.or(m.dur_1, Duration::ZERO);
+            d.go(to, now + wait, m.or(m.dur_3, Duration::ZERO), m.ease_out);
+        }
+    });
+    let d = draw.read(cx);
+    let drawn = d.at(now);
+    if d.running(now) {
+        window.request_animation_frame();
+    }
+    let t = tokens(cx);
+    div()
+        .relative()
+        .size(px(16.))
+        .flex_none()
+        .rounded(t.radius_sm)
+        .border(px(1.5))
+        .border_color(mix(t.line_strong.into(), t.accent.into(), fill))
+        .bg(mix(t.bg_element.into(), t.accent.into(), fill))
+        .when(drawn > 0., |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(0.5))
+                    .top(px(0.5))
+                    .w(px(12. * drawn))
+                    .h(px(12.))
+                    .overflow_hidden()
+                    .child(icon_bold("check").size(px(12.)).text_color(t.on_accent)),
+            )
+        })
+}
+
+/// A name with the speaking mark (motion B, idea 19): while `speaking` the name is `--accent-fg` with a 2 px accent bar
+/// under it, so the mark is a shape and not only a colour. A state, never animated (the call screen is cheap). The bar
+/// sits just under the line box, out of the layout, so nothing moves when it comes. `key` names the bar for tests
+/// (`name-bar-<key>`).
+pub fn name_bar(name: impl Into<SharedString>, speaking: bool, key: &str, t: &Tokens) -> Div {
+    let sel = format!("name-bar-{key}");
+    div()
+        .relative()
+        .min_w_0()
+        .when(speaking, |d| d.text_color(t.accent_fg))
+        .child(div().min_w_0().ellipsis().child(name.into()))
+        .when(speaking, |d| {
+            d.child(
+                div()
+                    .debug_selector(move || sel)
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(-2.))
+                    .h(px(2.))
+                    .bg(t.accent),
+            )
+        })
+}
+
+/// The empty states' amber face (motion B, idea 4; `Face.svelte` on the web), as an SVG picture: the logo's amber lit
+/// from the top left (`--face-hi` to `--face-lo`), two eyes and a smile in `--face-ink`, on the glow's halo. `shut` is
+/// the blink's second frame (the eyes at a tenth of their height). Drawn at twice its box so it stays sharp on a HiDPI
+/// screen. Facing you: the web's turn toward the pointer is not ported.
+pub fn face_svg(t: &Tokens, shut: bool) -> String {
+    let hex = |c: gpui::Rgba| {
+        let h = |v: f32| (v * 255.).round() as u8;
+        format!("#{:02x}{:02x}{:02x}", h(c.r), h(c.g), h(c.b))
+    };
+    let halo = t.face_halo().to_rgb();
+    let ry = if shut { 0.34 } else { 3.4 };
+    format!(
+        concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="152" height="152" viewBox="0 0 76 76">"#,
+            r#"<defs><radialGradient id="g" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="{hi}"/>"#,
+            r#"<stop offset="1" stop-color="{lo}"/></radialGradient></defs>"#,
+            r#"<circle cx="38" cy="40" r="30" fill="{halo}" fill-opacity="{a}"/>"#,
+            r#"<circle cx="38" cy="38" r="24" fill="url(#g)"/>"#,
+            r#"<ellipse cx="30" cy="35" rx="2.6" ry="{ry}" fill="{ink}"/>"#,
+            r#"<ellipse cx="46" cy="35" rx="2.6" ry="{ry}" fill="{ink}"/>"#,
+            r#"<path d="M30 45 Q38 51 46 45" stroke="{ink}" stroke-width="2.6" fill="none" stroke-linecap="round"/>"#,
+            "</svg>"
+        ),
+        hi = hex(t.face_hi),
+        lo = hex(t.face_lo),
+        halo = hex(gpui::Rgba { a: 1., ..halo }),
+        a = halo.a,
+        ink = hex(t.face_ink),
+        ry = ry,
+    )
+}
+
+/// [`face_svg`] as a picture, made once per look and frame.
+fn face_image(t: &Tokens, shut: bool) -> Arc<gpui::Image> {
+    thread_local! {
+        static MADE: std::cell::RefCell<HashMap<String, Arc<gpui::Image>>> = Default::default();
+    }
+    let svg = face_svg(t, shut);
+    MADE.with(|m| {
+        m.borrow_mut()
+            .entry(svg.clone())
+            .or_insert_with(|| {
+                Arc::new(gpui::Image::from_bytes(
+                    gpui::ImageFormat::Svg,
+                    svg.into_bytes(),
+                ))
+            })
+            .clone()
+    })
+}
+
+/// The face with its blink, kept per `id`: two frames, the eyes shut for 160 ms every 5 s (`motion::blink`). No frame
+/// is drawn in between: a timer wakes the window at the next change only. While `still` (in a call: the call screen is
+/// cheap) or under reduced motion it does not blink and sets no timer.
+pub fn face(
+    id: impl Into<ElementId>,
+    size: f32,
+    still: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    struct Blink {
+        since: std::time::Instant,
+        wake: Option<gpui::Task<()>>,
+    }
+    let still = still || tokens(cx).motion.reduced;
+    let st = window.use_keyed_state(id, cx, |_, _| Blink {
+        since: std::time::Instant::now(),
+        wake: None,
+    });
+    let since = st.read(cx).since.elapsed();
+    let (shut, next) = if still {
+        (false, None)
+    } else {
+        let (shut, next) = motion::blink(since);
+        (shut, Some(next))
+    };
+    let wake = next.map(|n| {
+        window.spawn(cx, async move |cx| {
+            cx.background_executor().timer(n).await;
+            let _ = cx.update(|window, _| window.refresh());
+        })
+    });
+    st.update(cx, |b, _| b.wake = wake);
+    let t = tokens(cx);
+    div()
+        .debug_selector(move || format!("face-{}", if shut { "shut" } else { "open" }))
+        .flex_none()
+        .size(px(size))
+        .child(img(face_image(t, shut)).size(px(size)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1662,5 +1955,43 @@ mod tests {
         assert_eq!(avatar_slot("abc", "#7c8cff"), avatar_slot("abc", "nope"));
         assert_eq!(initials("bartholomew  featherstonehaugh smith"), "BF");
         assert_eq!(initials("  "), "");
+    }
+
+    #[test]
+    fn primary_and_secondary_buttons_get_an_amber_light() {
+        let mut t = Tokens::default();
+        let p = hover_light(&t, Variant::Primary).unwrap();
+        assert!((p.a - 0.3).abs() < 1e-4);
+        let s = hover_light(&t, Variant::Secondary).unwrap();
+        assert!((s.a - 0.22).abs() < 1e-4, "--btn-light-line");
+        for v in [
+            Variant::Call,
+            Variant::Ghost,
+            Variant::Danger,
+            Variant::DangerGhost,
+        ] {
+            assert!(hover_light(&t, v).is_none(), "{v:?}");
+        }
+        t.motion.reduced = true;
+        assert!(
+            hover_light(&t, Variant::Primary).is_none(),
+            "no light under reduced motion"
+        );
+    }
+
+    #[test]
+    fn the_face_is_the_mockups_svg_in_two_frames() {
+        let t = Tokens::default();
+        let open = face_svg(&t, false);
+        let shut = face_svg(&t, true);
+        for part in [
+            "#ffcf55",
+            "#d88f08",
+            "#2a1a02",
+            r#"d="M30 45 Q38 51 46 45""#,
+        ] {
+            assert!(open.contains(part), "{part}");
+        }
+        assert!(open.contains(r#"ry="3.4""#) && shut.contains(r#"ry="0.34""#));
     }
 }
