@@ -27,7 +27,7 @@
   }
 </script>
 
-<header class="flex h-12 shrink-0 items-center gap-3 border-b border-subtle px-4">
+<header class="flex h-12 shrink-0 items-center gap-3 px-4">
   {#if sidebar.collapsed}
     <span class="-ml-2"><IconButton icon={I.sidebar} label="Show sidebar" tip aria-expanded="false" aria-controls="sidebar" onclick={() => setCollapsed(false)} /></span>
   {/if}

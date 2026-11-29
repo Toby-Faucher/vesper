@@ -33,7 +33,7 @@ export function applyScheme(choice: Choice, root: HTMLElement = document.documen
   root.setAttribute('data-scheme', scheme);
   applyAccent(loadAccent(), root);
   const doc = root.ownerDocument;
-  const colour = doc && getComputedStyle(root).getPropertyValue('--bg-app').trim();
+  const colour = doc && getComputedStyle(root).getPropertyValue('--bg-canvas').trim();
   if (colour) doc.querySelector('meta[name="theme-color"]')?.setAttribute('content', colour);
   return scheme;
 }

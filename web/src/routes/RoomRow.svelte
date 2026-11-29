@@ -26,7 +26,7 @@
 </script>
 
 <li>
-  <div class="row group flex h-7 items-center rounded-sm" class:current class:unread={!!u?.unread}>
+  <div class="row group flex h-(--row-h) items-center rounded-sm" class:current class:unread={!!u?.unread}>
     <a href={href({ name: 'room', id: room.id })} aria-current={current ? 'page' : undefined} aria-label={label} title={room.name}
       {@attach intent(() => { prefetchRoom(room.id); import('./Chat.svelte').catch(() => {}); }, { cue: true })} class="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-sm px-2">
       {#if dmUser}<Avatar user={dmUser} size={20} />{/if}

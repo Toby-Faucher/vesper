@@ -330,10 +330,12 @@
   .msg:hover :is(.gtime, .tools, .quiet), .msg:focus-within :is(.gtime, .tools, .quiet) { transition-duration: var(--dur-2); }
   .msg:hover .gtime, .msg:focus-within .gtime { opacity: 1; }
   .clamp {
-    max-height: 400px; /* 20 lines */
+    max-height: calc(20 * var(--lh-chat)); /* 20 lines */
     overflow: hidden;
     mask-image: linear-gradient(to bottom, var(--bg-app) 75%, transparent); /* a mask: only the alpha counts */
   }
+  /* Message text is a step above the UI's 13/20 (--text-chat, 15/23). */
+  .body { font-size: var(--text-chat); line-height: var(--lh-chat); }
   /* The (edited) and Pinned note ends the text's last line instead of taking a line of its own. */
   .body > :global(div) { display: inline; }
   .note { margin-left: 4px; font-size: 12px; line-height: 16px; white-space: nowrap; }

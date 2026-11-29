@@ -702,7 +702,7 @@ Notifications while Vesper is closed (issue #58): "alice mentioned you in Games"
 - **The worker** shows the notification (tag `<kind>-<room id>`, so a voice push never replaces a mention), focuses an open Vesper tab and asks it to open the room (the app navigates
   in place, so a call goes on) or opens `/r/<id>`, and resubscribes on `pushsubscriptionchange` with the device's switches. It has
   no fetch handler and caches nothing.
-- **Install.** `web/public/manifest.webmanifest` (standalone, `#131110`, 192 and 512 px icons) is linked from `index.html`. Under the
+- **Install.** `web/public/manifest.webmanifest` (standalone, `#0b0a09`, 192 and 512 px icons) is linked from `index.html`. Under the
   CSP the manifest falls under `default-src 'self'` and the worker under `worker-src 'self'`; nothing changed in the policy.
 
 Verified: unit tests in `push.rs` (RFC 8291 vector, VAPID JWT signature, `aud`, `exp` at most 24 h, `sub`, the SSRF matrix, the
