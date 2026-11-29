@@ -174,6 +174,12 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   over the pane, so only its own box lays out again. Popovers and menus scale from the middle of their anchor's facing
   edge (`transform-origin`); dialogs stay centred. The desktop's popovers fade only (GPUI has no element scale).
 
+**The room list's spotlight** (`spotlight`, in `motion-late.ts`): a soft warm light (140 px, `--spot-fill`) follows the pointer
+over the room list, and the rows near it catch it on their edge (a 1 px ring, `--spot-line`). It is a fixed background,
+moved at most once a frame, and only while the pointer is over the list. It is off while you are in a call (a repaint per
+move is not worth it there), under reduced motion and for touch. Web only: GPUI has no radial gradient or mask, so the desktop keeps
+its plain hover fill.
+
 **The room switch** (`room-switch.ts`, in the chat chunk): opening another room crossfades the header (and the
 composer) in place over `--dur-2`, then the messages on screen rise 10 px and fade in one after another, newest first,
 24 ms apart, each over `--dur-2` x 1.1, starting at `--dur-2` x 0.3. At most nine rows move; the rest, and rows off
