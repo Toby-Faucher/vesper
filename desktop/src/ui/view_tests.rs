@@ -3236,7 +3236,7 @@ fn twemoji_draws_standard_emoji_and_keeps_the_text(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("pick-40-0").is_some());
 
     view.update_in(cx, |v, window, cx| {
-        v.open_page(At::Settings(Section::Appearance), window, cx)
+        v.open_page(At::Settings(Section::Appearance), window, cx);
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("twemoji-credit").is_some());

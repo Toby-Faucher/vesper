@@ -340,7 +340,7 @@ impl Call {
 pub const EMOJI_LIST: &str = "emoji:list";
 
 /// The New poll dialog's state; its text fields are the view's.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct PollForm {
     pub busy: bool,
     pub error: String,
@@ -4111,7 +4111,7 @@ mod tests {
             "{cmds:?}"
         );
         let cmds = m.apply(Event::SoundList(Ok(SoundList {
-            sounds: vec![clip.clone()],
+            sounds: vec![clip],
             can_add: true,
             can_manage: false,
             max_ms: 5000,

@@ -1116,7 +1116,7 @@ impl Vesper {
                                             .primary()
                                             .disabled(!m.can_add_emoji())
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.pick_emoji_file(cx)
+                                                this.pick_emoji_file(cx);
                                             })),
                                     ),
                                 ),
@@ -1147,7 +1147,7 @@ impl Vesper {
                 .map_or("Someone".to_string(), |u| u.display_name.clone());
             let ename = e.name.clone();
             let sel = format!("emoji-delete-{}", e.name);
-            let del = div().debug_selector(move || sel.clone()).child(
+            let del = div().debug_selector(move || sel).child(
                 Button::new(
                     SharedString::from(format!("emoji-delete-{}", e.name)),
                     "Delete",
@@ -1898,7 +1898,7 @@ impl Vesper {
                             Method::DELETE,
                             format!("/api/emoji/{name}"),
                             None,
-                        )
+                        );
                     }),
                 ))),
             Ask::RemoveSound(s) => {
@@ -1919,7 +1919,7 @@ impl Vesper {
                                 Method::DELETE,
                                 format!("/api/sounds/{id}"),
                                 None,
-                            )
+                            );
                         }),
                     )))
             }
