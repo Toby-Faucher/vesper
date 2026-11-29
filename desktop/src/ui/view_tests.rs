@@ -2154,6 +2154,10 @@ fn a_picture_opens_in_the_viewer(cx: &mut TestAppContext) {
         !cmds.iter().any(|c| matches!(c, Cmd::Download { .. })),
         "not the system's viewer"
     );
+    assert!(
+        cx.debug_bounds("viewer-stand-in").is_some(),
+        "the timeline's copy shows while the full size comes"
+    );
     apply(
         &view,
         cx,
@@ -2168,6 +2172,10 @@ fn a_picture_opens_in_the_viewer(cx: &mut TestAppContext) {
         },
     );
     assert!(cx.debug_bounds("viewer").is_some());
+    assert!(
+        cx.debug_bounds("viewer-stand-in").is_none(),
+        "the full size took its place"
+    );
     cx.simulate_keystrokes("escape");
     view.read_with(cx, |v, _| assert!(v.viewer.is_none()));
 
