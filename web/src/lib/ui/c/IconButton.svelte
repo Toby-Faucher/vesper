@@ -1,9 +1,11 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import type { HTMLButtonAttributes } from 'svelte/elements';
   import type { IconPath } from '../icons';
   import Icon from './Icon.svelte';
   // `pressed` given means a toggle (aria-pressed); `tip` shows the label as the CSS tooltip from app.css, below the button,
   // or above it with 'up' (near the bottom edge). `danger` draws the icon in the danger colour (a state that is on, like muted).
+  // Children, when given, are drawn instead of the icon (the call bar's mute and deafen draw their own slash).
   let {
     icon,
     label,
@@ -11,6 +13,7 @@
     tip = false,
     danger = false,
     el = $bindable(null),
+    children,
     ...rest
   }: {
     icon: IconPath;
@@ -19,11 +22,12 @@
     tip?: boolean | 'up';
     danger?: boolean;
     el?: HTMLButtonElement | null; // bind:el to anchor a Popover or Menu
+    children?: Snippet;
   } & Omit<HTMLButtonAttributes, 'children'> = $props();
 </script>
 
 <button bind:this={el} type="button" {...rest} class="ib" class:danger aria-label={label} aria-pressed={pressed} data-tip={tip ? label : undefined} data-tip-up={tip === 'up' || undefined}>
-  <Icon d={icon} />
+  {#if children}{@render children()}{:else}<Icon d={icon} />{/if}
 </button>
 
 <style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Face from '../lib/ui/c/Face.svelte';
   // The scrolling list of one room. Every message `article` is a direct child of the scroll container (the e2e measures
   // an article against its parentElement); day and New rows are siblings. It follows the bottom only when already
   // there, keeps the view still when older pages load above, opens at the New row when the first unread message is
@@ -343,7 +344,7 @@
       <p class="px-4 pt-2 text-sm text-fg-3" role="status">{UI_MESSAGES.chatLoading}</p>
     {:else if empty}
       <!-- At the foot of the list, where the first message will land, not centred like a page. -->
-      <div class="flex h-full flex-col justify-end pr-4 pl-17"><p class="text-base font-medium text-fg">No messages yet.</p><p class="text-sm text-fg-3">Say hello.</p></div>
+      <div class="flex h-full flex-col items-start justify-end pr-4 pl-17"><span class="mb-2 -ml-1.5"><Face size={56} /></span><p class="text-base font-medium text-fg">No messages yet.</p><p class="text-sm text-fg-3">Say hello.</p></div>
     {/if}
     {#if log?.moreBefore}
       <div class="py-2 pl-17"><Button size="sm" loading={loadingOlder} onclick={older}>Load older messages</Button></div>

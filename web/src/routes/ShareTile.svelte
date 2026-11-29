@@ -117,13 +117,15 @@
     void popOut(stream, () => (shares.popped = null));
   }
   const hide = () => (shares.hidden = new Set(shares.hidden).add(userId));
+  // Speaking marks (state, never animated): the tile's edge turns accent and the name gets its bar.
+  const speaking = $derived(voice.speaking.has(userId));
   const marks = $derived(onpick ? [] : shares.markers.filter((m) => m.share === userId));
 </script>
 
 <svelte:document onfullscreenchange={() => (full = isFull())} />
 <svelte:window onkeydowncapture={onkeydown} />
 
-<div class="tile relative aspect-video overflow-hidden border border-subtle bg-sidebar {full ? '' : onpick ? 'w-44 rounded-md' : 'rounded-lg'}" role="group"
+<div data-speaking={speaking ? 'true' : 'false'} class="tile relative aspect-video overflow-hidden border border-subtle bg-sidebar {full ? '' : onpick ? 'w-44 rounded-md' : 'rounded-lg'}" role="group"
   aria-label={M.shareTile(u.display_name)} bind:this={tile}>
   <!-- Point and zoom clicks need a pointer; the toolbar buttons below take the keyboard. -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -159,7 +161,7 @@
     </div>
   {/if}
   <div class="pointer-events-none absolute inset-x-2 bottom-2 flex min-w-0 gap-1.5">
-    <span class="flex items-center gap-1.5 rounded-md bg-app text-xs text-fg h-6 pr-2 pl-0.5 whitespace-nowrap"><Avatar user={u} size={20} />{u.display_name}</span>
+    <span class="flex items-center gap-1.5 rounded-md bg-app text-xs text-fg h-6 pr-2 pl-0.5 whitespace-nowrap"><Avatar user={u} size={20} /><span class="name-bar">{u.display_name}</span><span class="sr-only">{speaking ? ', speaking' : ''}</span></span>
     {#if line && !onpick}<span class="flex items-center gap-1.5 rounded-md bg-app text-xs text-fg hov truncate px-2 tabular-nums">{line}</span>{/if}
   </div>
 </div>
@@ -168,5 +170,7 @@
   .cover:focus-visible { outline-offset: -2px; } /* inside the tile, which clips */
   .hov { transition: opacity var(--dur-2) var(--ease-out); }
   .tile:not(:hover, :focus-within) .hov { opacity: 0; }
+  /* An outline, so it draws over the picture: the 1 px border turns accent and a second pixel sits inside it. */
+  .tile[data-speaking='true'] { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -2px; }
   .dot { box-shadow: 0 0 0 1px var(--bg-app); }
 </style>

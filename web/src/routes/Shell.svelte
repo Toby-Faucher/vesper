@@ -167,7 +167,9 @@
   <!-- Hidden, not removed, while collapsed, so the toggles' aria-controls always points at it. Inert from the moment it
        is hidden: while it slides out it is still drawn, fixed over the left edge, out of the grid. -->
   <div id="sidebar" class="min-h-0 min-w-0" class:leaving={sidebar.collapsed && sidebar.sliding} hidden={sidebar.collapsed && !sidebar.sliding} inert={sidebar.collapsed}><Sidebar current={room?.id ?? null} /></div>
-  <main id="main" tabindex="-1" bind:this={mainEl} class="panel relative flex min-h-0 min-w-0 flex-col">
+  <main id="main" tabindex="-1" bind:this={mainEl} class="panel relative isolate flex min-h-0 min-w-0 flex-col">
+    <!-- The band breathing while a call connects and the sun rising when it is up, from the call chunk. -->
+    {#if voice.joining || voice.reconnecting || voice.joined}{#await loadCall() then m}<m.Sun />{/await}{/if}
     <ConnectionBanner />
     {#if room}
       <RoomView {room} />
@@ -176,9 +178,8 @@
         {@render pageHeader('')}
         <div class="center">
         {#if r.name === 'room'}
-          <EmptyState title={UI_MESSAGES.roomMissing} body={UI_MESSAGES.roomMissingBody}>
-            {#snippet action()}{#if rooms[0]}<Button onclick={() => navigate(href({ name: 'room', id: rooms[0].id }))}>{UI_MESSAGES.openFirstRoom(rooms[0].name)}</Button>{/if}{/snippet}
-          </EmptyState>
+          <!-- A bad link: the drawn doorway (Gone.svelte), lazy. -->
+          {#await import('./Gone.svelte') then m}<m.default room />{/await}
         {:else}
           <EmptyState title={UI_MESSAGES.noRooms} body={UI_MESSAGES.noRoomsBody} />
         {/if}
@@ -196,9 +197,7 @@
     {:else}
       {@render pageHeader('')}
       <div class="center">
-        <EmptyState title={UI_MESSAGES.pageMissing}>
-          {#snippet action()}<Button onclick={() => navigate('/')}>{UI_MESSAGES.goHome}</Button>{/snippet}
-        </EmptyState>
+        {#await import('./Gone.svelte') then m}<m.default />{/await}
       </div>
     {/if}
     <!-- The call bar is in the call chunk, loaded before a join can finish. -->
