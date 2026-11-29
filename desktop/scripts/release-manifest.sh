@@ -17,9 +17,12 @@ pkg="$(cd "$(dirname "$0")/.." && pwd)/package"
 repo=${GITHUB_REPOSITORY:-Toby-Faucher/vesper}
 base="https://github.com/$repo/releases/download/v$version"
 
-case "$version" in
-  *[!0-9.]* | '') echo "not a plain version: $version" >&2; exit 1 ;;
-esac
+# x.y.z, or a release candidate x.y.z-rc.N. The app never offers a candidate (update.rs reads only x.y.z), and GitHub's
+# latest release skips a prerelease, so a candidate's files reach only people who download them by hand.
+if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+  echo "not a plain version: $version" >&2
+  exit 1
+fi
 
 # The file's signature matches one of the keys the app trusts.
 trusted() {
