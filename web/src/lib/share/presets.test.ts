@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { PRESETS, fitted, presetKbps, scaleFor } from './presets';
+import { PRESETS, PRESET_KBPS, fitted, scaleFor } from './presets';
 
 describe('presets', () => {
-  it('Sharp is 1440p at 15 fps in 4 Mbps; Smooth is 1080p at 60 fps in 8 Mbps, 5 Mbps at 30 fps', () => {
+  it('Sharp is 1440p at 15 fps; Smooth is 1080p at 60 fps; both in 4 Mbps', () => {
     expect(PRESETS).toEqual({ sharp: { fps: 15, size: '1440' }, smooth: { fps: 60, size: '1080' } });
-    expect([presetKbps('sharp', 15), presetKbps('sharp', 60)]).toEqual([4_000, 4_000]);
-    expect([presetKbps('smooth', 60), presetKbps('smooth', 30), presetKbps('smooth', 15)]).toEqual([8_000, 5_000, 5_000]);
+    expect(PRESET_KBPS).toBe(4_000);
   });
   it('fits a picture into the size by pixels, keeping its shape', () => {
     expect(fitted(3840, 2160, '1440')).toEqual({ w: 2560, h: 1440 });

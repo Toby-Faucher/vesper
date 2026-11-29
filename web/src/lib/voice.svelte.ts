@@ -602,7 +602,7 @@ function shareKbps(code: NonNullable<typeof stack>, s: ShareSettings, track: Med
   const { width = 0, height = 0 } = track.getSettings();
   const { w, h } = code.fitted(width, height, s.size);
   const ceiling = code.ceilingKbps(code.engineOf(navigator.userAgent), w, h);
-  return Math.min(s.kbps ?? code.suggestKbps(null, ceiling, code.presetKbps(s.prefer, s.fps)), ceiling);
+  return Math.min(s.kbps ?? code.suggestKbps(null, ceiling, code.PRESET_KBPS), ceiling);
 }
 function applyMine(): Promise<unknown> {
   const m = shares.mine;

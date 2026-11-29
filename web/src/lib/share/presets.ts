@@ -16,9 +16,10 @@ export const PRESETS: Record<Prefer, { fps: Fps; size: Size }> = {
   smooth: { fps: 60, size: '1080' },
 };
 
-/** The bitrate a preset starts at, before the upload limits it. Sharp: about LiveKit's 1080p15 (2.5 Mbps) scaled to
- * 1440p. Smooth: LiveKit's 1080p30 (5 Mbps), and 8 Mbps for 60 fps. */
-export const presetKbps = (prefer: Prefer, fps: number): number => (prefer === 'sharp' ? 4_000 : fps > 30 ? 8_000 : 5_000);
+/** The bitrate both presets start at, before the upload limits it: about LiveKit's 1080p15 (2.5 Mbps) scaled to 1440p.
+ * Smooth had 8 Mbps (5 Mbps at 30 fps) until 2026-11-29: a sender that fast overflows an upload that drops, and its
+ * viewers freeze longer (docs/testing/latency.md, "A web sender on a squeezed upload"). */
+export const PRESET_KBPS = 4_000;
 
 /** How much to scale a `w` x `h` picture down so it fits `size`: 1 or more. 1 for an unknown size. */
 export function scaleFor(w: number, h: number, size: Size): number {

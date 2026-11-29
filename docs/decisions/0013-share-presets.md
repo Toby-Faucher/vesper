@@ -1,6 +1,6 @@
 # 0013. Sharp and Smooth are presets of frame rate, size and bitrate, the same on web and desktop
 
-Status: accepted, 2026-11-28. Changes goal 2 of the [screen share spec](../superpowers/specs/2026-11-09-screen-share-design.md)
+Status: accepted, 2026-11-28; Smooth's bitrate lowered to 4 Mbps on 2026-11-29 (below). Changes goal 2 of the [screen share spec](../superpowers/specs/2026-11-09-screen-share-design.md)
 (a share at the screen's own size) and the quality options of [ADR 0011](0011-desktop-screen-share-send.md).
 
 Context: "Keep text sharp" and "Keep motion smooth" only set the browser's content hint and degradation preference. The web sent
@@ -19,10 +19,10 @@ Decision:
 |---|---|---|
 | Frame rate | 15 fps | 60 fps |
 | Size | up to 1440p (2560x1440 worth of pixels, any shape) | up to 1080p (1920x1080 worth of pixels) |
-| Bitrate | 4 Mbps | 8 Mbps; 5 Mbps at 30 fps or less |
+| Bitrate | 4 Mbps | 4 Mbps (8 Mbps, and 5 Mbps at 30 fps or less, until 2026-11-29) |
 | Web content hint, degradation | `detail`, `maintain-resolution` | `motion`, `maintain-framerate` |
 
-- The same on both clients: `web/src/lib/share/presets.ts` and `desktop/src/voice/share.rs` (`preset`, `preset_kbps`, `Size`).
+- The same on both clients: `web/src/lib/share/presets.ts` and `desktop/src/voice/share.rs` (`preset`, `PRESET_KBPS`, `Size`).
   Each has a test with the same numbers.
 - Sharp's 4 Mbps is LiveKit's 1080p15 (2.5 Mbps) scaled to 1440p's 1.8 times the pixels. Smooth's 5 Mbps is LiveKit's 1080p30;
   60 fps gets 8 Mbps, the web's old unmeasured suggestion.
@@ -54,3 +54,13 @@ Not verified: a real screen and a real call on either client, Firefox, Windows, 
 Consequences: text looks the same or sharper for less upload, and a 4K screen no longer asks for 4K at 60 fps. Fast scrolling or
 video in Sharp shows at 15 fps, which is what Smooth is for. A 4K screen in Sharp sends 1440p: "The screen's own size" is there
 for small text on a big screen.
+
+## 2026-11-29: Smooth starts at 4 Mbps
+
+Smooth now starts at 4 Mbps at every frame rate, as Sharp does. Toby chose it after the squeeze test (`web/e2e/share-squeeze.mjs`):
+a web sender at 8 Mbps whose upload drops to 1 Mbps sends about a second of video into a link that cannot take it, and the
+viewer freezes for about 5 s. At 4 Mbps the relay dropped about half as many packets, and the frame rate came back sooner.
+Picture quality on a free link is lower: the encoder's QP rose from 38 to 59 at 1080p60 and from 7 to 20 at 720p30 on the
+test's hard synthetic picture. The runs and the table are in [latency.md](../testing/latency.md#a-web-sender-on-a-squeezed-upload).
+The desktop app follows its upload's estimate itself (ADR 0016), but takes the same number so the presets stay the same.
+The person can still raise the bitrate in the share dialog.

@@ -17,7 +17,7 @@ export function ceilingKbps(engine: Engine, width: number, height: number): numb
   return 2_000;
 }
 
-/** About half the measured upload, rounded to 500, never above the preset's bitrate (`presetKbps`), 10 Mbps or the ceiling.
+/** About half the measured upload, rounded to 500, never above the preset's bitrate (`PRESET_KBPS`), 10 Mbps or the ceiling.
  * Unmeasured: the preset's bitrate. */
 export function suggestKbps(uploadKbps: number | null, ceiling: number, preset: number): number {
   const want = uploadKbps === null ? preset : Math.min(preset, Math.round(uploadKbps / 2 / 500) * 500);

@@ -142,7 +142,9 @@ To repeat it: build `vesper-server` and `vesper-loadtest` as in section 1, start
 viewer sees. Alice shares a fake 1280x720 screen that changes every frame; bob watches. Alice's upload goes through a UDP relay in
 the script (`e2e/relay.mjs`, a rate limit behind a 200 ms queue; the server advertises the relay with `VESPER_PUBLIC_HOST` and
 `VESPER_UDP_PORT_PUBLIC`): free for 10 s, 1 Mbps for 15 s, free for 15 s, once with Sharp and once with Smooth. It prints both
-sides' WebRTC stats every second and a summary of each stretch. It fails only if no video gets through. `SENDER=firefox` shares
+sides' WebRTC stats every second and a summary of each stretch. It fails only if no video gets through. `PRESETS=smooth` runs
+only the presets named, `KBPS=4000` moves the bitrate slider there, and `SCREEN=1920x1080@60` draws the fake screen at another
+size and frame rate. `SENDER=firefox` shares
 from Playwright's Firefox, where it is installed (CI installs Chromium only). Locally, `E2E_CHROMIUM` can point at a Chromium
 Playwright did not download.
 
@@ -167,6 +169,39 @@ What it shows, for Chromium:
 - Recovery is slow: the estimate climbs a few percent a second. Sharp's QP took about 14 s to come back; Smooth was still at
   640x360 after 15 s.
 - Not measured: Firefox (its stats have no `targetBitrate` or `qualityLimitationReason`), a real network, and an unloaded machine.
+
+#### Smooth's bitrate
+
+Smooth started at 8 Mbps at 60 fps until 2026-11-29 ([ADR 0013](../decisions/0013-share-presets.md)). To pick a lower start,
+the script ran on GitHub's runners (ubuntu-24.04, Chromium 1217; bawn's load starved Chromium's encoder) with `PRESETS=smooth`
+and each `KBPS`, on two screens: 720p at 30 fps and 1080p at 60 fps. Three runs each. Numbers are the mean of the three.
+"Frozen" is the viewer's total freeze time in the 15 s squeeze; "back" is the seconds until the viewer's frame rate is 80 % of
+the free stretch's again, counted from the squeeze (never: not within the 15 s). QP is the viewer's on the free link: higher is
+blockier (VP8's scale goes to 127). The picture is 200 coloured squares that all move every frame, much harder than a real
+screen, so the QP is the worst case.
+
+| Screen | Bitrate | QP, free | Frozen, squeezed | Packets dropped | fps, squeezed | Back |
+|---|---|---|---|---|---|---|
+| 720p30 | 8000 | 7 | 4.1 s | 904 | 11.7 | 13 to 14 s |
+| 720p30 | 6000 | 13 | 4.9 s | 703 | 12.0 | 11 to 14 s |
+| 720p30 | 5000 | 16 | 3.0 s | 356 | 17.1 | 11 to 12 s |
+| 720p30 | **4000** | 20 | 3.3 s | 618 | 16.6 | 8 to 9 s |
+| 720p30 | 3000 | 34 | 2.1 s | 312 | 22.8 | 6 s |
+| 1080p60 | 8000 | 38 | 5.4 s | 1170 | 9.3 | never |
+| 1080p60 | 6000 | 55 | 5.1 s | 864 | 9.5 | never |
+| 1080p60 | 5000 | 66 | 5.2 s | 860 | 8.9 | never |
+| 1080p60 | **4000** | 59 | 4.9 s | 632 | 13.2 | 15 s, or never (1 of 3) |
+| 1080p60 | 3000 | 76 | 2.7 s | 287 | 21.7 | 15 s |
+
+What it shows:
+
+- Less before the drop means less lost in the second the estimate takes to react: 4 Mbps drops about half the packets 8 Mbps
+  does, and the frame rate comes back sooner. Total freeze time falls less (10 to 20 %): most of it is in the first seconds.
+- 3 Mbps freezes least, but its QP at 1080p60 (76) is blocky even on a free link. 4 Mbps is the lowest that keeps the free
+  picture near 8 Mbps's at 720p.
+- 1080p60 at 4 Mbps came out at a lower QP than at 5 Mbps in all three runs. Not explained; the rest of the column rises as
+  expected.
+- Not measured: a real screen or game, Firefox, a real network.
 
 ## 2. Mouth-to-ear latency: acoustic loopback
 

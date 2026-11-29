@@ -22,7 +22,7 @@ use super::theme::{TEXT_XS, TextStepExt, tokens};
 use crate::model::{Model, Phase};
 use crate::settings::{MAX_KBPS, MIN_KBPS};
 use crate::voice::capture::{self, Choice, Source};
-use crate::voice::share::{FPS, Size, preset, preset_kbps};
+use crate::voice::share::{FPS, PRESET_KBPS, Size, preset};
 
 /// The open share dialog: the choices so far. `edit`: the running share's settings, else a new share.
 pub struct Dialog {
@@ -31,22 +31,12 @@ pub struct Dialog {
     pub(super) sharp: bool,
     pub(super) size: Size,
     pub(super) kbps: Entity<SliderState>,
-    /// The bitrate is the person's own (saved, or the slider moved), else it follows the preset.
+    /// The bitrate is the person's own (saved, or the slider moved), else the preset's: saved as none.
     own: bool,
     /// The screens and windows to choose from (none under Wayland, where the system asks), and the one chosen.
     pub(super) sources: Vec<Choice>,
     pub(super) pick: Option<Source>,
     _sub: Subscription,
-}
-
-impl Dialog {
-    /// A changed preset or frame rate: the bitrate follows unless it is the person's own.
-    fn follow(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
-        if !self.own {
-            let kbps = preset_kbps(self.sharp, self.fps) as f32;
-            self.kbps.update(cx, |s, cx| s.set_value(kbps, window, cx));
-        }
-    }
 }
 
 /// The line chosen when the dialog opens: the last choice while it is still there, else the first (the primary
@@ -85,7 +75,7 @@ impl Vesper {
             Some(m) => (true, m.fps, m.kbps, m.sharp, m.size),
             None => {
                 let fps = u8::try_from(s.share_fps).unwrap_or(preset(s.share_sharp).0);
-                let kbps = s.share_kbps.unwrap_or(preset_kbps(s.share_sharp, fps));
+                let kbps = s.share_kbps.unwrap_or(PRESET_KBPS);
                 (false, fps, kbps, s.share_sharp, s.share_size)
             }
         };
@@ -218,11 +208,10 @@ impl Vesper {
             Some(usize::from(!sharp)),
             400.,
             cx,
-            |this, i, window, cx| {
+            |this, i, _, _| {
                 if let Some(d) = this.send.as_mut() {
                     d.sharp = i == 0;
                     (d.fps, d.size) = preset(d.sharp);
-                    d.follow(window, cx);
                 }
             },
         );
@@ -232,10 +221,9 @@ impl Vesper {
             FPS.iter().position(|&f| f == fps),
             200.,
             cx,
-            |this, i, window, cx| {
+            |this, i, _, _| {
                 if let Some(d) = this.send.as_mut() {
                     d.fps = FPS[i];
-                    d.follow(window, cx);
                 }
             },
         );
