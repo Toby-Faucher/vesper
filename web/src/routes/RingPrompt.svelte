@@ -62,6 +62,7 @@
   <div
     bind:this={el}
     role="alertdialog"
+    tabindex="-1"
     aria-labelledby="ring-title"
     aria-describedby="ring-body"
     class="prompt"

@@ -95,7 +95,7 @@ describe('Signaling', () => {
     expect(cb).toHaveBeenCalledWith(false, 4001); // closed by the server
   });
   it('close() reports the close as ours', () => {
-    const { s, ws } = make();
+    const { s } = make();
     const cb = vi.fn();
     s.onClose(cb);
     s.close();

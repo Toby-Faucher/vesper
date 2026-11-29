@@ -246,7 +246,8 @@ scripts/check.sh --help   # the step list
 
 The full run stops at the first failure. Steps: `fmt`, `clippy` (`-D warnings`), `test` (nextest, `ci` profile), `bindings` (committed `ts-rs`
 output matches the Rust types), `deny`, `secrets`, `wording`, `scripts` (every `scripts/test-*.sh`), `shell` and `web`.
-`deny` needs network for the advisory database. `web` runs `npm ci` in `web/`, then svelte-check and vitest side by side,
+`deny` needs network for the advisory database. `web` runs `npm ci` in `web/`, then svelte-check (a warning fails it, and
+`tsconfig.json` turns on unused locals, unused parameters and switch fallthrough) and vitest side by side,
 then the build and gzip size budgets (`npm run ci` runs the same parts one after another)
 (`web/scripts/size-check.mjs`, files in `dist/assets` only; the wasm and the model are not counted). It prints five numbers and
 fails above each budget: first load JS 70 kB (the entry chunk in `dist/index.html`, its modulepreloads and every chunk they import
