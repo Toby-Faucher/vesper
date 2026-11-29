@@ -1371,29 +1371,28 @@ impl Vesper {
             .map(|r| r.emoji.clone())
             .collect();
         let body = self.emoji_panel(PickFor::React(id), &given, &t, cx);
+        // Anchored at the button's top: it opens 4 px under the 24 px button, or flips above it when there is no
+        // room below (anchored's default fit), as the web's Popover does. The padding keeps the gap either way.
         div()
             .absolute()
-            .top(px(24.))
+            .top_0()
             .left_0()
             .child(
                 deferred(
-                    anchored()
-                        .anchor(Corner::TopLeft)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(
-                            div().pt(px(4.)).child(
-                                popover_frame(cx)
-                                    .id(SharedString::from(format!("picker-{id}")))
-                                    .debug_selector(move || format!("picker-{id}"))
-                                    .max_w(px(PICKER_W + 10.))
-                                    .opacity(o)
-                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                        this.model.picking = None;
-                                        cx.notify();
-                                    }))
-                                    .child(body),
-                            ),
+                    anchored().anchor(Corner::TopLeft).child(
+                        div().pt(px(28.)).pb(px(4.)).child(
+                            popover_frame(cx)
+                                .id(SharedString::from(format!("picker-{id}")))
+                                .debug_selector(move || format!("picker-{id}"))
+                                .max_w(px(PICKER_W + 10.))
+                                .opacity(o)
+                                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                    this.model.picking = None;
+                                    cx.notify();
+                                }))
+                                .child(body),
                         ),
+                    ),
                 )
                 .with_priority(1),
             )
