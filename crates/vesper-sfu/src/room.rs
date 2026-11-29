@@ -54,6 +54,7 @@ pub(crate) fn run(
             alive
         });
         if clients.len() != before {
+            clients.iter_mut().for_each(Client::origin_left);
             publish_live(&clients, stats);
         }
 
@@ -84,8 +85,12 @@ pub(crate) fn run(
             timeout = timeout.min(t);
         }
 
-        if let Some(p) = to_propagate.pop_front() {
-            propagate(&p, &mut clients, &muted, stats);
+        // Deliver everything queued, then poll once: str0m queues each write until the next poll, and a poll of
+        // every client after each delivered packet repeated the same work. Delivery never queues more.
+        if !to_propagate.is_empty() {
+            for p in to_propagate.drain(..) {
+                propagate(&p, &mut clients, &muted, stats);
+            }
             continue;
         }
 
@@ -234,6 +239,7 @@ fn handle_command(
             publish_live(clients, stats);
             if reply.send(Ok(JoinOk { answer_sdp, events })).is_err() {
                 clients.pop();
+                clients.iter_mut().for_each(Client::origin_left);
                 publish_live(clients, stats);
             }
         }
@@ -399,9 +405,15 @@ fn propagate(
         }
         Propagated::Noop | Propagated::Timeout(_) => return,
     };
-    let Some(sender) = clients.iter().find(|c| c.id == origin) else {
+    let Some(at) = clients.iter().position(|c| c.id == origin) else {
         return;
     };
+    // The sender apart from the others, so its room and user are borrowed, not copied, for each packet.
+    let (before, rest) = clients.split_at_mut(at);
+    let Some((sender, after)) = rest.split_first_mut() else {
+        return;
+    };
+    let sender = &*sender;
     let mut video = false;
     if let Propagated::MediaData(_, data, _) = propagated {
         let Some(track) = sender.tracks_in.iter().find(|t| t.mid == data.mid) else {
@@ -423,15 +435,16 @@ fn propagate(
             return;
         }
     }
-    let (room, user) = (sender.room.clone(), sender.user.clone());
-    for client in clients
+    let (room, user) = (&sender.room, &sender.user);
+    for client in before
         .iter_mut()
-        .filter(|c| c.id != origin && c.room == room)
+        .chain(after.iter_mut())
+        .filter(|c| c.room == *room)
     {
         match propagated {
             Propagated::TrackOpen(_, track) => client.handle_track_open(track.clone()),
             Propagated::MediaData(_, data, layered) => {
-                if !video || client.watching.contains(&user) {
+                if !video || client.watching.contains(user) {
                     let kind = if video {
                         MediaKind::Video
                     } else {
