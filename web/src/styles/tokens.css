@@ -76,13 +76,17 @@
   --ease-glide: cubic-bezier(0.3, 1.25, 0.5, 1);
   /* the glow band fading in on joining a call and out on leaving (theme.rs Motion::dur_glow, dur_glow_out) */
   --dur-glow: 600ms; --dur-glow-out: 400ms;
-  --ease-in: cubic-bezier(0.4, 0, 1, 1); --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
   /* Switches and checks spring (Switch.svelte, app.css): the knob lands over --dur-spring with --ease-pop and stretches
      over --dur-stretch while held; a check draws in over --dur-3 after --dur-1. */
   --dur-spring: 320ms; --dur-stretch: 140ms;
   /* The light that follows the pointer over a filled or outlined button (Button.svelte): warm white on the accent, the
      glow colour on an outline. */
   --btn-light: rgb(255 230 170 / 0.28); --btn-light-line: rgb(var(--glow-rgb) / 0.22);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1); --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Soundboard pads (Soundboard.svelte), keys of an old radio: a 5 px floor under each that a press takes down to 1 px
+     (--dur-press), a faint top edge of light, and an LED lit while the clip plays. */
+  --pad-floor: #070605; --pad-shade: rgb(0 0 0 / 0.4); --pad-shine: rgb(255 255 255 / 0.06); --led-off: #3b3732;
+  --dur-press: 70ms;
 }
 
 /* Light scheme (Vesper only; a style that is dark or light by nature sets its own and the scheme choice does not apply).
@@ -108,4 +112,5 @@ html[data-scheme='light'] {
   --on-avatar: #ffffff;
   --syn-kw: #6f4fb8; --syn-str: #3f7a22; --syn-num: #b0346f; --syn-ty: #1f6aae;
   --shadow-float: 0 4px 16px rgb(40 30 20 / 0.16);
+  --pad-floor: #bdb9b2; --pad-shade: rgb(40 30 20 / 0.12); --pad-shine: rgb(255 255 255 / 0.7); --led-off: #d3cfc8;
 }

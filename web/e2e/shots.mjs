@@ -76,6 +76,52 @@ scene('gallery', async ({ open, shot }) => {
 });
 
 // Sign in: empty, a wrong password, the rate limit (faked), and the narrow window.
+// 3.0 motion, ideas 2 and 8, in the gallery (a Vite dev server of this checkout): the light under the pointer on a primary
+// and a secondary button, a switch held down (its knob stretched), and a check part way through drawing itself.
+scene('buttons-toggles', async ({ open }) => {
+  const page = await open(`${await devServer()}/_gallery?primitives`);
+  await page.getByRole('heading', { name: 'Primitives' }).waitFor();
+  await page.evaluate(() => (document.documentElement.style.zoom = '3')); // small controls, readable pictures
+  const cut = async (name, box, pad = 24) => {
+    await page.screenshot({ path: `${out}${name}.png`, clip: { x: box.x - pad, y: box.y - pad, width: box.width + 2 * pad, height: box.height + 2 * pad } });
+    console.log(`${out}${name}.png`);
+  };
+  for (const v of ['primary', 'secondary']) {
+    const b = page.locator(`button.btn.${v}.md:not([data-force]):enabled`).first();
+    await b.scrollIntoViewIfNeeded();
+    const r = await b.boundingBox();
+    await page.mouse.move(r.x + r.width * 0.3, r.y + r.height * 0.4);
+    await sleep(400);
+    await cut(`button-${v}-hover`, r);
+  }
+  const sw = page.getByRole('switch', { name: 'Push to talk' });
+  await sw.scrollIntoViewIfNeeded();
+  const r = await sw.boundingBox();
+  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+  await page.mouse.down();
+  await sleep(300);
+  await cut('switch-held', r, 16);
+  await page.mouse.up();
+  await sleep(500);
+  await cut('switch-on', r, 16);
+  const ck = page.getByRole('checkbox', { name: /A check/ });
+  if (await ck.count()) {
+    await ck.scrollIntoViewIfNeeded();
+    const c = await ck.boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
+    await ck.click();
+    await sleep(2200); // a tenth of the speed: 100 ms delay, then about half of the 220 ms draw
+    await cut('check-drawing', c, 12);
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 });
+    await sleep(500);
+    await page.mouse.move(0, 0);
+    await cut('check-on', c, 12);
+  }
+  return null;
+});
+
 scene('login', async ({ open, shot }) => {
   const page = await open(`${ORIGIN}/login`);
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
@@ -1405,50 +1451,45 @@ scene('reconnecting', async ({ alice, server, shot }) => {
 });
 
 
-// 3.0 motion, ideas 2 and 8, in the gallery (a Vite dev server of this checkout): the light under the pointer on a primary
-// and a secondary button, a switch held down (its knob stretched), and a check part way through drawing itself.
-scene('buttons-toggles', async ({ open }) => {
-  const page = await open(`${await devServer()}/_gallery?primitives`);
-  await page.getByRole('heading', { name: 'Primitives' }).waitFor();
-  await page.evaluate(() => (document.documentElement.style.zoom = '3')); // small controls, readable pictures
-  const cut = async (name, box, pad = 24) => {
-    await page.screenshot({ path: `${out}${name}.png`, clip: { x: box.x - pad, y: box.y - pad, width: box.width + 2 * pad, height: box.height + 2 * pad } });
-    console.log(`${out}${name}.png`);
-  };
-  for (const v of ['primary', 'secondary']) {
-    const b = page.locator(`button.btn.${v}.md:not([data-force]):enabled`).first();
-    await b.scrollIntoViewIfNeeded();
-    const r = await b.boundingBox();
-    await page.mouse.move(r.x + r.width * 0.3, r.y + r.height * 0.4);
-    await sleep(400);
-    await cut(`button-${v}-hover`, r);
+// The soundboard's pads (3.0 motion, idea 10): six clips of different lengths, one playing (its LED lit and its bar
+// part way), then one held down by the pointer.
+const toneWav = (secs, rate = 16000) => {
+  const n = Math.round(secs * rate);
+  const b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(4000 * Math.sin((i * 440 * 2 * Math.PI) / rate)), 44 + i * 2);
+  return [...b];
+};
+scene('soundboard', async ({ alice }) => {
+  const page = alice.page;
+  await home(page);
+  for (const [name, secs] of [['airhorn', 0.9], ['rimshot', 1.4], ['sad trombone', 4.5], ['boop', 0.7], ['crickets', 1.8], ['gg', 1.1]]) {
+    await page.evaluate(async ([name, bytes]) => {
+      const r = await fetch(`/api/sounds?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: new Uint8Array(bytes) });
+      if (!r.ok) throw new Error(`POST /api/sounds: ${r.status}`);
+    }, [name, toneWav(secs)]);
   }
-  const sw = page.getByRole('switch', { name: 'Push to talk' });
-  await sw.scrollIntoViewIfNeeded();
-  const r = await sw.boundingBox();
-  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+  await joinVoice(page);
+  await page.getByRole('button', { name: 'Sounds' }).click();
+  const board = page.getByRole('dialog', { name: 'Sounds' });
+  await board.getByRole('button', { name: /sad trombone/ }).waitFor();
+  await rest(page);
+  const shoot = async (name) => { const b = await board.boundingBox(); await page.screenshot({ path: `${out}${name}.png`, clip: { x: b.x - 16, y: b.y - 16, width: b.width + 32, height: b.height + 32 } }); console.log(`${out}${name}.png`); };
+  await shoot('pads');
+  await board.getByRole('button', { name: /sad trombone/ }).click();
+  await page.mouse.move(1439, 899);
+  await sleep(1800); // part way through the 4.5 s clip
+  await shoot('pads-playing');
+  const gg = await board.getByRole('button', { name: /^.*gg/ }).boundingBox();
+  await page.mouse.move(gg.x + gg.width / 2, gg.y + gg.height / 2);
   await page.mouse.down();
-  await sleep(300);
-  await cut('switch-held', r, 16);
+  await sleep(200);
+  await shoot('pads-pressed');
   await page.mouse.up();
-  await sleep(500);
-  await cut('switch-on', r, 16);
-  const ck = page.getByRole('checkbox', { name: /A check/ });
-  if (await ck.count()) {
-    await ck.scrollIntoViewIfNeeded();
-    const c = await ck.boundingBox();
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Animation.enable');
-    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
-    await ck.click();
-    await sleep(2200); // a tenth of the speed: 100 ms delay, then about half of the 220 ms draw
-    await cut('check-drawing', c, 12);
-    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 });
-    await sleep(500);
-    await page.mouse.move(0, 0);
-    await cut('check-on', c, 12);
-  }
-  return null;
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Leave' }).click();
 });
 
 // npm run shots -- uploads, -- admin, or -- all (every scene in order)

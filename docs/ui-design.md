@@ -174,6 +174,12 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   over the pane, so only its own box lays out again. Popovers and menus scale from the middle of their anchor's facing
   edge (`transform-origin`); dialogs stay centred. The desktop's popovers fade only (GPUI has no element scale).
 
+**Buttons, switches and checks** (3.0): a primary, call or secondary button carries a soft light under the pointer while
+hovered (a radial gradient at the pointer, `--btn-light` on a fill, `--btn-light-line` on an outline, whose border also turns
+`--accent-line`); nothing runs at rest, and reduced motion shows none. A switch's knob lands with `--ease-pop` over
+`--dur-spring` (320 ms) and stretches toward its way while held (`--dur-stretch`). A checkbox fills with the accent and its
+check draws in from the left (`--dur-3` after `--dur-1`); it shrinks a little while pressed.
+
 Also: the fold chevron of a room's people turns over `--dur-2` (one icon rotated, not two swapped), and the reply bar
 comes in with `swap`. An unpinned row leaves with `row`. The call timer counts from when the bar appeared on this
 device, m:ss, then h:mm:ss. The selected room's fill
@@ -186,11 +192,11 @@ A message row's highlight (hover, keyboard focus, editing, a mention) is a CSS f
 (`slide`). The grid takes its final columns once at the start and only transforms move after that; the leaving sidebar is
 inert at once and hidden when the slide ends. The saved hidden state at load does not slide.
 
-**Buttons, switches and checks** (3.0): a primary, call or secondary button carries a soft light under the pointer while
-hovered (a radial gradient at the pointer, `--btn-light` on a fill, `--btn-light-line` on an outline, whose border also turns
-`--accent-line`); nothing runs at rest, and reduced motion shows none. A switch's knob lands with `--ease-pop` over
-`--dur-spring` (320 ms) and stretches toward its way while held (`--dur-stretch`). A checkbox fills with the accent and its
-check draws in from the left (`--dur-3` after `--dur-1`); it shrinks a little while pressed.
+**Soundboard pads** (`Soundboard.svelte`, the `--pad-*`, `--led-off` and `--dur-press` tokens) press like the keys of an
+old radio: each sits on a 5 px floor that a click or its Alt+n key takes down to 1 px, moving the pad 4 px (70 ms). While
+a clip plays, for everyone in the call, its pad's LED is lit in the accent and a 2 px bar fills once along its foot over the
+clip's real length; a replay starts the bar again. Screen readers hear "playing" in the pad's name. Reduced motion keeps
+the LED and the press position, with no bar.
 
 Rules: under `prefers-reduced-motion` every preset, the voice list's join and leave and the number flip are an 80 ms opacity fade, and the glide, the slides,
 the theme reveal, the call bar's morph, the chevron, the jump flash, the row highlight, the intent fill and the sidebar are instant. Nothing

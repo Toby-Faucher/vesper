@@ -65,21 +65,6 @@
   .control[aria-invalid='true'] { border-color: var(--danger-fg); }
   .control:disabled { cursor: not-allowed; border-color: var(--line-subtle); color: var(--fg-disabled); }
 
-  /* Small actions inside a row: a 24 px icon button (.mini-x) and an icon with a word (.mini-act, .lined in a footer). */
-  .mini-x, .mini-act {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-sm);
-    color: var(--fg-2);
-    transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
-  }
-  .mini-x { width: 24px; height: 24px; }
-  .mini-act { height: 28px; gap: 6px; padding: 0 8px; color: var(--fg); font-size: 12px; line-height: 16px; font-weight: var(--weight-ui); }
-  .mini-act.lined { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius); font-size: 13px; }
-  .mini-x:hover, .mini-act:hover { background: var(--bg-hover); color: var(--fg); }
-  .mini-act.lined:hover { border-color: var(--line-strong); }
   /* A checkbox (not a switch): a 16 px box that fills with the accent, and a check that draws in from the left. It
      shrinks a little while pressed. Reduced motion: at once (the rule at the end). */
   input[type='checkbox']:not([role='switch']) {
@@ -97,6 +82,21 @@
   input[type='checkbox']:not([role='switch']):checked::after { clip-path: inset(0 0 0 0); }
   input[type='checkbox']:not([role='switch']):active:enabled { transform: scale(0.86); }
   input[type='checkbox']:not([role='switch']):disabled { cursor: not-allowed; opacity: 0.5; }
+  /* Small actions inside a row: a 24 px icon button (.mini-x) and an icon with a word (.mini-act, .lined in a footer). */
+  .mini-x, .mini-act {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-sm);
+    color: var(--fg-2);
+    transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+  }
+  .mini-x { width: 24px; height: 24px; }
+  .mini-act { height: 28px; gap: 6px; padding: 0 8px; color: var(--fg); font-size: 12px; line-height: 16px; font-weight: var(--weight-ui); }
+  .mini-act.lined { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius); font-size: 13px; }
+  .mini-x:hover, .mini-act:hover { background: var(--bg-hover); color: var(--fg); }
+  .mini-act.lined:hover { border-color: var(--line-strong); }
   /* The admin tables (Invites, Members, Rooms). In this layer, so a text colour utility on a cell wins. */
   .tbl { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
   .tbl th { height: 32px; padding: 0 8px; border-bottom: 1px solid var(--line); color: var(--fg-2); font-weight: var(--weight-ui); text-align: left; white-space: nowrap; }
