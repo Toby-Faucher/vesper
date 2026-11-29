@@ -234,9 +234,10 @@ enum Part {
     Pic(String, Arc<RenderImage>),
 }
 
-/// A run of inline nodes cut at each top-level emoji that has a picture here: a custom emoji's `:name:` once loaded,
-/// and a standard emoji in the text when this build has its Twemoji picture. A text run cannot hold an image, so a
-/// picture sits between the texts around it. An emoji nested in a style stays text.
+/// A run of inline nodes cut at each emoji that has a picture here: a custom emoji's `:name:` once loaded, and a
+/// standard emoji in the text when this build has its Twemoji picture. A text run cannot hold an image, so a picture
+/// sits between the texts around it. Inside bold, italic or struck text the style is cut too: the text on each side
+/// keeps it.
 fn split(nodes: &[Md], c: &Ctx) -> Vec<Part> {
     let mut out = vec![];
     let mut run: Vec<Md> = vec![];
@@ -264,6 +265,24 @@ fn split(nodes: &[Md], c: &Ctx) -> Vec<Part> {
                             None => push_text(&mut run, e),
                         },
                         crate::twemoji::Piece::Text(t) => push_text(&mut run, t),
+                    }
+                }
+            }
+            Md::B(k) | Md::I(k) | Md::S(k) => {
+                let inner = split(k, c);
+                if !inner.iter().any(|p| matches!(p, Part::Pic(..))) {
+                    run.push(x.clone());
+                    continue;
+                }
+                for p in inner {
+                    match p {
+                        Part::Run(r) if r.is_empty() => {}
+                        Part::Run(r) => run.push(match x {
+                            Md::B(_) => Md::B(r),
+                            Md::I(_) => Md::I(r),
+                            _ => Md::S(r),
+                        }),
+                        Part::Pic(text, image) => pic(&mut out, &mut run, text, image),
                     }
                 }
             }
@@ -650,4 +669,72 @@ pub fn render(nodes: &[Md], c: &Ctx) -> Vec<AnyElement> {
 /// Whether the message ends in a run of text rather than a block.
 pub fn ends_inline(nodes: &[Md]) -> bool {
     nodes.last().is_some_and(is_inline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx() -> Ctx {
+        let pic = Arc::new(RenderImage::new(vec![image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]));
+        let p = pic.clone();
+        Ctx {
+            me: "me".into(),
+            known: Default::default(),
+            t: Tokens::default(),
+            id: 1,
+            copied: None,
+            on_copy: Rc::new(|_, _, _, _| {}),
+            emoji: HashMap::from([("sam".to_string(), pic)]),
+            twemoji: Rc::new(move |e| (e == "👋").then(|| p.clone())),
+        }
+    }
+
+    /// Each part: a run's nodes, or `None` for a picture with its text.
+    fn parts(md: &str) -> Vec<Result<Vec<Md>, String>> {
+        split(&crate::markdown::parse(md), &ctx())
+            .into_iter()
+            .map(|p| match p {
+                Part::Run(r) => Ok(r),
+                Part::Pic(t, _) => Err(t),
+            })
+            .collect()
+    }
+
+    /// An emoji inside bold, italic or struck text is still a picture, and the text around it keeps its style.
+    #[test]
+    fn emoji_in_a_style_is_a_picture() {
+        let text = |v: &str| Md::Text(v.into());
+        for (md, wrap) in [
+            ("**hi 👋 there**", Md::B as fn(Vec<Md>) -> Md),
+            ("*hi 👋 there*", Md::I),
+            ("~~hi 👋 there~~", Md::S),
+        ] {
+            assert_eq!(
+                parts(md),
+                [
+                    Ok(vec![wrap(vec![text("hi ")])]),
+                    Err("👋".into()),
+                    Ok(vec![wrap(vec![text(" there")])]),
+                ],
+                "{md}"
+            );
+        }
+        // A custom emoji, two styles deep.
+        assert_eq!(
+            parts("a **b *:sam:* c**"),
+            [
+                Ok(vec![text("a "), Md::B(vec![text("b ")])]),
+                Err(":sam:".into()),
+                Ok(vec![Md::B(vec![text(" c")])]),
+            ]
+        );
+        // No picture inside: the style stays whole.
+        assert_eq!(
+            parts("**plain** 🙂"),
+            [Ok(crate::markdown::parse("**plain** 🙂"))]
+        );
+    }
 }
