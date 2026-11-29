@@ -10230,6 +10230,7 @@ dependencies = [
  "tokio-tungstenite",
  "tract-core",
  "tray-icon",
+ "unicode-segmentation",
  "url",
  "vesper-clip",
  "vesper-dsp",
