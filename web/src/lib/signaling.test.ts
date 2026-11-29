@@ -126,6 +126,39 @@ describe('Signaling', () => {
     expect(m2).toHaveBeenCalledTimes(2);
     expect(c1).not.toHaveBeenCalled();
   });
+  it('a callback that throws does not keep the message from the others', () => {
+    const { s, ws } = make();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const later = vi.fn();
+    s.onMessage(() => {
+      throw new Error('boom');
+    });
+    s.onMessage(later);
+    expect(() => ws.onmessage!({ data: '{"type":"leave"}' })).not.toThrow();
+    expect(later).toHaveBeenCalledWith({ type: 'leave' });
+    expect(err).toHaveBeenCalledOnce();
+    err.mockRestore();
+  });
+  it('a close callback that throws does not keep the close from the others', () => {
+    const { s, ws } = make();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const later = vi.fn();
+    s.onClose(() => {
+      throw new Error('boom');
+    });
+    s.onClose(later);
+    expect(() => ws.onclose!({ code: 1006 })).not.toThrow();
+    expect(later).toHaveBeenCalledWith(false, 1006);
+    expect(err).toHaveBeenCalledOnce();
+    err.mockRestore();
+  });
+  it('a frame that is not JSON is reported, not dropped silently', () => {
+    const { ws } = make();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    ws.onmessage!({ data: 'not json' });
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
   it('a callback may unsubscribe another during dispatch without skipping it', () => {
     const { s, ws } = make();
     const b = vi.fn();

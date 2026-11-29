@@ -41,9 +41,17 @@ export class Signaling {
       try {
         m = JSON.parse(e.data);
       } catch {
+        console.warn('signaling: a server frame was not JSON');
         return;
       }
-      this.msgCbs.forEach((cb) => cb(m));
+      // Each callback in its own try: one that throws must not keep the message (an offer, say) from the call's.
+      for (const cb of this.msgCbs) {
+        try {
+          cb(m);
+        } catch (err) {
+          console.error(`signaling: a ${m.type} handler failed`, err);
+        }
+      }
     };
     this.ws.onclose = (e) => this.ended(this.byClient, e?.code ?? 1006);
   }
@@ -62,7 +70,13 @@ export class Signaling {
   private ended(byClient: boolean, code: number): void {
     clearInterval(this.pinger);
     clearTimeout(this.silence);
-    this.closeCbs.forEach((cb) => cb(byClient, code));
+    for (const cb of this.closeCbs) {
+      try {
+        cb(byClient, code);
+      } catch (err) {
+        console.error('signaling: a close handler failed', err);
+      }
+    }
   }
 
   send(m: ClientMsg): void {
