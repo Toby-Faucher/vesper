@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use gpui::AppContext as _;
+use gpui::EntityInputHandler as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardEntry, ClipboardItem, Context, Corner, Div, ElementId,
@@ -26,7 +27,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledText, Window, anchored, deferred, div, img,
     linear_color_stop, linear_gradient, px, transparent_black,
 };
-use gpui_component::input::{Input, InputState, RopeExt};
+use gpui_component::input::{InlinePicture, Input, InputState, RopeExt};
 use vesper_protocol::{Attachment, AttachmentKind, Message, UserInfo};
 
 use super::c::{self, Avatar, Ellipsis, MenuItem, mix, popover_frame};
@@ -38,9 +39,9 @@ use super::{
     CancelEdit, ComposerDown, ComposerEscape, ComposerTab, ComposerUp, EDIT_BOX, NewLine,
     PasteFile, SaveEdit, Vesper, md,
 };
+use crate::emoji_sets;
 use crate::files::{self, IMAGE_MAX, Picture};
 use crate::markdown::{parse, plain};
-use crate::model::EMOJIS;
 use crate::net::Cmd;
 use crate::timeline::{
     BOX, Locale, RowHead, arrivals, clock, file_size, fit, is_long, mention_query, mentionable,
@@ -153,10 +154,11 @@ pub struct Tl {
     copied: Option<(i64, usize, Instant)>,
     /// The formatting help is open.
     pub help: bool,
-    /// The composer's emoji picker is open, its tab, the emoji under the pointer (its foot names it) and its search
-    /// field (new each time it opens).
+    /// The composer's emoji picker is open. The picker's tab, the emoji under the pointer (its foot names it) and its
+    /// search field (new each time it opens) are shared with the reaction picker; one is open at a time.
     pub emoji: bool,
-    emoji_tab: usize,
+    /// The picker's tab, kept for its next open (empty: the first).
+    emoji_tab: &'static str,
     emoji_hover: String,
     pub emoji_query: Option<Entity<InputState>>,
     /// When each popup (menu, picker, @ list, typing mark) showed, by name: this frame's and the last frame's.
@@ -186,26 +188,30 @@ impl Tl {
     }
 }
 
-/// The composer picker's common emoji after Ours (the web has more, with search words, in `web/src/lib/emoji-sets.ts`): enough for a group chat without a full
-/// emoji table.
-const EMOJI_SETS: [(&str, &str); 4] = [
-    (
-        "People",
-        "😀 😂 🙂 😉 😍 🥰 😎 🤔 😅 😭 😤 😴 🙃 😬 🤯 🥳 👍 👎 👏 🙌 🙏 💪 👀 🤝 👋 ✌️ 🤞 🫡 💀 🤡 🫠 🙈",
-    ),
-    (
-        "Nature",
-        "🐶 🐱 🦊 🐻 🐼 🐸 🐙 🦄 🐝 🌱 🌵 🌲 🌸 🌻 🍄 🌙 ⭐ ☀️ 🌈 ⚡ ❄️ 🔥 🌊 💧",
-    ),
-    (
-        "Food",
-        "🍕 🍔 🍟 🌮 🍣 🍜 🍩 🍪 🎂 🍫 🍿 🍎 🍌 🍓 🥑 🌶️ ☕ 🍵 🍺 🍷 🥤 🧃",
-    ),
-    (
-        "Things",
-        "❤️ 💔 ✨ 🎉 🎮 🎲 🎧 🎵 📷 💻 📱 🔔 💡 📌 ✅ ❌ ❓ ❗ 💯 🚀 🏆 🎯 ⏰ 🗓️",
-    ),
-];
+/// The emoji picker's width (`.picker` in `EmojiPicker.svelte`); its popover adds 4 px padding and a 1 px border.
+const PICKER_W: f32 = 352.;
+
+/// Who the emoji picker picks for: the composer, or a reaction on message `id`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PickFor {
+    Compose,
+    React(i64),
+}
+
+/// Each picker tab's icon, a Twemoji picture (`ICON` in `EmojiPicker.svelte`). Ours shows the group's first emoji
+/// instead, when there is one.
+fn tab_icon(tab: &str) -> &'static str {
+    match tab {
+        "Recent" => "🕘",
+        "People" => "😀",
+        "Nature" => "🌿",
+        "Food" => "🍕",
+        "Activities" => "⚽",
+        "Things" => "💡",
+        "Symbols" => "❤️",
+        _ => "⭐",
+    }
+}
 
 /// A standard emoji's Twemoji picture, when it is one emoji and this build has its picture.
 pub(super) fn twemoji(e: &str, cx: &App) -> Option<Arc<RenderImage>> {
@@ -1199,9 +1205,13 @@ impl Vesper {
             "react",
             "smile",
             picking,
-            Rc::new(cx.listener(move |this, _, _, cx| {
+            Rc::new(cx.listener(move |this, _, window, cx| {
                 this.tl.menu = None;
-                this.model.toggle_picker(id);
+                if this.model.picking == Some(id) {
+                    this.model.picking = None;
+                } else {
+                    this.open_picker(Some(id), window, cx);
+                }
                 cx.notify();
             })),
         );
@@ -1347,107 +1357,43 @@ impl Vesper {
             .into_any_element()
     }
 
-    /// The reaction picker under React (`Popover.svelte`): the three quick emoji, 32 px each, `--radius`, 16 px; one
-    /// I gave already sits on `--bg-hover`.
+    /// The reaction picker under React: the same picker as the composer's ([`Self::emoji_panel`]), in react mode. A
+    /// pick adds my reaction, or takes it off when I gave it already (those are marked).
     fn picker(&mut self, msg: &Message, now: Instant, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
         let at = self.tl.shown_since(format!("picker-{}", msg.id), now);
         let o = self.tl.pop(&t.motion, at, now);
         let id = msg.id;
         let me = self.model.state.my_id().to_string();
-        let has = |e: &str| {
-            msg.reactions
-                .iter()
-                .any(|r| r.emoji == e && r.user_ids.contains(&me))
-        };
-        let hover = t.bg_hover;
-        let row = div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .children(EMOJIS.iter().enumerate().map(|(i, e)| {
-                div()
-                    .id(SharedString::from(format!("pick-{id}-{i}")))
-                    .debug_selector(move || format!("pick-{id}-{i}"))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(32.))
-                    .rounded(t.radius)
-                    .text_size(px(16.))
-                    .when(has(e), |d| d.bg(hover))
-                    .hover(move |s| s.bg(hover))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.act(|m| m.react(id, e), cx)))
-                    .child(glyph(e, 20., cx))
-            }));
-        // The group's own emoji under the quick three, six to a row (feature `custom_emoji`).
-        let pics = emoji_pictures(cx);
-        let ours: Vec<_> = self
-            .model
-            .emoji
+        let given: HashSet<String> = msg
+            .reactions
             .iter()
-            .filter_map(|e| pics.get(&e.name).map(|i| (e.name.clone(), i.clone())))
+            .filter(|r| r.user_ids.contains(&me))
+            .map(|r| r.emoji.clone())
             .collect();
-        let line = t.line_subtle;
-        let ours_grid = (!ours.is_empty()).then(|| {
-            div()
-                .id(SharedString::from(format!("picker-ours-{id}")))
-                .debug_selector(move || format!("picker-ours-{id}"))
-                .mt(px(4.))
-                .pt(px(4.))
-                .border_t_1()
-                .border_color(line)
-                .max_h(px(144.))
-                .overflow_y_scroll()
-                .flex()
-                .flex_wrap()
-                .w(px(6. * 36.))
-                .gap(px(4.))
-                .children(ours.into_iter().map(|(name, image)| {
-                    let token = format!(":{name}:");
-                    let on = has(&token);
-                    let sel = format!("pick-{id}-{name}");
-                    div()
-                        .id(SharedString::from(sel.clone()))
-                        .debug_selector(move || sel)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(32.))
-                        .rounded(t.radius)
-                        .when(on, |d| d.bg(hover))
-                        .hover(move |s| s.bg(hover))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.act(|m| m.react(id, &token), cx);
-                        }))
-                        .child(md::emoji_img(image, 22.))
-                }))
-        });
+        let body = self.emoji_panel(PickFor::React(id), &given, &t, cx);
+        // Anchored at the button's top: it opens 4 px under the 24 px button, or flips above it when there is no
+        // room below (anchored's default fit), as the web's Popover does. The padding keeps the gap either way.
         div()
             .absolute()
-            .top(px(24.))
+            .top_0()
             .left_0()
             .child(
                 deferred(
-                    anchored()
-                        .anchor(Corner::TopLeft)
-                        .snap_to_window_with_margin(px(8.))
-                        .child(
-                            div().pt(px(4.)).child(
-                                popover_frame(cx)
-                                    .id(SharedString::from(format!("picker-{id}")))
-                                    .debug_selector(move || format!("picker-{id}"))
-                                    .opacity(o)
-                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                        this.model.picking = None;
-                                        cx.notify();
-                                    }))
-                                    .child(row)
-                                    .children(ours_grid),
-                            ),
+                    anchored().anchor(Corner::TopLeft).child(
+                        div().pt(px(28.)).pb(px(4.)).child(
+                            popover_frame(cx)
+                                .id(SharedString::from(format!("picker-{id}")))
+                                .debug_selector(move || format!("picker-{id}"))
+                                .max_w(px(PICKER_W + 10.))
+                                .opacity(o)
+                                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                    this.model.picking = None;
+                                    cx.notify();
+                                }))
+                                .child(body),
                         ),
+                    ),
                 )
                 .with_priority(1),
             )
@@ -1893,7 +1839,113 @@ impl Vesper {
     }
 
     /// The composer's text changed: the @ list follows the caret, and typing goes out.
-    pub(super) fn composer_changed(&mut self, cx: &mut Context<Self>) {
+    /// The composer's text as sent: each emoji picture as its `:name:` (crate::composer_emoji).
+    pub(super) fn composer_text(&self, cx: &App) -> String {
+        self.emoji_chars.expand(&self.composer.read(cx).value())
+    }
+
+    /// Puts `text` in the composer, its known custom emoji as pictures, the caret at the end. Its undo starts again.
+    pub(super) fn set_composer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let known: HashSet<String> = self.model.emoji.iter().map(|e| e.name.clone()).collect();
+        let boxed = self.emoji_chars.compress(text, |n| known.contains(n));
+        self.emoji_undo = None;
+        self.composer.update(cx, |i, cx| {
+            let end = boxed.len();
+            i.set_value(boxed, window, cx);
+            let pos = i.text().offset_to_position(end);
+            i.set_cursor_position(pos, window, cx);
+        });
+    }
+
+    /// A known `:name:` just closed or completed at the caret becomes its picture, as one edit of its own: an undo
+    /// gives the text back, and it then stays text (`emoji_undo`).
+    fn convert_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, caret) = {
+            let c = self.composer.read(cx);
+            (c.value().to_string(), c.cursor())
+        };
+        // The change the turn itself made keeps the record; the text before it again is an undo, which stays text.
+        match self.emoji_undo.take() {
+            Some((before, after)) if after == text => {
+                self.emoji_undo = Some((before, after));
+                return;
+            }
+            Some((before, _)) if before == text => return,
+            _ => {}
+        }
+        let known: HashSet<String> = self.model.emoji.iter().map(|e| e.name.clone()).collect();
+        let spots = self
+            .emoji_chars
+            .to_convert(&text, caret, |n| known.contains(n));
+        if spots.is_empty() {
+            return;
+        }
+        // Each `:name:` becomes 3 bytes; the caret moves back by what the ones before it lost.
+        let shift: usize = spots
+            .iter()
+            .filter(|(r, _)| r.end <= caret)
+            .map(|(r, c)| r.len() - c.len_utf8())
+            .sum();
+        self.composer.update(cx, |i, cx| {
+            // One undo step for the pictures, apart from the typing before and after.
+            i.break_undo_group();
+            for (r, c) in spots.iter().rev() {
+                let u = crate::composer_emoji::utf16_range(&text, r);
+                i.replace_text_in_range(Some(u), c.encode_utf8(&mut [0; 4]), window, cx);
+            }
+            let pos = i.text().offset_to_position(caret - shift);
+            i.set_cursor_position(pos, window, cx);
+            i.break_undo_group();
+        });
+        let after = self.composer.read(cx).value().to_string();
+        self.emoji_undo = Some((text, after));
+    }
+
+    /// Keeps the composer's pictures current. When the group's emoji change (the list loads after a draft was put
+    /// back, or an emoji is deleted), its text is boxed again: names now known become pictures, gone ones text. Then
+    /// the box gets the picture of each char handed out, once one loads.
+    pub(super) fn sync_composer_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut known: Vec<String> = self.model.emoji.iter().map(|e| e.name.clone()).collect();
+        known.sort_unstable();
+        if known != self.composer_known {
+            self.composer_known = known;
+            let value = self.composer.read(cx).value().to_string();
+            let text = self.emoji_chars.expand(&value);
+            let names = &self.composer_known;
+            if self.emoji_chars.compress(&text, |n| {
+                names.binary_search_by(|k| k.as_str().cmp(n)).is_ok()
+            }) != value
+            {
+                self.set_composer(&text, window, cx);
+            }
+        }
+        let pics = emoji_pictures(cx);
+        let mut want: Vec<(char, usize)> = self
+            .emoji_chars
+            .all()
+            .map(|(c, n)| (c, pics.get(n).map_or(0, |p| Arc::as_ptr(p) as usize)))
+            .collect();
+        want.sort_unstable();
+        if want == self.composer_pics {
+            return;
+        }
+        self.composer_pics = want;
+        let map = self
+            .emoji_chars
+            .all()
+            .map(|(c, n)| {
+                let p = InlinePicture {
+                    text: format!(":{n}:").into(),
+                    image: pics.get(n).cloned(),
+                };
+                (c, p)
+            })
+            .collect();
+        self.composer.update(cx, |i, cx| i.set_pictures(map, cx));
+    }
+
+    pub(super) fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.convert_emoji(window, cx);
         let (text, caret) = {
             let c = self.composer.read(cx);
             (c.value(), c.cursor())
@@ -2077,13 +2129,14 @@ impl Vesper {
     /// `--bg-element`) with the reply bar, the upload tray and the row: Attach, the text (1 to 10 lines), the count
     /// past 3600 characters, Formatting help and Send. The @ list floats 4 px over the box.
     pub(super) fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.sync_composer_pictures(window, cx);
         let t = tokens(cx).clone();
         let now = Instant::now();
         let m = &self.model;
         let Some(room) = m.active else {
             return div();
         };
-        let text = self.composer.read(cx).value();
+        let text = self.composer_text(cx);
         let count = text.trim().chars().count();
         let over = count.saturating_sub(MAX_CHARS);
         let busy = m.tray.busy(room);
@@ -2126,10 +2179,11 @@ impl Vesper {
             .child(
                 composer_icon("emoji-button", "smile", t.fg_2.into(), true, window, cx).on_click(
                     cx.listener(|this, _, window, cx| {
-                        this.tl.emoji = !this.tl.emoji;
-                        this.tl.emoji_query = this.tl.emoji.then(|| {
-                            cx.new(|cx| InputState::new(window, cx).placeholder("Search emoji"))
-                        });
+                        if this.tl.emoji {
+                            this.tl.emoji = false;
+                        } else {
+                            this.open_picker(None, window, cx);
+                        }
                         cx.notify();
                     }),
                 ),
@@ -2707,108 +2761,179 @@ impl Vesper {
         )
     }
 
-    /// The composer's emoji picker over its button (`EmojiPicker.svelte`): a search field, tabs (Ours first, with the
-    /// feature), an 8 column grid of 34 px cells, and a foot that names the emoji under the pointer and offers Add emoji to whoever
-    /// may add one. A pick goes into the composer at the caret.
-    fn emoji_picker(&mut self, t: &Tokens, now: Instant, cx: &mut Context<Self>) -> AnyElement {
-        let at = self.tl.shown_since("emoji".into(), now);
-        let o = self.tl.pop(&t.motion, at, now);
-        let ours = self
+    /// The emoji picker's body (`EmojiPicker.svelte`), the same for the composer and for a reaction: 352 px, a search
+    /// field, the tabs (Ours first with the feature, Recent, then the six of `emoji_sets`), a 9 column grid and a foot
+    /// that names the emoji under the pointer and offers Add emoji to whoever may add one. The search matches our
+    /// names and every tab's words; a single symbol typed there comes first, so any emoji can be used. For a reaction,
+    /// the ones I gave are marked.
+    fn emoji_panel(
+        &mut self,
+        to: PickFor,
+        given: &HashSet<String>,
+        t: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let ours_on = self
             .model
             .features
             .has(vesper_protocol::Feature::CustomEmoji);
-        let tabs: Vec<&'static str> = ours
+        let tabs: Vec<&'static str> = ours_on
             .then_some("Ours")
             .into_iter()
-            .chain(EMOJI_SETS.iter().map(|(n, _)| *n))
+            .chain(["Recent"])
+            .chain(emoji_sets::tabs())
             .collect();
-        let tab = self.tl.emoji_tab.min(tabs.len() - 1);
+        let current = tabs
+            .iter()
+            .copied()
+            .find(|x| *x == self.tl.emoji_tab)
+            .unwrap_or(tabs[0]);
         let hover = t.bg_hover;
         let pics = emoji_pictures(cx);
         let search = self.tl.emoji_query.clone();
-        // As on the web: a search matches the group's own emoji by name, and hides the tabs.
-        let query = search
+        let raw = search
             .as_ref()
-            .map(|q| emoji_query(&q.read(cx).value()))
+            .map(|q| q.read(cx).value().to_string())
             .unwrap_or_default();
-        // (text put in the composer, its picture or its glyph)
-        let cells: Vec<(String, Result<Arc<RenderImage>, &'static str>)> =
-            if !query.is_empty() || tabs[tab] == "Ours" {
-                self.model
-                    .emoji
+        let query = emoji_query(&raw);
+        // Our emoji as `:name:`, those with their picture here.
+        let ours: Vec<String> = self
+            .model
+            .emoji
+            .iter()
+            .filter(|e| ours_on && pics.contains_key(&e.name))
+            .map(|e| e.name.clone())
+            .collect();
+        let custom = |e: &str| {
+            e.strip_prefix(':')
+                .and_then(|n| n.strip_suffix(':'))
+                .and_then(|n| pics.get(n))
+                .cloned()
+        };
+        let mut cells: Vec<String> = if !query.is_empty() {
+            emoji_sets::typed(&raw)
+                .map(str::to_string)
+                .into_iter()
+                .chain(
+                    ours.iter()
+                        .filter(|n| n.contains(&query))
+                        .map(|n| format!(":{n}:")),
+                )
+                .chain(emoji_sets::search(&query).into_iter().map(str::to_string))
+                .collect()
+        } else {
+            match current {
+                "Ours" => ours.iter().map(|n| format!(":{n}:")).collect(),
+                "Recent" => emoji_sets::recent_or_quick(&self.model.settings.recent_emoji)
+                    .into_iter()
+                    .filter(|e| !e.starts_with(':') || custom(e).is_some())
+                    .collect(),
+                tab => emoji_sets::set(tab)
                     .iter()
-                    .filter(|e| ours && e.name.contains(&query))
-                    .filter_map(|e| {
-                        pics.get(&e.name)
-                            .map(|i| (format!(":{}:", e.name), Ok(i.clone())))
-                    })
-                    .collect()
-            } else {
-                let set = EMOJI_SETS
-                    .iter()
-                    .find(|(n, _)| *n == tabs[tab])
-                    .map_or("", |s| s.1);
-                set.split(' ').map(|e| (e.to_string(), Err(e))).collect()
-            };
-        let empty = cells.is_empty();
+                    .map(|e| e.ch.to_string())
+                    .collect(),
+            }
+        };
+        let mut seen = HashSet::new();
+        cells.retain(|e| seen.insert(e.clone()));
+        let empty = if !cells.is_empty() {
+            None
+        } else if !query.is_empty() {
+            Some("No emoji with that name.")
+        } else if current == "Ours" {
+            Some("No emoji of your own yet.")
+        } else {
+            Some("Nothing here yet.")
+        };
+        let first_ours = ours.first().and_then(|n| pics.get(n)).cloned();
         let tab_row = div()
+            .mt(px(8.))
+            .pb(px(8.))
+            .border_b_1()
+            .border_color(t.line_subtle)
             .flex()
             .gap(px(2.))
-            .children(tabs.iter().enumerate().map(|(i, name)| {
-                let on = i == tab;
+            .children(tabs.iter().map(|&name| {
+                let on = name == current;
                 let sel = format!("emoji-tab-{name}");
+                let look = match (name, &first_ours) {
+                    ("Ours", Some(i)) => md::emoji_img(i.clone(), 18.).into_any_element(),
+                    _ => glyph(tab_icon(name), 18., cx),
+                };
                 div()
                     .id(SharedString::from(sel.clone()))
                     .debug_selector(move || sel)
-                    .h(px(24.))
-                    .px(px(8.))
+                    .w(px(32.))
+                    .h(px(28.))
                     .flex()
                     .items_center()
+                    .justify_center()
                     .rounded(t.radius_sm)
-                    .text_size(px(12.))
-                    .text_color(if on { t.fg } else { t.fg_2 })
+                    .text_size(px(16.))
                     .when(on, |d| d.bg(t.bg_selected))
                     .hover(move |s| s.bg(hover))
                     .cursor_pointer()
+                    .tooltip(move |_, cx| c::tip(name, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tl.emoji_tab = i;
+                        this.tl.emoji_tab = name;
                         cx.notify();
                     }))
-                    .child(*name)
+                    .child(look)
             }));
+        let accent = t.accent_line;
+        // 9 columns over 352 px with 2 px gaps, as the web's grid of 1fr columns.
+        let col = (PICKER_W - 8. * 2.) / 9.;
         let grid = div()
-            .id("emoji-grid")
+            .id(match to {
+                PickFor::Compose => SharedString::from("emoji-grid"),
+                PickFor::React(id) => SharedString::from(format!("picker-grid-{id}")),
+            })
             .mt(px(8.))
-            .h(px(156.))
+            .h(px(240.))
             .overflow_y_scroll()
             .flex()
             .flex_wrap()
             .content_start()
             .gap(px(2.))
-            .when(empty, |d| {
+            .when_some(empty, |d, text| {
                 d.child(
                     div()
-                        .p(px(8.))
+                        .w_full()
+                        .px(px(4.))
+                        .py(px(16.))
                         .text_color(t.fg_3)
-                        .child(if query.is_empty() {
-                            "No emoji of your own yet."
-                        } else {
-                            "No emoji with that name."
-                        }),
+                        .child(text),
                 )
             })
-            .children(cells.into_iter().enumerate().map(|(i, (text, look))| {
-                let sel = format!("emoji-cell-{i}");
-                let (put, name) = (text.clone(), text);
+            .children(cells.into_iter().enumerate().map(|(i, e)| {
+                let sel = match to {
+                    PickFor::Compose => format!("emoji-cell-{i}"),
+                    PickFor::React(id) => format!("pick-{id}-{i}"),
+                };
+                let pressed = given.contains(&e);
+                let look = match custom(&e) {
+                    Some(img) => md::emoji_img(img, 26.).into_any_element(),
+                    None => glyph(&e, 26., cx),
+                };
+                let name = match custom(&e) {
+                    Some(_) => e.clone(),
+                    None => format!("{e} {}", emoji_sets::word_of(&e).unwrap_or_default())
+                        .trim_end()
+                        .to_string(),
+                };
                 div()
                     .id(SharedString::from(sel.clone()))
                     .debug_selector(move || sel)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(34.))
+                    .w(px(col))
+                    .h(px(36.))
                     .rounded(t.radius)
-                    .text_size(px(20.))
+                    .text_size(px(22.))
+                    .border_1()
+                    .border_color(transparent_black())
+                    .when(pressed, |d| d.bg(hover).border_color(accent))
                     .hover(move |s| s.bg(hover))
                     .cursor_pointer()
                     .on_hover(cx.listener(move |this, on: &bool, _, cx| {
@@ -2818,19 +2943,23 @@ impl Vesper {
                         }
                     }))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.tl.emoji = false;
-                        this.insert_emoji(&put, window, cx);
+                        this.remember_emoji(&e);
+                        match to {
+                            PickFor::Compose => {
+                                this.tl.emoji = false;
+                                this.insert_emoji(&e, window, cx);
+                            }
+                            PickFor::React(id) => this.act(|m| m.react(id, &e), cx),
+                        }
                     }))
-                    .map(|d| match look {
-                        Ok(i) => d.child(md::emoji_img(i, 24.)),
-                        Err(g) => d.child(glyph(g, 24., cx)),
-                    })
+                    .child(look)
             }));
         let add = self.model.can_add_emoji().then(|| {
             div()
                 .id("emoji-add")
                 .debug_selector(|| "emoji-add".into())
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(6.))
                 .h(px(24.))
@@ -2861,6 +2990,51 @@ impl Vesper {
             .child(div().min_w_0().truncate().text_color(t.fg).child(foot_text))
             .children(add);
         div()
+            .w(px(PICKER_W))
+            .flex()
+            .flex_col()
+            .when_some(search, |d, q| {
+                d.child(
+                    div()
+                        .debug_selector(|| "emoji-search".into())
+                        .child(c::text_input(&q, cx)),
+                )
+            })
+            .when(query.is_empty(), |d| d.child(tab_row))
+            .child(grid)
+            .child(foot)
+    }
+
+    /// Puts `e` first in Recent and saves the settings (`pushRecentEmoji`).
+    fn remember_emoji(&mut self, e: &str) {
+        emoji_sets::push_recent(&mut self.model.settings.recent_emoji, e);
+        self.save_settings();
+    }
+
+    /// Opens the composer's emoji picker, or with `react` the reaction picker on that message; one at a time. The
+    /// search starts empty each time and has the focus, as on the web.
+    pub(super) fn open_picker(
+        &mut self,
+        react: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        (self.tl.emoji, self.model.picking) = (react.is_none(), react);
+        let q =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search emoji or type a symbol"));
+        q.update(cx, |q, cx| q.focus(window, cx));
+        self.tl.emoji_query = Some(q);
+        self.tl.emoji_hover.clear();
+        cx.notify();
+    }
+
+    /// The composer's emoji picker over its button: [`Self::emoji_panel`] in a popover. A pick goes into the composer
+    /// at the caret.
+    fn emoji_picker(&mut self, t: &Tokens, now: Instant, cx: &mut Context<Self>) -> AnyElement {
+        let at = self.tl.shown_since("emoji".into(), now);
+        let o = self.tl.pop(&t.motion, at, now);
+        let body = self.emoji_panel(PickFor::Compose, &HashSet::new(), t, cx);
+        div()
             .absolute()
             .right_0()
             .top(px(-4.))
@@ -2873,28 +3047,13 @@ impl Vesper {
                             popover_frame(cx)
                                 .id("emoji-picker")
                                 .debug_selector(|| "emoji-picker".into())
+                                .max_w(px(PICKER_W + 10.))
                                 .opacity(o)
                                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                                     this.tl.emoji = false;
                                     cx.notify();
                                 }))
-                                .child(
-                                    div()
-                                        .w(px(8. * 36. + 8.))
-                                        .p(px(8.))
-                                        .flex()
-                                        .flex_col()
-                                        .when_some(search, |d, q| {
-                                            d.child(
-                                                div()
-                                                    .debug_selector(|| "emoji-search".into())
-                                                    .child(c::text_input(&q, cx)),
-                                            )
-                                        })
-                                        .when(query.is_empty(), |d| d.child(tab_row.mt(px(8.))))
-                                        .child(grid)
-                                        .child(foot),
-                                ),
+                                .child(body),
                         ),
                 )
                 .with_priority(1),

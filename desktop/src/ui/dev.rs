@@ -10,6 +10,8 @@
 //! - `VESPER_DEV_EMPTY`: the room has no messages: ready once its first page came.
 //! - `VESPER_DEV_DRAFT`: text put in the composer, with focus there, once the room is ready.
 //! - `VESPER_DEV_PINS`: opens the pins list once the room is ready.
+//! - `VESPER_DEV_EMOJI`: `compose` opens the composer's emoji picker, `react` the reaction picker on the newest
+//!   message, once the room is ready.
 //! - `VESPER_DEV_VIEWER`: `<n>`: opens the image viewer on the room's n-th picture (oldest first) once ready.
 //! - `VESPER_DEV_FIND`: `switcher:<text>`, `search:<text>` or `shortcuts:`: opens that layer with the text typed, once
 //!   the room is ready.
@@ -83,6 +85,7 @@ pub struct Dev {
     empty: bool,
     draft: Option<String>,
     pins: bool,
+    emoji: Option<String>,
     find: Option<String>,
     viewer: Option<usize>,
     typing: bool,
@@ -219,6 +222,7 @@ impl Dev {
             empty: var("VESPER_DEV_EMPTY").is_some(),
             draft: var("VESPER_DEV_DRAFT"),
             pins: var("VESPER_DEV_PINS").is_some(),
+            emoji: var("VESPER_DEV_EMOJI"),
             find: var("VESPER_DEV_FIND"),
             viewer: var("VESPER_DEV_VIEWER").and_then(|v| v.parse().ok()),
             typing: var("VESPER_DEV_TYPING").is_some(),
@@ -465,15 +469,10 @@ impl Vesper {
                 // The throwaway home has no keyring on purpose: its note is not part of any web scene.
                 self.model.not_remembered = false;
                 if let Some(text) = self.dev.draft.take() {
-                    self.composer.update(cx, |i, cx| {
-                        let end = text.len();
-                        i.set_value(text, window, cx);
-                        // The caret at the end, as after typing: the @ list reads the text before it.
-                        let pos = i.text().offset_to_position(end);
-                        i.set_cursor_position(pos, window, cx);
-                    });
+                    // The caret at the end, as after typing: the @ list reads the text before it.
+                    self.set_composer(&text, window, cx);
                     self.composer.update(cx, |i, cx| i.focus(window, cx));
-                    self.composer_changed(cx);
+                    self.composer_changed(window, cx);
                 } else {
                     // Nothing focused, as the web scenes' rest(): no caret or focus border in the picture.
                     self.key_focus.focus(window);
@@ -481,6 +480,20 @@ impl Vesper {
                 if self.dev.pins {
                     let cmds = self.model.toggle_pins();
                     self.run(cmds);
+                }
+                match self.dev.emoji.take().as_deref() {
+                    Some("compose") => self.open_picker(None, window, cx),
+                    Some("react") => {
+                        let newest = self
+                            .model
+                            .log()
+                            .and_then(|l| l.messages.last())
+                            .map(|m| m.id);
+                        if let Some(id) = newest {
+                            self.open_picker(Some(id), window, cx);
+                        }
+                    }
+                    _ => {}
                 }
                 if let Some(id) = self
                     .dev

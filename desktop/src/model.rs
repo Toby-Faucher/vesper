@@ -2203,14 +2203,6 @@ impl Model {
         self.confirm_delete = None;
     }
 
-    pub fn toggle_picker(&mut self, id: i64) {
-        self.picking = if self.picking == Some(id) {
-            None
-        } else {
-            Some(id)
-        };
-    }
-
     /// Adds my `emoji` to message `id`, or takes it off when it is there.
     pub fn react(&mut self, id: i64, emoji: &str) -> Vec<Cmd> {
         let me = self.state.my_id();

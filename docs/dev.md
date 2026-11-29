@@ -191,7 +191,7 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   [known-issues.md](known-issues.md#desktop-client-v2-in-progress) for what was not tried.
 - Settings (the gear next to your name; Admin for staff and Log out are in the menu on your name; Settings > App holds Start with the computer, Start in the tray, what Close does and Copy diagnostics) are a JSON file, `Vesper/settings.json` in the OS config dir (`%APPDATA%`,
   `~/Library/Application Support`, `$XDG_CONFIG_HOME`). It holds no secrets. It also keeps whether the sidebar is hidden
-  (the web keeps that in localStorage), the style and colour scheme, the ring's switch and volume, the notification switches, the mute and deafen keys, and the
+  (the web keeps that in localStorage), the style and colour scheme, the ring's switch and volume, the notification switches, the mute and deafen keys, the emoji picked last (the picker's Recent), and the
   window's last size and place. It is written to a temporary file and renamed. A value the app cannot read falls
   back to its default alone; a file that is not JSON is kept as `settings.json.bad`.
 - DeepFilterNet runs natively (`vesper-dsp` with tract, the same `=0.21.4` pin and debug-assertions override as the root

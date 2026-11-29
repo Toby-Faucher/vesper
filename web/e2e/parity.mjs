@@ -28,6 +28,8 @@ let revealAt = [0, 0];
 // Pauses every animation of the page at t ms (view transitions too) for a frame.
 const pauseAt = (page, t) => page.evaluate((t) => document.getAnimations().forEach((a) => { a.pause(); a.currentTime = t; }), t);
 const OFFLINE_DRAFT = 'is the server down again?';
+const EMOJI_DRAFT = 'this is :fire: and **:partyblob:** but :unknown: stays text';
+let ownEmoji; // the group's emoji of composer-emoji, added once
 
 // The upload tray's rows: name, size, MIME type, and the state the fake upload holds it in (dev.rs reads the same).
 const TRAY = [
@@ -138,6 +140,26 @@ const SCENES = {
     focus: true, // the box keeps focus, as after typing
     after: ({ alice }) => alice.page.getByRole('textbox', { name: 'Message', exact: true }).fill(''),
   },
+  // The composer with two of the group's own emoji, each drawn as its picture one emoji wide, and an unknown name.
+  'composer-emoji': {
+    web: async ({ alice, seed }) => {
+      await seed();
+      await home(alice.page);
+      ownEmoji ??= Promise.all([['fire', [244, 122, 32]], ['partyblob', [124, 92, 255]]].map(([name, rgb]) =>
+        alice.page.evaluate(async ([name, b64]) => {
+          const r = await fetch(`/api/emoji/${name}`, { method: 'PUT', headers: { 'content-type': 'image/png' }, body: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) });
+          if (!r.ok) throw new Error(`emoji ${name}: ${r.status}`);
+        }, [name, pngDisc(64, rgb).toString('base64')])));
+      await ownEmoji;
+      await openRoom(alice.page, 'general');
+      const box = alice.page.getByRole('textbox', { name: 'Message', exact: true });
+      await box.fill(EMOJI_DRAFT);
+      return alice.page;
+    },
+    desktop: { user: 'alice', scene: 'room:general', env: { VESPER_DEV_DRAFT: EMOJI_DRAFT } },
+    focus: true,
+    after: ({ alice }) => alice.page.getByRole('textbox', { name: 'Message', exact: true }).fill(''),
+  },
   // The @ list with three people (carol, dave and Bartholomew from the full house).
   'composer-mention': {
     web: async (ctx) => {
@@ -190,6 +212,38 @@ const SCENES = {
     },
     desktop: async (ctx) => ({ user: 'alice', scene: 'room:plans', env: { VESPER_DEV_SHIFT: await shiftVar(ctx), VESPER_DEV_PINS: '1' } }),
     after: async ({ alice }) => { await alice.page.keyboard.press('Escape'); await alice.page.unrouteAll({ behavior: 'wait' }); },
+  },
+  // The emoji picker from the composer, on Recent (the quick six: a new browser and a new settings file).
+  'emoji-picker': {
+    web: async ({ alice, seed }) => {
+      await seed();
+      await home(alice.page);
+      await openRoom(alice.page, 'general');
+      await alice.page.getByRole('button', { name: 'Emoji', exact: true }).click();
+      await alice.page.getByRole('textbox', { name: 'Search emoji' }).waitFor();
+      await sleep(400);
+      return alice.page;
+    },
+    desktop: { user: 'alice', scene: 'room:general', env: { VESPER_DEV_EMOJI: 'compose' } },
+    focus: true, // the search keeps the focus, as when it opens
+    after: ({ alice }) => alice.page.keyboard.press('Escape'),
+  },
+  // The same picker as a message's Add reaction, on the newest message.
+  'reaction-picker': {
+    web: async ({ alice, seed }) => {
+      await seed();
+      await home(alice.page);
+      await openRoom(alice.page, 'general');
+      const last = alice.page.locator('article.msg').last();
+      await last.hover();
+      await last.getByRole('button', { name: 'Add reaction' }).click();
+      await alice.page.getByRole('textbox', { name: 'Search emoji' }).waitFor();
+      await sleep(400);
+      return alice.page;
+    },
+    desktop: { user: 'alice', scene: 'room:general', env: { VESPER_DEV_EMOJI: 'react' } },
+    focus: true,
+    after: ({ alice }) => alice.page.keyboard.press('Escape'),
   },
   // photos: a wide and a tall image and a file card, loaded.
   'message-image': {

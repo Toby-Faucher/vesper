@@ -1032,7 +1032,7 @@ fn markdown_reactions_links_and_files(cx: &mut TestAppContext) {
     assert_matches!(
         drain(&mut rx).as_slice(), [Cmd::React { id: 20, on: false, emoji }] if emoji == "\u{1f44d}"
     );
-    // The picker adds another.
+    // The picker adds another: it opens on Recent, the quick six before any pick.
     click(cx, "react-21");
     assert!(cx.debug_bounds("picker-21").is_some());
     click(cx, "pick-21-1");
@@ -1041,10 +1041,13 @@ fn markdown_reactions_links_and_files(cx: &mut TestAppContext) {
         [Cmd::React {
             id: 21,
             on: true,
-            ..
-        }]
+            emoji,
+        }] if emoji == "\u{1f602}"
     );
-    view.read_with(cx, |v, _| assert_eq!(v.model.picking, None));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.model.picking, None);
+        assert_eq!(v.model.settings.recent_emoji, ["\u{1f602}"]);
+    });
 
     // A link opens in the browser.
     let link = cx.debug_bounds("md-21-1").unwrap();
@@ -2886,6 +2889,121 @@ fn a_press_ends_a_file_drag_that_never_ended(cx: &mut TestAppContext) {
 /// `:name:` draws the picture in a message and a reaction pill, the composer picker's Ours tab puts it in the text,
 /// and once the emoji is deleted the name shows as text.
 #[gpui::test]
+fn the_composer_draws_custom_emoji_as_pictures(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    signed_in(&view, cx);
+    let room = |id: i64, name: &str| {
+        json!({ "kind": "room", "id": id, "name": name, "position": id, "restricted": false, "members": [],
+                "archived": false })
+    };
+    let hello: ServerMsg = serde_json::from_value(json!({ "type": "hello", "me": me(),
+        "users": [user("a", "Ann"), user("b", "Bob")], "rooms": [room(1, "general"), room(2, "hangout")],
+        "voice": [], "unread": [], "protocol": 3, "features": ["custom_emoji"] }))
+    .unwrap();
+    apply(&view, cx, Event::Server(Box::new(hello)));
+    let list = json!({ "emoji": [{ "name": "sambruh", "version": "v1", "added_by": "b", "created_at": 1 }],
+        "adders": "members", "max": 200 });
+    apply(
+        &view,
+        cx,
+        Event::Http {
+            tag: "emoji:list".into(),
+            result: Ok(crate::net::Json(list)),
+        },
+    );
+    let picture = crate::files::Picture {
+        width: 2,
+        height: 2,
+        bgra: vec![255; 16],
+        delays: vec![],
+    };
+    apply(
+        &view,
+        cx,
+        Event::EmojiPicture {
+            name: "sambruh".into(),
+            version: "v1".into(),
+            picture: Some(picture),
+        },
+    );
+    drain(&mut rx);
+    let state = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            (v.composer.read(cx).value().to_string(), v.composer_text(cx))
+        })
+    };
+    const PIC: &str = "\u{e000}";
+
+    // The closing colon makes the picture: one char in the box, `:sambruh:` in the text. The caret stays after it.
+    focus_composer(&view, cx);
+    cx.simulate_input("hi :sambruh:");
+    assert_eq!(state(cx), (format!("hi {PIC}"), "hi :sambruh:".into()));
+    cx.simulate_input(" x :nope:");
+    assert_eq!(
+        state(cx),
+        (format!("hi {PIC} x :nope:"), "hi :sambruh: x :nope:".into()),
+        "an unknown name stays text"
+    );
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.composer_pics.len(), 1);
+        assert_ne!(v.composer_pics[0].1, 0, "the box has the picture");
+    });
+
+    // Undo gives the text back and it stays text; redo gives the picture back.
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_input("ok :sambruh:");
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(state(cx).0, "ok :sambruh:");
+    cx.simulate_keystrokes("ctrl-y");
+    assert_eq!(state(cx).0, format!("ok {PIC}"));
+    // One Backspace takes the whole emoji. A copy writes the name.
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(state(cx).0, "ok ");
+    cx.simulate_input(":sambruh: copy");
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("ok :sambruh: copy")
+    );
+
+    // A draft keeps the name when the room changes and comes back with the picture.
+    click(cx, "room-2");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(
+            v.drafts.get(&1).map(String::as_str),
+            Some("ok :sambruh: copy")
+        );
+        assert_eq!(v.composer.read(cx).value(), "");
+    });
+    click(cx, "room-1");
+    assert_eq!(state(cx).0, format!("ok {PIC} copy"));
+
+    // The message goes out as text.
+    focus_composer(&view, cx);
+    cx.simulate_keystrokes("enter");
+    let cmds = drain(&mut rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, Cmd::Send { room: 1, body, .. } if body == "ok :sambruh: copy")),
+        "{cmds:?}"
+    );
+
+    // An emoji deleted from the group: the box shows its name again.
+    cx.simulate_input("bye :sambruh:");
+    assert_eq!(state(cx).0, format!("bye {PIC}"));
+    let list = json!({ "emoji": [], "adders": "members", "max": 200 });
+    apply(
+        &view,
+        cx,
+        Event::Http {
+            tag: "emoji:list".into(),
+            result: Ok(crate::net::Json(list)),
+        },
+    );
+    assert_eq!(state(cx).0, "bye :sambruh:");
+}
+
+#[gpui::test]
 fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContext) {
     let (view, cx, mut rx) = open(cx);
     signed_in(&view, cx);
@@ -2958,10 +3076,11 @@ fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContex
     assert!(drawn(cx), "the picture sits in the line");
     assert!(cx.debug_bounds("reaction-30-0").is_some());
 
-    // The reaction picker lists it.
+    // The reaction picker is the composer's in react mode: it opens on Ours, ours first. I gave it, so it comes off.
     click(cx, "react-30");
-    assert!(cx.debug_bounds("picker-ours-30").is_some());
-    click(cx, "pick-30-sambruh");
+    assert!(cx.debug_bounds("picker-30").is_some());
+    assert!(cx.debug_bounds("emoji-tab-Ours").is_some());
+    click(cx, "pick-30-0");
     let cmds = drain(&mut rx);
     assert!(
         cmds.iter()
@@ -2977,7 +3096,7 @@ fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContex
     assert!(cx.debug_bounds("emoji-add").is_some(), "members may add");
     click(cx, "emoji-cell-0");
     view.read_with(cx, |v, cx| {
-        assert_eq!(v.composer.read(cx).value(), "count me in :sambruh:");
+        assert_eq!(v.composer_text(cx), "count me in :sambruh:");
         assert!(!v.tl.emoji, "a pick closes it");
     });
 
@@ -2993,7 +3112,7 @@ fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContex
     click(cx, "emoji-cell-0");
     view.read_with(cx, |v, cx| {
         assert_eq!(
-            v.composer.read(cx).value().matches(":sambruh:").count(),
+            v.composer_text(cx).matches(":sambruh:").count(),
             2,
             "the result is ours, not the People tab's first"
         );
@@ -3024,6 +3143,99 @@ fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContex
             super::chat::emoji_shown(m, &pics),
             0,
             "the row is drawn again, with the name"
+        );
+    });
+}
+
+fn emoji_search(view: &Entity<Vesper>, cx: &mut VisualTestContext, text: &str) {
+    view.update_in(cx, |v, window, cx| {
+        let q = v.tl.emoji_query.clone().expect("a search field");
+        q.update(cx, |q, cx| q.set_value(text.to_string(), window, cx));
+    });
+    cx.run_until_parked();
+}
+
+/// The emoji picker as on the web (`EmojiPicker.svelte`): Recent and the six tabs of `emoji-sets.ts`, 9 columns in
+/// 352 px, a search over the words, a single symbol typed there used as is, and the same picker for a reaction. Each
+/// pick goes first in Recent.
+#[gpui::test]
+fn the_emoji_picker_has_recent_tabs_search_and_a_typed_symbol(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    chat_room(&view, cx);
+    drain(&mut rx);
+    focus_composer(&view, cx);
+    click(cx, "emoji-button");
+    for tab in [
+        "Recent",
+        "People",
+        "Nature",
+        "Food",
+        "Activities",
+        "Things",
+        "Symbols",
+    ] {
+        let sel = tagged(format!("emoji-tab-{tab}"));
+        assert!(cx.debug_bounds(sel).is_some(), "{tab}");
+    }
+    assert!(
+        cx.debug_bounds("emoji-tab-Ours").is_none(),
+        "not before 3.0"
+    );
+    let frame = cx.debug_bounds("emoji-picker").unwrap();
+    assert_eq!(frame.size.width, gpui::px(362.), "352 px and the popover's");
+    // Recent before any pick: the quick six.
+    assert!(cx.debug_bounds("emoji-cell-5").is_some());
+    assert!(cx.debug_bounds("emoji-cell-6").is_none());
+    // Nine to a row.
+    click(cx, "emoji-tab-People");
+    let cell = |cx: &mut VisualTestContext, i: usize| {
+        cx.debug_bounds(tagged(format!("emoji-cell-{i}"))).unwrap()
+    };
+    let (c0, c8, c9) = (cell(cx, 0), cell(cx, 8), cell(cx, 9));
+    assert_eq!(c8.origin.y, c0.origin.y);
+    assert!(c9.origin.y > c0.origin.y);
+    assert_eq!(c9.origin.x, c0.origin.x);
+
+    // A word finds a standard emoji from any tab.
+    emoji_search(&view, cx, "thumb");
+    click(cx, "emoji-cell-0");
+    assert_eq!(composer_text(&view, cx), "\u{1f44d}");
+    // A single symbol typed is offered first, though no tab has it.
+    click(cx, "emoji-button");
+    emoji_search(&view, cx, "\u{1f9a9}");
+    click(cx, "emoji-cell-0");
+    assert_eq!(composer_text(&view, cx), "\u{1f44d} \u{1f9a9}");
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.model.settings.recent_emoji, ["\u{1f9a9}", "\u{1f44d}"]);
+    });
+    // Recent shows the picks, the last first.
+    click(cx, "emoji-button");
+    click(cx, "emoji-tab-Recent");
+    click(cx, "emoji-cell-1");
+    assert!(composer_text(&view, cx).ends_with("\u{1f9a9} \u{1f44d}"));
+
+    // A reaction: the same picker with its search; a pick sends the reaction and goes first in Recent.
+    click(cx, "react-21");
+    view.read_with(cx, |v, _| assert!(!v.tl.emoji, "one picker at a time"));
+    emoji_search(&view, cx, "party");
+    drain(&mut rx); // the composer's typing signal
+    click(cx, "pick-21-0");
+    assert_matches!(
+        drain(&mut rx).as_slice(),
+        [Cmd::React { id: 21, on: true, emoji }] if emoji == "\u{1f973}"
+    );
+    // One I gave already comes off: 👍 on message 20, second in Recent now.
+    click(cx, "react-20");
+    click(cx, "emoji-tab-Recent");
+    click(cx, "pick-20-1");
+    assert_matches!(
+        drain(&mut rx).as_slice(),
+        [Cmd::React { id: 20, on: false, emoji }] if emoji == "\u{1f44d}"
+    );
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            v.model.settings.recent_emoji,
+            ["\u{1f44d}", "\u{1f973}", "\u{1f9a9}"]
         );
     });
 }

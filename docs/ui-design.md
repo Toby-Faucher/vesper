@@ -131,8 +131,9 @@ To see every role, the type scale, the radii and the focus ring, run `npm --pref
 
 Every animation goes through [`web/src/lib/ui/motion.ts`](../web/src/lib/ui/motion.ts) as a named preset, played by anime.js's WAAPI
 build (`waapi.animate` only). Only `opacity` and `transform` move, except the jump flash, which fades a background colour, the
-theme reveal (a `clip-path` on the view transition) and the call bar's morph (its size); those two use the browser's own
-`element.animate`.
+theme reveal (a `clip-path` on the view transition), the call bar's morph (its size) and a voice row joining or leaving (its
+height); those three use the browser's own `element.animate`. Effects too big for the first load live in `motion-late.ts`, which
+loads in one chunk with anime.js.
 anime.js is not in the first load: it loads right after start, and until it arrives every preset is instant (the jump flash
 is the instant change it has under reduced motion).
 
@@ -141,10 +142,18 @@ is the instant change it has under reduced motion).
 | `pop` | scale 0.97, 160 ms | popovers, menus, dialogs including the switcher and search (open, and an empty box with their fill fading out on close), the mention list, the drop overlay; the CSS tooltip does the same pose in CSS |
 | `rise` | 6 px up, 220 ms (under the timeline's 8 px bottom margin, so it keeps following) | the call bar, a new message, the timeline pills |
 | `swap` | 4 px up, 160 ms | the timeline when another room opens, a settings or admin section, the connection bar |
-| `row` | 8 px from the left, 160 ms | a person joining or leaving voice |
+| `row` | 8 px from the left, 160 ms | an unpinned row leaving |
 | `bump` | scale 0.6 with a small overshoot, 160 ms | a reaction coming, going or changing its count; a sidebar unread count |
 
 Enter eases out (`--ease-out`, `--ease-pop` for `bump`); exit runs the pose backwards in 120 ms, easing in.
+
+**People in the voice list** (`member`, a Svelte transition in `PresenceList.svelte`): a person who joins opens their row
+first (its height, the first half of `--dur-3`), then the row slides 8 px in from the left as it fades in, and the avatar
+pops from scale 0.4 with `--ease-pop` over `--dur-2`. A person who leaves greys out (opacity 0.4 and grayscale), then the
+row fades and closes, `--dur-3` in all, easing in. The rows below move with it instead of jumping; the height lays out only
+the sidebar, once per join or leave. Folded, the avatar's place in the stack opens and closes sideways. The desktop draws the
+same without the avatar pop and the grey filter (GPUI has no element scale or filter), so the fade carries it. The call
+tray's people are not part of this.
 
 Four effects after shadcn-labs transition-kit, rebuilt here without the package:
 
@@ -152,8 +161,8 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   transition with the new page clipped to a growing `circle()`, `--dur-reveal` (400 ms, the one whole-window motion, and rare)
   ease-out. Arrow keys switch at once, and so does a browser without view transitions. The desktop cannot draw the window
   twice: its circle is the new page colour over the old look, then the new look fades in under it (`--dur-out`).
-- **Sliding selectors** (`slides`, an attachment): the picked option's fill glides to the next one (`glide`, `--dur-2`
-  ease-out, place and width) in the Settings and Admin section lists and the search's All rooms / This room. It follows
+- **Sliding selectors** (`slides`, an attachment): the picked option's fill glides to the next one like a pill (`glide`,
+  `--dur-3` with a little overshoot on arrival, `--ease-glide`, place and width) in the Settings and Admin section lists and the search's All rooms / This room. It follows
   `aria-current="page"` or `aria-pressed="true"` with a MutationObserver.
 - **Number flip** (`roll`, `Roll.svelte`): each changed digit rolls out and the new one in, both `--dur-2` ease-out, up when
   the number grows. Sidebar unread and mention counts (the badge still pops in when it appears), the pins count and the
@@ -168,7 +177,7 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
 Also: the fold chevron of a room's people turns over `--dur-2` (one icon rotated, not two swapped), and the reply bar
 comes in with `swap`. An unpinned row leaves with `row`. The call timer counts from when the bar appeared on this
 device, m:ss, then h:mm:ss. The selected room's fill
-glides to the next room (`glide`). Buttons sink a little while pressed and hover changes colour: both plain CSS on the same tokens.
+glides to the next room (`glide`, the same pill), and its marker, a 3 px amber bar in the sidebar's gutter, rides on it. Buttons sink a little while pressed and hover changes colour: both plain CSS on the same tokens.
 The sidebar row the mouse is heading for (prefetch on intent) takes half the hover fill, a CSS colour change over
 `--dur-1`; hover replaces it.
 A message row's highlight (hover, keyboard focus, editing, a mention) is a CSS fade of its background: in over 160 ms, out over
@@ -193,7 +202,7 @@ inert at once and hidden when the slide ends. The saved hidden state at load doe
   list, a share tile's label), so the mark is a shape and not only a colour. A share tile whose owner speaks gets an accent
   edge (its border plus a 1 px outline inside, drawn over the picture).
 
-Rules: under `prefers-reduced-motion` every preset and the number flip are an 80 ms opacity fade, and the glide, the slides,
+Rules: under `prefers-reduced-motion` every preset, the voice list's join and leave and the number flip are an 80 ms opacity fade, and the glide, the slides,
 the theme reveal, the call bar's morph, the chevron, the jump flash, the row highlight, the intent fill and the sidebar are instant. Nothing
 animates on a speaking change; the ring toggles instantly (a fade once cost about 60 percent more CPU in a call). History, a room open and
 "Load older" do not animate; only live arrivals do, three at most. The rooms, counts and people that come with the first hello appear
