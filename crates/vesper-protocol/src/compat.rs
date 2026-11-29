@@ -192,10 +192,16 @@ impl Wire {
     }
 
     /// A message as this socket or request reads it: without what needs a feature it does not have. Without
-    /// `custom_emoji` the `:name:` reactions go (a `:name:` in the body is left as text).
+    /// `custom_emoji` the `:name:` reactions go (a `:name:` in the body is left as text). Without `polls` a poll becomes
+    /// text in the body: the question and its options, with no votes.
     pub fn message(&self, mut m: Message) -> Message {
         if !self.has(Feature::CustomEmoji) {
             m.reactions.retain(|r| emoji_token(&r.emoji).is_none());
+        }
+        if !self.has(Feature::Polls)
+            && let Some(p) = m.poll.take()
+        {
+            m.body = p.as_text();
         }
         m
     }
@@ -304,6 +310,14 @@ mod tests {
             },
             "emoji_changed" => ServerMsg::EmojiChanged { emoji: vec![] },
             "sounds_changed" => ServerMsg::SoundsChanged { sounds: vec![] },
+            "poll_updated" => ServerMsg::PollUpdated {
+                room_id: 1,
+                message_id: 1,
+                poll: crate::Poll {
+                    question: "q".into(),
+                    options: vec![],
+                },
+            },
             _ => panic!("no sample for server message {t}: add one"),
         }
     }
@@ -467,11 +481,12 @@ mod tests {
             .filter(|t| !v2::SERVER_TYPES.contains(&t.as_str()))
             .collect();
         // Each new message, with the feature it needs. `unsupported` never goes through a socket's adapter.
-        let gated: [(&str, Option<Feature>); 4] = [
+        let gated: [(&str, Option<Feature>); 5] = [
             ("unsupported", None),
             ("emoji_changed", Some(Feature::CustomEmoji)),
             ("sound_play", Some(Feature::Soundboard)),
             ("sounds_changed", Some(Feature::Soundboard)),
+            ("poll_updated", Some(Feature::Polls)),
         ];
         assert_eq!(
             new_server,
@@ -528,7 +543,49 @@ mod tests {
             attachments: vec![],
             mentions: vec![],
             pinned: false,
+            poll: None,
         }
+    }
+
+    #[test]
+    fn a_socket_without_polls_gets_the_poll_as_text_and_no_votes() {
+        let poll = crate::Poll {
+            question: "Which game tonight?".into(),
+            options: ["The co-op one", "Racing"]
+                .map(|t| crate::PollOption {
+                    text: t.into(),
+                    voters: vec!["b".repeat(32)],
+                })
+                .to_vec(),
+        };
+        let mut m = message(&[]);
+        m.body = poll.question.clone();
+        m.poll = Some(poll.clone());
+        let vote = ServerMsg::PollUpdated {
+            room_id: 1,
+            message_id: 1,
+            poll,
+        };
+        assert_eq!(vote.feature(), Some(Feature::Polls));
+        for w in [
+            Wire::negotiate(None, None).unwrap(),
+            Wire::negotiate(Some("3"), Some("custom_emoji")).unwrap(),
+            Wire::rest(None),
+        ] {
+            assert_eq!(w.adapt(vote.clone()), None, "{w:?}");
+            let got = w.message(m.clone());
+            assert_eq!(got.poll, None);
+            assert_eq!(
+                got.body,
+                "Poll: Which game tonight?\n- The co-op one\n- Racing"
+            );
+            // A protocol 2 client never sees the field.
+            let json = serde_json::to_value(&got).unwrap();
+            assert!(json.get("poll").is_none(), "{json}");
+        }
+        let w3 = Wire::negotiate(Some("3"), Some("polls")).unwrap();
+        assert_eq!(w3.adapt(vote.clone()), Some(vote));
+        assert_eq!(w3.message(m.clone()), m);
     }
 
     #[test]

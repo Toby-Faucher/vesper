@@ -384,6 +384,61 @@ pub struct Message {
     /// User ids mentioned in the body; `@everyone` and `@here` add the members they reach.
     pub mentions: Vec<String>,
     pub pinned: bool,
+    /// A poll (feature `polls`). Its message's body is the question. Left out when there is none, and for a client
+    /// without the feature, which gets the poll as text in the body instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub poll: Option<Poll>,
+}
+
+/// Fewest and most options a poll has.
+pub const POLL_OPTIONS: std::ops::RangeInclusive<usize> = 2..=6;
+/// A poll question's most characters.
+pub const POLL_QUESTION_MAX: usize = 200;
+/// A poll option's most characters.
+pub const POLL_OPTION_MAX: usize = 80;
+
+/// A poll in a message: one question, 2 to 6 options, one vote per person, which they may change or take back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Poll {
+    pub question: String,
+    pub options: Vec<PollOption>,
+}
+
+/// One option and who voted for it (account ids, oldest vote first).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PollOption {
+    pub text: String,
+    pub voters: Vec<String>,
+}
+
+impl Poll {
+    /// The poll as text, for a client without the feature: the question, then one `- option` line each.
+    pub fn as_text(&self) -> String {
+        let mut s = format!("Poll: {}", self.question);
+        for o in &self.options {
+            s.push_str("\n- ");
+            s.push_str(&o.text);
+        }
+        s
+    }
+}
+
+/// A new poll in `SendMessage`. The message's body is ignored and becomes the question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NewPoll {
+    pub question: String,
+    pub options: Vec<String>,
+}
+
+/// `PUT /api/messages/{id}/vote`: your vote, by option index, or null to take it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PollVote {
+    pub option: Option<u8>,
 }
 
 /// The message a reply points at. `excerpt` is its first 100 characters (the first file's name when it has files and
@@ -612,6 +667,10 @@ pub struct SendMessage {
     pub reply_to: Option<i64>,
     #[serde(default)]
     pub attachments: Vec<String>,
+    /// Makes the message a poll (feature `polls`).
+    #[serde(default)]
+    #[ts(optional)]
+    pub poll: Option<NewPoll>,
 }
 
 /// `PATCH /api/messages/{id}`.
