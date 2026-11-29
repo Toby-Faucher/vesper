@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import tokens from '../../styles/tokens.css?raw';
-import { ACCENT_KEY, applyAccent, check, contrast, fillOf, loadAccent, nearest, PRESETS, roles, SURFACE, SURFACE_LIGHT, tint } from './accent';
+import { ACCENT_KEY, applyAccent, check, contrast, fillOf, glow, loadAccent, nearest, PRESETS, roles, SURFACE, SURFACE_LIGHT, tint, under } from './accent';
 import { block } from './cssvars';
 import { recolour } from './favicon';
 
@@ -37,6 +37,28 @@ it('every_allowed_custom_colour_passes_in_light_too', () => {
   for (const f of fills) expect(check(f, 'light'), f).toEqual({ ok: true });
 });
 
+it('the_glow_follows_the_accent', () => {
+  // tokens.css holds amber's glow, so the first paint matches what applyAccent paints.
+  expect(roles(PRESETS.amber.hex)['--glow-rgb']).toBe(block(tokens, ':root').get('--glow-rgb'));
+  expect(glow(PRESETS.amber.hex)).toBe('243 138 44');
+  expect(new Set(Object.values(PRESETS).map((p) => glow(p.hex))).size).toBe(8);
+});
+
+it('every_preset_keeps_text_readable_over_its_glow', () => {
+  // The peak of each scheme (tokens.css), over the panels, with the text greys of that scheme.
+  const root = block(tokens, ':root');
+  const looks = [
+    { peak: Number(root.get('--glow-peak')), S: SURFACE, greys: [token('--gray-10'), token('--gray-11'), token('--gray-12')], scheme: 'dark' as const },
+    { peak: Number(light.get('--glow-peak')), S: SURFACE_LIGHT, greys: [lightToken('--gray-10'), lightToken('--gray-11'), lightToken('--gray-12')], scheme: 'light' as const },
+  ];
+  for (const { peak, S, greys, scheme } of looks) {
+    for (const [key, p] of Object.entries(PRESETS)) {
+      const g = roles(p.hex, scheme)['--glow-rgb'];
+      for (const bg of [S.app, S.sidebar]) for (const fg of greys) expect(contrast(fg, under(bg, g, peak)), `${key} ${scheme} ${fg}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
 it('surfaces_and_amber_match_tokens_css', () => {
   expect(SURFACE).toEqual({ app: token('--gray-1'), sidebar: token('--gray-2'), raised: token('--gray-3'), fg: token('--gray-12') });
   expect(PRESETS.amber.hex).toBe(token('--amber-9'));
@@ -58,7 +80,7 @@ it('every_preset_passes_the_contrast_rules', () => {
 
 it('derived_roles_stay_near_the_hand_tuned_amber', () => {
   const r = roles(PRESETS.amber.hex);
-  expect(Object.keys(r).sort()).toEqual(['--accent', '--accent-fg', '--accent-hover', '--accent-line', '--accent-subtle', '--focus', '--on-accent']);
+  expect(Object.keys(r).sort()).toEqual(['--accent', '--accent-fg', '--accent-hover', '--accent-line', '--accent-subtle', '--focus', '--glow-rgb', '--on-accent']);
   // Within 1 of tokens.css's contrast, so amber looks about the same before and after the app paints it.
   const near = (a: string, b: string) => Math.abs(contrast(a, SURFACE.app) - contrast(b, SURFACE.app));
   expect(near(r['--accent-fg'], token('--amber-11'))).toBeLessThan(1);

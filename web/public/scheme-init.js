@@ -4,5 +4,5 @@ try {
     l = s === 'light' || (s === 'system' && matchMedia('(prefers-color-scheme: light)').matches),
     d = document.documentElement;
   d.setAttribute('data-scheme', l ? 'light' : 'dark');
-  document.querySelector('meta[name=theme-color]').setAttribute('content', l ? '#fbfaf8' : '#100e0c');
+  document.querySelector('meta[name=theme-color]').setAttribute('content', l ? '#fbfaf8' : '#131110');
 } catch (e) {}

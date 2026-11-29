@@ -103,6 +103,17 @@ light block. The look is chosen by `data-scheme` on `<html>` (see the switch poi
 Tailwind palette off, so a class like `bg-neutral-800` does not exist. `web/src/lib/ui/no-raw-colours.test.ts` fails on a hex value,
 `rgb()`, `hsl()`, `oklch()` or a palette class outside `tokens.css`, and `tokens.test.ts` checks the contrast of each text and UI pair in every look (dark and light so far).
 
+**3.0, Horizon.** The 3.0 look (direction B of the mockups in `docs/design/3.0-refresh-mockups.html` on the branch `design/3.0-refresh-mockups`) adds these roles: `--bg-canvas` (the
+darker ground the panels sit on), `--gutter`, `--sidebar-w`, `--row-h`, `--radius-bar`, `--text-chat` and `--lh-chat` (15/23
+message text), `--font-num`, and the glow: `--glow-rgb`, `--glow-peak`, `--glow-tail`, `--glow-edge`, `--glow-h` and
+`--glow-band`. The glow is a band of light along the foot of both panels, a bright edge over a long faint tail. Its colour
+follows the accent: `roles()` in `accent.ts` turns the fill's Oklab hue 25 degrees and darkens it 8 % (amber gives
+`243 138 44`). `--glow-peak` is the band's total alpha at the bottom edge: 0.12 in dark, 0.06 in light. `tokens.test.ts`
+checks that `--fg`, `--fg-2` and `--fg-3` keep 4.5:1 over the panels with the glow at its peak, and `accent.test.ts` checks
+it for every preset in both schemes. The desktop copies the values into `Tokens` (`desktop/src/ui/theme.rs`), and a test
+there reads `tokens.css` and fails when the two differ. There is no theme picker in 3.0; a later theme is one more block of
+raw values and its glow.
+
 To see every role, the type scale, the radii and the focus ring, run `npm --prefix web run dev` and open `/_gallery` (dev server only).
 
 ## Motion
