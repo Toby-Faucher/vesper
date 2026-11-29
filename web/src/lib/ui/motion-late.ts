@@ -76,3 +76,16 @@ export function spotlight(node: HTMLElement): () => void {
     node.removeEventListener('pointerleave', off);
   };
 }
+
+// The focus line (app.css, Composer.svelte): a 2 px accent line along the foot of a text field grows out from where you
+// clicked. A press on a text field (`input.control`, `textarea.control`, or anything marked data-focus-line) sets --ox,
+// the press's place across it in percent; the CSS grows the line from there. Keyboard focus keeps the last value, or 0%,
+// so it grows from the start, where the caret is. Watched from when this chunk loads (right after the first load): until
+// then a line grows from the start.
+export const watchFocusLine = (doc: Document): void =>
+  doc.addEventListener('pointerdown', (e) => {
+    const t = (e.target as Element).closest?.<HTMLElement>('input.control,textarea.control,[data-focus-line]');
+    const r = t?.getBoundingClientRect();
+    if (r) t!.style.setProperty('--ox', `${((e.clientX - r.left) / r.width) * 100}%`);
+  }, true);
+if (typeof document !== 'undefined') watchFocusLine(document);

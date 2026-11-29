@@ -274,6 +274,23 @@ fn the_room_view_shows_rooms_and_messages_and_sends(cx: &mut TestAppContext) {
     );
     view.read_with(cx, |v, cx| assert_eq!(v.composer.read(cx).value(), ""));
 
+    // The focus line: focused, a 2 px accent line runs along the composer box's foot (12 px in from each side, inside its 1 px border) once it
+    // has grown out from the press.
+    let b = cx.debug_bounds("composer-box").unwrap();
+    cx.simulate_click(
+        gpui::point(b.origin.x + b.size.width * 0.75, b.bottom() - gpui::px(14.)),
+        Modifiers::none(),
+    );
+    settle(cx);
+    let line = cx
+        .debug_bounds("composer-focus-line")
+        .expect("the focus line is drawn");
+    assert!(
+        (line.size.width - (b.size.width - gpui::px(26.))).abs() < gpui::px(1.),
+        "{line:?} in {b:?}"
+    );
+    assert_eq!(line.size.height, gpui::px(2.));
+
     // A live message shows at the bottom.
     let m = serde_json::from_value(msg(13, "b", "live")).unwrap();
     apply(
