@@ -200,6 +200,14 @@ at once (`settle()`), and at most three transitions start in one task. A dialog 
 box is empty (no text twice in the page) and hidden from screen readers. A leaving element is inert at once, so it takes no focus,
 click or second Enter. Nothing with `role="status"` animates its text. Typing never animates: the composer's text and caret stay put.
 
+## Components
+
+The primitives live in [`web/src/lib/ui/c/`](../web/src/lib/ui/c/): buttons, fields, switch, range, dialog, popover, menu, avatar,
+badge, status line, empty state. Dialogs are native `<dialog>` with `showModal()` (among them "What's new" after an update, `web/src/routes/WhatsNew.svelte`); popovers and menus use the Popover API and
+`place()` in `web/src/lib/ui/place.ts`. The CSS tooltip (`data-tip`) goes through `place()` too
+(`web/src/lib/ui/tip.ts`), so it flips or shifts to stay on screen. Per-user colour is an avatar slot from `web/src/lib/ui/avatar.ts`. An avatar shows the person's picture when they set one (Settings > Account), else their initials on the slot colour; the speaking ring (in the accent colour, not the slot colour) and the mute glyph draw the same around either. Icons are Lucide paths in
+`web/src/lib/ui/icons.ts`; the screen share ones are in `web/src/lib/share/icons.ts`, in the lazy call chunk. `/_gallery?primitives` shows each one in its states.
+
 **3.0 motion B on the desktop** (GPUI draws no radial gradient, mask or element scale, so some of it is drawn another way;
 the tokens are mirrored in `desktop/src/ui/theme.rs`):
 
@@ -220,14 +228,6 @@ the tokens are mirrored in `desktop/src/ui/theme.rs`):
 
 Reduced motion on the desktop follows `Motion::reduced` the same way as the web: a still band and no rise, no shake, no
 pad bar, no blink, and everything else at once.
-
-## Components
-
-The primitives live in [`web/src/lib/ui/c/`](../web/src/lib/ui/c/): buttons, fields, switch, range, dialog, popover, menu, avatar,
-badge, status line, empty state. Dialogs are native `<dialog>` with `showModal()` (among them "What's new" after an update, `web/src/routes/WhatsNew.svelte`); popovers and menus use the Popover API and
-`place()` in `web/src/lib/ui/place.ts`. The CSS tooltip (`data-tip`) goes through `place()` too
-(`web/src/lib/ui/tip.ts`), so it flips or shifts to stay on screen. Per-user colour is an avatar slot from `web/src/lib/ui/avatar.ts`. An avatar shows the person's picture when they set one (Settings > Account), else their initials on the slot colour; the speaking ring (in the accent colour, not the slot colour) and the mute glyph draw the same around either. Icons are Lucide paths in
-`web/src/lib/ui/icons.ts`; the screen share ones are in `web/src/lib/share/icons.ts`, in the lazy call chunk. `/_gallery?primitives` shows each one in its states.
 
 ## Checked
 
