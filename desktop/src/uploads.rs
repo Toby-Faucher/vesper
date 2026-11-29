@@ -228,6 +228,8 @@ mod tests {
             mime: "application/octet-stream".into(),
             size: 1,
             kind: AttachmentKind::File,
+            width: None,
+            height: None,
         }
     }
 
