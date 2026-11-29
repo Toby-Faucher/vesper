@@ -18,7 +18,9 @@ import { pathToFileURL } from 'node:url';
 // 2026-11-14 (v1.8.0, Toby): all JS 170 to 200 and all CSS 20 to 24. Both sums began as estimates, not measurements; only
 // lazy code adds to them and the first-load ratchet guards what people wait for. Measured 170.2 kB JS and 20.0 kB CSS
 // with inline media and prefetch on intent. The sums stay as a backstop against a large library landing by accident.
-export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 200, cssFirst: 12, css: 24 };
+// 2026-11-29 (3.0 rc feedback, Toby via the master agent): all JS 200 to 220, for lazy code only (the emoji picker's search
+// words took it to 199.0); the first-load budget and its ratchet stay.
+export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 220, cssFirst: 12, css: 24 };
 // The ratchet: first load may not grow back. Trimmed on 2026-11-01 (#88) from 68.8 to 55.9 kB; the limit is that plus
 // 1 kB. Lower it when the first load shrinks; raise it only on purpose, in the commit that needs it, and say why.
 // 2026-11-03: 56.9 to 57.5 for direct messages (the DM list in state.ts, the sidebar section and row, findRoom); measured
