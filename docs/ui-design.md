@@ -180,6 +180,12 @@ hovered (a radial gradient at the pointer, `--btn-light` on a fill, `--btn-light
 `--dur-spring` (320 ms) and stretches toward its way while held (`--dur-stretch`). A checkbox fills with the accent and its
 check draws in from the left (`--dur-3` after `--dur-1`); it shrinks a little while pressed.
 
+**The room list's spotlight** (`spotlight`, in `motion-late.ts`): a soft warm light (140 px, `--spot-fill`) follows the pointer
+over the room list, and the rows near it catch it on their edge (a 1 px ring, `--spot-line`). It is a fixed background,
+moved at most once a frame, and only while the pointer is over the list. It is off while you are in a call (a repaint per
+move is not worth it there), under reduced motion and for touch. Web only: GPUI has no radial gradient or mask, so the desktop keeps
+its plain hover fill.
+
 Also: the fold chevron of a room's people turns over `--dur-2` (one icon rotated, not two swapped), and the reply bar
 comes in with `swap`. An unpinned row leaves with `row`. The call timer counts from when the bar appeared on this
 device, m:ss, then h:mm:ss. The selected room's fill

@@ -106,6 +106,14 @@ export function motion(el: Element, p: Preset | null, { direction }: { direction
 type Dir = { direction: 'in' | 'out' | 'both' };
 export const member = (el: Element, axis: 'x' | 'y' | undefined, o: Dir): { duration?: number } => (late && live() ? late.member(el, axis, o, { ms, token, reduced }) : {});
 
+// The room list's spotlight (`spotlight` in motion-late.ts), {@attach spotlight}: on once that chunk has loaded.
+export function spotlight(node: HTMLElement): () => void {
+  let stop: (() => void) | undefined;
+  let gone = false;
+  void motionReady.then(() => { if (!gone) stop = late?.spotlight(node); });
+  return () => { gone = true; stop?.(); };
+}
+
 // The selection pill: a copy of the old selected row's fill slides to the new one, under the rows' text (the parent
 // is `isolate`), while the new row's own fill waits, --dur-3 with a little overshoot (--ease-glide). Both rows share a
 // positioned parent. Sideways (a segmented control) the fill also stretches from the old option's width to the new one's.
