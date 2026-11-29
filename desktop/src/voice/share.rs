@@ -1010,8 +1010,9 @@ mod tests {
 
     /// Each preset on 1080p, 1440p and 4K screens: the size sent, the time a frame takes (convert and scale, then
     /// encode), the most frames a second one core keeps up with, the bitrate libvpx really sent at the preset's
-    /// frame rate, and the quality. The picture is web/e2e/parity/image-viewer-side.png (`desktop/scripts/parity.sh
-    /// image-viewer`) when it is there, else a page of made-up text. Run:
+    /// frame rate, the quality, and a viewer's decode and BGRA per frame. The picture is
+    /// web/e2e/parity/image-viewer-side.png (`desktop/scripts/parity.sh image-viewer`) when it is there, else a page
+    /// of made-up text. Run:
     /// `cargo test --release --lib -- --ignored share_bench --nocapture --test-threads 1`.
     #[test]
     #[ignore]
@@ -1045,6 +1046,9 @@ mod tests {
                     let mut pictures = I420::default();
                     let (mut conv, mut code, mut bytes, mut psnr, mut n, mut key) =
                         (Duration::ZERO, Duration::ZERO, 0, 0., 0., 0);
+                    // What a viewer spends: decode, then BGRA at the size sent and at a 1280x720 tile.
+                    let (mut dec_t, mut full_t, mut tile_t) =
+                        (Duration::ZERO, Duration::ZERO, Duration::ZERO);
                     for f in 0..frames {
                         let mut data = vec![0u8; sw as usize * sh as usize * 4];
                         for (y, row) in data.chunks_exact_mut(sw as usize * 4).enumerate() {
@@ -1070,12 +1074,22 @@ mod tests {
                         let out = enc.encode(i420, f as u64 * ticks, ticks, f == 0);
                         let t3 = Instant::now();
                         let Some((out, _)) = out else { continue };
+                        let t4 = Instant::now();
                         let d = dec.decode(&out).unwrap().unwrap();
+                        let t5 = Instant::now();
+                        std::hint::black_box(super::super::video::bgra(&d, d.width, d.height));
+                        let t6 = Instant::now();
+                        let (tw, th) =
+                            super::super::video::scaled(d.width, d.height, Some((1280, 720)));
+                        std::hint::black_box(super::super::video::bgra(&d, tw, th));
+                        let t7 = Instant::now();
                         if f == 0 {
                             key = out.len();
                             continue;
                         }
                         (conv, code) = (conv + (t2 - t), code + (t3 - t2));
+                        (dec_t, full_t, tile_t) =
+                            (dec_t + (t5 - t4), full_t + (t6 - t5), tile_t + (t7 - t6));
                         (bytes, n) = (bytes + out.len(), n + 1.);
                         let (wu, hu) = (w as usize, h as usize);
                         let mut se = 0f64;
@@ -1088,17 +1102,19 @@ mod tests {
                         }
                         psnr += 10. * (255f64 * 255. / (se / (wu * hu) as f64).max(1e-9)).log10();
                     }
-                    let (c, e) = (
-                        conv.as_secs_f64() * 1000. / n,
-                        code.as_secs_f64() * 1000. / n,
-                    );
+                    let ms = |t: Duration| t.as_secs_f64() * 1000. / n;
+                    let (c, e) = (ms(conv), ms(code));
                     println!(
                         "BENCH {sw}x{sh} {name:6} {fps:2} fps {kbps:4} kbps -> {w}x{h} {motion:6} convert+scale {c:5.1} ms  \
-                         encode {e:5.1} ms  max fps {:5.1}  sent {:5.0} kbps  keyframe {:3} KB  Y PSNR {:4.1} dB",
+                         encode {e:5.1} ms  max fps {:5.1}  sent {:5.0} kbps  keyframe {:3} KB  Y PSNR {:4.1} dB  \
+                         viewer: decode {:5.1} ms  BGRA {:5.1} ms  720p tile {:5.1} ms",
                         1000. / (c + e),
                         bytes as f64 / n * 8. * f64::from(fps) / 1000.,
                         key / 1024,
-                        psnr / n
+                        psnr / n,
+                        ms(dec_t),
+                        ms(full_t),
+                        ms(tile_t)
                     );
                 }
             }

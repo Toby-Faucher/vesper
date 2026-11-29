@@ -214,30 +214,103 @@ pub fn scaled(w: u32, h: u32, size: Option<(u32, u32)>) -> (u32, u32) {
     (r(w), r(h))
 }
 
-/// I420 to BGRA with BT.601 limited range, VP8's colour space (RFC 6386 section 9.2), in integers, at `w` x `h`: a
-/// smaller size takes the nearest source pixel, so the work follows the size drawn, not the size sent.
-/// shortcut: nearest pixel, no filter; small text in a much smaller tile can shimmer. Average a block if it shows.
+/// I420 to BGRA with BT.601 limited range, VP8's colour space (RFC 6386 section 9.2), at `w` x `h`, both steps in
+/// SIMD. A smaller size scales the three planes down first, to the nearest source pixel, so the conversion follows the
+/// size drawn, not the size sent. Black if the picture cannot be read.
+/// shortcut: nearest pixel, no filter; small text in a much smaller tile can shimmer. A box filter costs about 4 ms
+/// more for a 1440p share in a 720p tile (`fast_image_resize` on one channel); average 2x2 blocks by hand if it shows.
 pub fn bgra(p: &Picture, w: u32, h: u32) -> Vec<u8> {
-    let (sw, sh) = (p.width as usize, p.height as usize);
-    let (w, h) = (w as usize, h as usize);
-    let xs: Vec<usize> = (0..w)
-        .map(|x| ((2 * x + 1) * sw / (2 * w)).min(sw - 1))
-        .collect();
-    let mut out = vec![255u8; w * h * 4];
-    for (y, row) in out.chunks_exact_mut(w * 4).enumerate() {
-        let sy = ((2 * y + 1) * sh / (2 * h)).min(sh - 1);
-        let luma = &p.y[sy * p.y_stride..][..sw];
-        let (u, v) = (&p.u[sy / 2 * p.uv_stride..], &p.v[sy / 2 * p.uv_stride..]);
-        for (&x, px) in xs.iter().zip(row.as_chunks_mut::<4>().0.iter_mut()) {
-            let c = 298 * (i32::from(luma[x]) - 16) + 128;
-            let (d, e) = (i32::from(u[x / 2]) - 128, i32::from(v[x / 2]) - 128);
-            let clip = |n: i32| (n >> 8).clamp(0, 255) as u8;
-            px[0] = clip(c + 516 * d);
-            px[1] = clip(c - 100 * d - 208 * e);
-            px[2] = clip(c + 409 * e);
-        }
+    let mut out = vec![0u8; w as usize * h as usize * 4];
+    if (w, h) == (p.width, p.height) {
+        to_bgra(p, &mut out);
+        return out;
     }
+    // Kept between pictures (each decoder thread's): the scaled planes and the resizer's buffers.
+    thread_local!(static SCALED: std::cell::RefCell<(Vec<u8>, fr::Resizer)> =
+        std::cell::RefCell::new((Vec::new(), fr::Resizer::new())));
+    SCALED.with_borrow_mut(|(buf, resizer)| {
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let (yn, cn) = (w as usize * h as usize, cw as usize * ch as usize);
+        buf.resize(yn + 2 * cn, 0);
+        let (y, uv) = buf.split_at_mut(yn);
+        let (u, v) = uv.split_at_mut(cn);
+        let (sw, sh) = (p.width, p.height);
+        let planes = [
+            (p.y, p.y_stride, sw, sh, &mut *y, w, h),
+            (
+                p.u,
+                p.uv_stride,
+                p.chroma_width(),
+                p.chroma_height(),
+                &mut *u,
+                cw,
+                ch,
+            ),
+            (
+                p.v,
+                p.uv_stride,
+                p.chroma_width(),
+                p.chroma_height(),
+                &mut *v,
+                cw,
+                ch,
+            ),
+        ];
+        for (src, stride, sw, sh, dst, dw, dh) in planes {
+            if scale_plane(resizer, src, stride, sw, sh, dst, dw, dh).is_none() {
+                return;
+            }
+        }
+        let small = Picture {
+            width: w,
+            height: h,
+            y,
+            u,
+            v,
+            y_stride: w as usize,
+            uv_stride: cw as usize,
+        };
+        to_bgra(&small, &mut out);
+    });
     out
+}
+
+use fast_image_resize as fr;
+
+/// One plane of `sw` x `sh` (rows `stride` apart) scaled into `dst` of `dw` x `dh`; none if either cannot be read.
+#[allow(clippy::too_many_arguments)]
+fn scale_plane(
+    r: &mut fr::Resizer,
+    src: &[u8],
+    stride: usize,
+    sw: u32,
+    sh: u32,
+    dst: &mut [u8],
+    dw: u32,
+    dh: u32,
+) -> Option<()> {
+    // The rows' padding is read as pixels on the right, then cut off (the filter never reads past the cut).
+    let padded = fr::images::ImageRef::new(stride as u32, sh, src, fr::PixelType::U8).ok()?;
+    let from = fr::images::CroppedImage::new(&padded, 0, 0, sw, sh).ok()?;
+    let mut to = fr::images::Image::from_slice_u8(dw, dh, dst, fr::PixelType::U8).ok()?;
+    let how = fr::ResizeOptions::new().resize_alg(fr::ResizeAlg::Nearest);
+    r.resize(&from, &mut to, &how).ok()
+}
+
+/// `p` into `out`, BGRA of its own size.
+fn to_bgra(p: &Picture, out: &mut [u8]) {
+    let planes = yuv::YuvPlanarImage {
+        y_plane: p.y,
+        y_stride: p.y_stride as u32,
+        u_plane: p.u,
+        u_stride: p.uv_stride as u32,
+        v_plane: p.v,
+        v_stride: p.uv_stride as u32,
+        width: p.width,
+        height: p.height,
+    };
+    let (range, matrix) = (yuv::YuvRange::Limited, yuv::YuvStandardMatrix::Bt601);
+    let _ = yuv::yuv420_to_bgra(&planes, out, p.width * 4, range, matrix);
 }
 
 #[cfg(test)]
@@ -292,6 +365,34 @@ mod tests {
                 assert_eq!(px[3], 255);
             }
         }
+    }
+
+    #[test]
+    fn simd_matches_the_formula() {
+        // RFC 6386's BT.601 in integers, per pixel (the conversion before the SIMD one), on noise in the legal range
+        // (Y 16 to 235): below it the SIMD one reads black, where the formula went on darker.
+        let (w, h) = (98u32, 54u32);
+        let n = (w * h + 2 * (w / 2) * (h / 2)) as usize;
+        let data: Vec<u8> = (0..n).map(|i| 16 + (i * 7919 % 220) as u8).collect();
+        let p = Picture::from_i420(&data, w, h).unwrap();
+        let got = bgra(&p, w, h);
+        let mut worst = 0;
+        for (i, px) in got.as_chunks::<4>().0.iter().enumerate() {
+            let (x, y) = (i % w as usize, i / w as usize);
+            let c = 298 * (i32::from(p.y[y * p.y_stride + x]) - 16) + 128;
+            let at = y / 2 * p.uv_stride + x / 2;
+            let (d, e) = (i32::from(p.u[at]) - 128, i32::from(p.v[at]) - 128);
+            let clip = |n: i32| (n >> 8).clamp(0, 255) as u8;
+            let want = [
+                clip(c + 516 * d),
+                clip(c - 100 * d - 208 * e),
+                clip(c + 409 * e),
+                255,
+            ];
+            let m = (0..4).map(|k| px[k].abs_diff(want[k])).fold(0, u8::max);
+            worst = worst.max(m);
+        }
+        assert!(worst <= 2, "off by {worst}");
     }
 
     #[test]
