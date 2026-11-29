@@ -69,11 +69,11 @@ try {
   await box.pressSequentially(' x');
   assert.equal(await boxText(box), 'hi :sambruh: x', 'typed after the picture');
   for (const k of ['Backspace', 'Backspace']) await box.press(k);
-  await box.press('Control+z');
-  await box.press('Control+z');
-  await box.press('Control+z');
-  assert.equal(await boxText(box), 'hi :sambruh:');
+  // How many steps the typing and the Backspaces take depends on the browser's timing (CI needed more than three), so
+  // undo until the picture is text again; it must come back as the text that made it.
+  for (let i = 0; i < 6 && (await pics()) > 0; i++) await box.press('Control+z');
   assert.equal(await pics(), 0, 'undo did not give the text back');
+  assert.equal(await boxText(box), 'hi :sambruh:');
   await box.press('Control+Shift+z');
   assert.equal(await pics(), 1, 'redo did not give the picture back');
   // One Backspace takes the whole emoji. An unknown name stays text.
