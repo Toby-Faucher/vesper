@@ -44,7 +44,7 @@ requests, so other GETs are not checked. Clients that are not browsers, such as 
 |---|---|---|---|
 | `TS_RS_EXPORT_DIR` | Where `ts-rs` writes the generated TypeScript types. Set for every cargo command, made absolute from the repo root. | `web/src/lib/gen` | `.cargo/config.toml` |
 | `VESPER_UPDATES` | Desktop app, read when it is compiled. `notify`: the app never replaces itself and only says a new version is out. For packages that a package manager updates. | unset (replaces itself where it can) | `desktop/src/update.rs` |
-| `VESPER_VP8_DECODER` | Desktop app, read when a share is watched. `rust`: decode shares with the pure Rust VP8 decoder instead of libvpx ([ADR 0019](decisions/0019-libvpx-decodes-shares.md)). A fallback for v2.6 only; it goes in the release after. | unset (libvpx) | `desktop/vp8/src/lib.rs` |
+| `VESPER_VP8_DECODER` | Desktop app, read when a share is watched. `rust`: decode shares with the pure Rust VP8 decoder instead of libvpx ([ADR 0019](decisions/0019-libvpx-decodes-shares.md)). A fallback for 3.0 only; it goes in the release after. | unset (libvpx) | `desktop/vp8/src/lib.rs` |
 | `RUSTFLAGS` | `scripts/build-dsp.sh` sets `-C target-feature=+simd128` for the wasm build only. Do not export it globally. | set by the script | `scripts/build-dsp.sh` |
 
 ## Deploy

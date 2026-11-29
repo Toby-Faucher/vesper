@@ -1,6 +1,6 @@
 # 0019. The desktop app decodes screen shares with libvpx, behind checks
 
-Status: accepted, 2026-11-29 (Toby). The pure Rust decoder stays as a fallback for v2.6 only.
+Status: accepted, 2026-11-29 (Toby). The pure Rust decoder stays as a fallback for 3.0 only.
 
 Context: the desktop app decoded each watched share with `vp8-decoder`, pure Rust: 5 to 17 ms for a 1080p frame, a large part
 of a viewer's CPU. libvpx, already linked for the share encoder ([ADR 0012](0012-desktop-share-libvpx.md)), decodes VP8 about
@@ -25,7 +25,7 @@ Decision:
   next decode cannot start while it is alive (0.2.1 let it outlive the buffers it pointed into); each plane's slice covers its
   visible rows only (0.2.1's V plane slice ran past the end of libvpx's frame buffer); and a call for the version linked.
 - **Fallback:** `VESPER_VP8_DECODER=rust` decodes with `vp8-decoder` as before ([env.md](../env.md)). It goes in the release
-  after v2.6.
+  after 3.0.
 
 Why:
 

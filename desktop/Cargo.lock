@@ -10322,7 +10322,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-vp8"
-version = "2.5.0"
+version = "3.0.0-rc.1"
 dependencies = [
  "vp8-decoder",
  "vp8-encoder",

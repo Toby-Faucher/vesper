@@ -6,7 +6,7 @@
 //! keyframe starts a fresh one, as does a keyframe of a new size, so a bad stream never leaves state behind and
 //! libvpx's resize paths are never used. One [`Decoder`] per share. ADR 0019 says why and what is left.
 //!
-//! `VESPER_VP8_DECODER=rust` picks the pure Rust decoder instead, for one release (v2.6), in case libvpx shows a
+//! `VESPER_VP8_DECODER=rust` picks the pure Rust decoder instead, for one release (3.0), in case libvpx shows a
 //! problem. A libvpx older than [`MIN_LIBVPX`] also falls back to it.
 
 use std::fmt;
