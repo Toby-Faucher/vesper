@@ -55,7 +55,8 @@ jobs:
         run: |
           d=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- desktop crates Cargo.toml Cargo.lock \
-            rust-toolchain.toml .cargo scripts/build-libvpx.sh scripts/check-desktop.sh .github/workflows/ci.yml; then d=false; fi
+            rust-toolchain.toml .cargo scripts/build-libvpx.sh scripts/check-desktop.sh scripts/fetch-twemoji.sh \
+            .github/workflows/ci.yml; then d=false; fi
           echo "desktop=$d" | tee -a "$GITHUB_OUTPUT"
       # The Docker image is what a server builds on upgrade (docs/deploy.md). Built unless a pull request touches nothing
       # it builds from: deploy/, the Rust workspace, the denoiser build. Not a pull request, or any error: build it.
@@ -162,6 +163,15 @@ jobs:
           key: libvpx-v1-${{ runner.os }}-${{ hashFiles('scripts/build-libvpx.sh') }}
       - if: steps.libvpx.outputs.cache-hit != 'true'
         run: sudo apt-get install -y --no-install-recommends nasm
+      # The Twemoji pictures the app bundles (scripts/fetch-twemoji.sh --desktop, sha256-checked), cached on the script
+      # that pins them. The web's come in the same download, so both folders are kept.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            desktop/assets/twemoji
+            web/public/twemoji
+          key: twemoji-desktop-${{ runner.os }}-${{ hashFiles('scripts/fetch-twemoji.sh') }}
+      - run: scripts/fetch-twemoji.sh --desktop
       - run: scripts/build-libvpx.sh
       # Also caches the path crates (desktop/vendor's patched gpui and friends), which rust-cache otherwise rebuilds
       # every run. The key includes desktop/vendor's hash, so an exact hit means vendor/ is what was built.
@@ -207,6 +217,15 @@ jobs:
         with:
           path: desktop/.libvpx
           key: libvpx-v1-${{ runner.os }}-${{ hashFiles('scripts/build-libvpx.sh') }}
+      # The Twemoji pictures the app bundles (scripts/fetch-twemoji.sh --desktop, sha256-checked), cached on the script
+      # that pins them. The web's come in the same download, so both folders are kept.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            desktop/assets/twemoji
+            web/public/twemoji
+          key: twemoji-desktop-${{ runner.os }}-${{ hashFiles('scripts/fetch-twemoji.sh') }}
+      - run: scripts/fetch-twemoji.sh --desktop
       - run: scripts/build-libvpx.sh
       # As in the desktop job: cache desktop/vendor's path crates, keyed on its hash.
       - id: rust-cache

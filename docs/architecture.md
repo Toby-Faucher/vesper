@@ -596,6 +596,14 @@ and the owner) lists, adds with a typed name, and deletes. A picture is scaled t
 Tests: `desktop/tests/chat.rs` `a_custom_emoji_is_added_seen_and_used_as_a_reaction`, the view test
 `custom_emoji_show_in_messages_reactions_and_the_picker`.
 
+Standard emoji in the desktop app are Twemoji too (`twemoji.rs`, the web's `lib/twemoji.ts` in Rust): `build.rs` bundles the 72 px
+PNGs of `desktop/assets/twemoji` (`scripts/fetch-twemoji.sh --desktop`) as a sorted list of `include_bytes!`, about 4.4 MiB of the
+binary. A picture is decoded the first time it is drawn and kept (`c::Twemoji`). In message text it goes into the same wrapping row
+as a custom emoji; reaction pills, the quick reactions and the picker cells draw it too. The picture sits over its own text drawn
+clear, so a selection copies the character (and a custom emoji's `:name:`). Without the folder the list is empty and emoji are
+text, as before. The credit is in Settings > Appearance. Tests: `twemoji.rs` (the web's cases), the view test
+`twemoji_draws_standard_emoji_and_keeps_the_text`.
+
 Uploads (`uploads.rs`, store `uploads.rs`): one file per request, sent as the raw body (no multipart). Rules:
 
 - **Size.** At most `VESPER_UPLOAD_MAX_MB` ([env.md](env.md), 100 MiB by default). `Me.upload_max` tells the client, which

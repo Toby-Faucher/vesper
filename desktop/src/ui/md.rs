@@ -48,7 +48,12 @@ pub struct Ctx {
     pub on_copy: OnCopy,
     /// The custom emoji pictures loaded so far, by name (`c::EmojiPictures`).
     pub emoji: HashMap<String, Arc<RenderImage>>,
+    /// A standard emoji's Twemoji picture, when this build has it (`c::Twemoji`).
+    pub twemoji: TwemojiOf,
 }
+
+/// Finds a standard emoji's Twemoji picture.
+pub type TwemojiOf = Rc<dyn Fn(&str) -> Option<Arc<RenderImage>>>;
 
 /// A custom emoji in a line: 20 px, the web's 1.4em of the 15 px chat text.
 pub const EMOJI_PX: f32 = 20.;
@@ -223,46 +228,99 @@ fn base(color: impl Into<Hsla>) -> Look {
     }
 }
 
-/// A run of inline nodes cut at each top-level custom emoji whose picture is loaded: texts (`Ok`) and pictures
-/// (`Err`), in order. A text run cannot hold an image, so a picture sits between the texts around it.
-fn split<'a>(nodes: &'a [Md], c: &Ctx) -> Vec<Result<&'a [Md], Arc<RenderImage>>> {
+/// A part of a run of inline nodes: a run drawn as text, or one emoji drawn as its picture (its text kept for copying).
+enum Part {
+    Run(Vec<Md>),
+    Pic(String, Arc<RenderImage>),
+}
+
+/// A run of inline nodes cut at each top-level emoji that has a picture here: a custom emoji's `:name:` once loaded,
+/// and a standard emoji in the text when this build has its Twemoji picture. A text run cannot hold an image, so a
+/// picture sits between the texts around it. An emoji nested in a style stays text.
+fn split(nodes: &[Md], c: &Ctx) -> Vec<Part> {
     let mut out = vec![];
-    let mut start = 0;
-    for (i, x) in nodes.iter().enumerate() {
-        let Md::Emoji(name) = x else { continue };
-        let Some(image) = c.emoji.get(name) else {
-            continue;
-        };
-        if start < i {
-            out.push(Ok(&nodes[start..i]));
+    let mut run: Vec<Md> = vec![];
+    let pic = |out: &mut Vec<Part>, run: &mut Vec<Md>, text: String, image| {
+        if !run.is_empty() {
+            out.push(Part::Run(std::mem::take(run)));
         }
-        out.push(Err(image.clone()));
-        start = i + 1;
+        out.push(Part::Pic(text, image));
+    };
+    for x in nodes {
+        match x {
+            Md::Emoji(name) if c.emoji.contains_key(name) => {
+                pic(
+                    &mut out,
+                    &mut run,
+                    format!(":{name}:"),
+                    c.emoji[name].clone(),
+                );
+            }
+            Md::Text(v) => {
+                for piece in crate::twemoji::split(v) {
+                    match piece {
+                        crate::twemoji::Piece::Emoji(e) => match (c.twemoji)(e) {
+                            Some(image) => pic(&mut out, &mut run, e.to_string(), image),
+                            None => push_text(&mut run, e),
+                        },
+                        crate::twemoji::Piece::Text(t) => push_text(&mut run, t),
+                    }
+                }
+            }
+            other => run.push(other.clone()),
+        }
     }
-    if start < nodes.len() || out.is_empty() {
-        out.push(Ok(&nodes[start..]));
+    if !run.is_empty() || out.is_empty() {
+        out.push(Part::Run(run));
     }
     out
 }
 
-/// One run of inline nodes, its links clickable. With custom emoji in it, its texts and pictures in a row that wraps.
+/// Adds text to a run, joined to the text before it.
+fn push_text(run: &mut Vec<Md>, v: &str) {
+    match run.last_mut() {
+        Some(Md::Text(t)) => t.push_str(v),
+        _ => run.push(Md::Text(v.to_string())),
+    }
+}
+
+/// One run of inline nodes, its links clickable. With emoji pictures in it, its texts and pictures in a row that
+/// wraps.
 fn paragraph(nodes: &[Md], color: Hsla, c: &Ctx, n: &mut usize) -> AnyElement {
     let parts = split(nodes, c);
-    if let [Ok(run)] = parts.as_slice() {
+    if let [Part::Run(run)] = parts.as_slice() {
         return text_run(run, color, c, n);
     }
     let mut row = div().flex().flex_wrap().items_center();
     for p in parts {
         row = match p {
-            Ok(run) => row.child(text_run(run, color, c, n)),
-            Err(image) => row.child(emoji_img(image, EMOJI_PX)),
+            Part::Run(run) => row.child(text_run(&run, color, c, n)),
+            Part::Pic(text, image) => {
+                *n += 1;
+                row.child(pic_text(key(c, *n), text, image, EMOJI_PX))
+            }
         };
     }
     let name = format!("md-emoji-{}-{n}", c.id);
     row.debug_selector(move || name).into_any_element()
 }
 
-/// A custom emoji's picture in a `size` square, kept whole.
+/// An emoji's picture over its own text, which is drawn clear: a selection takes the text, so a copy keeps the
+/// character (or the `:name:`).
+fn pic_text(k: Key, text: String, image: Arc<RenderImage>, size: f32) -> gpui::Div {
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .overflow_hidden()
+        .text_color(transparent_black())
+        .text_size(px(size * 0.75))
+        .line_height(px(size))
+        .child(SelText::new(k, text))
+        .child(emoji_img(image, size).absolute().top_0().left_0())
+}
+
+/// An emoji's picture in a `size` square, kept whole.
 pub fn emoji_img(image: Arc<RenderImage>, size: f32) -> gpui::Img {
     img(ImageSource::Render(image))
         .flex_none()
@@ -566,11 +624,15 @@ pub fn texts(nodes: &[Md], c: &Ctx) -> Vec<(u32, String)> {
                 Err(other) => std::slice::from_ref(other),
             };
             for part in split(run, c) {
-                let Ok(run) = part else { continue };
-                let mut f = Flat::default();
-                flat(run, base(c.t.fg), &mut f, c);
                 *n += 1;
-                out.push((key(c, *n).2, f.text));
+                match part {
+                    Part::Run(run) => {
+                        let mut f = Flat::default();
+                        flat(&run, base(c.t.fg), &mut f, c);
+                        out.push((key(c, *n).2, f.text));
+                    }
+                    Part::Pic(text, _) => out.push((key(c, *n).2, text)),
+                }
             }
         }
     }

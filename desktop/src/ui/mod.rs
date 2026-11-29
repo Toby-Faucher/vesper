@@ -93,6 +93,7 @@ const DIALOG: &str = "Dialog";
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
     theme::apply(cx);
+    cx.set_global(c::Twemoji::default());
     let input = Some("Composer > Input");
     let edit = Some("EditBox > Input");
     let find_input = Some("Find > Input");

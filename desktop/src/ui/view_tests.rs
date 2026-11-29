@@ -3190,3 +3190,55 @@ fn a_poll_card_votes_and_new_poll_posts(cx: &mut TestAppContext) {
     );
     view.read_with(cx, |v, _| assert!(v.model.new_poll.as_ref().unwrap().busy));
 }
+
+/// Standard emoji are Twemoji pictures (when this build bundles them): in a message's text, where the selection still
+/// holds the character, in a reaction pill and in the quick reactions. Settings > Appearance credits Twemoji.
+#[gpui::test]
+fn twemoji_draws_standard_emoji_and_keeps_the_text(cx: &mut TestAppContext) {
+    use super::settings::{At, Section};
+    let (view, cx, _rx) = open(cx);
+    signed_in(&view, cx);
+    let mut m = msg(40, "b", "hi 👋 there");
+    m["reactions"] = json!([{ "emoji": "👍", "user_ids": ["b"] }]);
+    let page: MessagePage = serde_json::from_value(
+        json!({ "messages": [m], "more_before": false, "more_after": false }),
+    )
+    .unwrap();
+    apply(&view, cx, Event::Latest { room: 1, page });
+    let bundled = crate::twemoji::count() > 0;
+    let drawn = (0..6).any(|n| {
+        cx.debug_bounds(tagged(format!("md-emoji-40-{n}")))
+            .is_some()
+    });
+    assert_eq!(
+        drawn, bundled,
+        "a picture in the line exactly when the build has the pictures"
+    );
+    // What a selection copies: the text around the picture and the character itself.
+    view.update_in(cx, |v, _, cx| {
+        let mut ctx = v.md_ctx(
+            40,
+            super::theme::tokens(cx),
+            std::rc::Rc::new(|_, _, _, _| {}),
+        );
+        ctx.twemoji = super::c::Twemoji::of(cx);
+        let texts: Vec<String> = super::md::texts(&crate::markdown::parse("hi 👋 there"), &ctx)
+            .into_iter()
+            .map(|t| t.1)
+            .collect();
+        assert_eq!(texts.concat(), "hi 👋 there");
+        assert_eq!(texts.len(), if bundled { 3 } else { 1 });
+        assert_eq!(super::chat::twemoji("👋", cx).is_some(), bundled);
+        assert!(super::chat::twemoji("hi", cx).is_none(), "not one emoji");
+    });
+    assert!(cx.debug_bounds("reaction-40-0").is_some());
+    click(cx, "react-40");
+    assert!(cx.debug_bounds("pick-40-0").is_some());
+
+    view.update_in(cx, |v, window, cx| {
+        v.open_page(At::Settings(Section::Appearance), window, cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("twemoji-credit").is_some());
+    assert!(cx.debug_bounds("cc-by-link").is_some());
+}
