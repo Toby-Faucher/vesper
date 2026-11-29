@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use gpui::AppContext as _;
+use gpui::EntityInputHandler as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardEntry, ClipboardItem, Context, Corner, Div, ElementId,
@@ -26,7 +27,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledText, Window, anchored, deferred, div, img,
     linear_color_stop, linear_gradient, px, transparent_black,
 };
-use gpui_component::input::{Input, InputState, RopeExt};
+use gpui_component::input::{InlinePicture, Input, InputState, RopeExt};
 use vesper_protocol::{Attachment, AttachmentKind, Message, UserInfo};
 
 use super::c::{self, Avatar, Ellipsis, MenuItem, mix, popover_frame};
@@ -1880,7 +1881,113 @@ impl Vesper {
     }
 
     /// The composer's text changed: the @ list follows the caret, and typing goes out.
-    pub(super) fn composer_changed(&mut self, cx: &mut Context<Self>) {
+    /// The composer's text as sent: each emoji picture as its `:name:` (crate::composer_emoji).
+    pub(super) fn composer_text(&self, cx: &App) -> String {
+        self.emoji_chars.expand(&self.composer.read(cx).value())
+    }
+
+    /// Puts `text` in the composer, its known custom emoji as pictures, the caret at the end. Its undo starts again.
+    pub(super) fn set_composer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let known: HashSet<String> = self.model.emoji.iter().map(|e| e.name.clone()).collect();
+        let boxed = self.emoji_chars.compress(text, |n| known.contains(n));
+        self.emoji_undo = None;
+        self.composer.update(cx, |i, cx| {
+            let end = boxed.len();
+            i.set_value(boxed, window, cx);
+            let pos = i.text().offset_to_position(end);
+            i.set_cursor_position(pos, window, cx);
+        });
+    }
+
+    /// A known `:name:` just closed or completed at the caret becomes its picture, as one edit of its own: an undo
+    /// gives the text back, and it then stays text (`emoji_undo`).
+    fn convert_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, caret) = {
+            let c = self.composer.read(cx);
+            (c.value().to_string(), c.cursor())
+        };
+        // The change the turn itself made keeps the record; the text before it again is an undo, which stays text.
+        match self.emoji_undo.take() {
+            Some((before, after)) if after == text => {
+                self.emoji_undo = Some((before, after));
+                return;
+            }
+            Some((before, _)) if before == text => return,
+            _ => {}
+        }
+        let known: HashSet<String> = self.model.emoji.iter().map(|e| e.name.clone()).collect();
+        let spots = self
+            .emoji_chars
+            .to_convert(&text, caret, |n| known.contains(n));
+        if spots.is_empty() {
+            return;
+        }
+        // Each `:name:` becomes 3 bytes; the caret moves back by what the ones before it lost.
+        let shift: usize = spots
+            .iter()
+            .filter(|(r, _)| r.end <= caret)
+            .map(|(r, c)| r.len() - c.len_utf8())
+            .sum();
+        self.composer.update(cx, |i, cx| {
+            // One undo step for the pictures, apart from the typing before and after.
+            i.break_undo_group();
+            for (r, c) in spots.iter().rev() {
+                let u = crate::composer_emoji::utf16_range(&text, r);
+                i.replace_text_in_range(Some(u), c.encode_utf8(&mut [0; 4]), window, cx);
+            }
+            let pos = i.text().offset_to_position(caret - shift);
+            i.set_cursor_position(pos, window, cx);
+            i.break_undo_group();
+        });
+        let after = self.composer.read(cx).value().to_string();
+        self.emoji_undo = Some((text, after));
+    }
+
+    /// Keeps the composer's pictures current. When the group's emoji change (the list loads after a draft was put
+    /// back, or an emoji is deleted), its text is boxed again: names now known become pictures, gone ones text. Then
+    /// the box gets the picture of each char handed out, once one loads.
+    pub(super) fn sync_composer_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut known: Vec<String> = self.model.emoji.iter().map(|e| e.name.clone()).collect();
+        known.sort_unstable();
+        if known != self.composer_known {
+            self.composer_known = known;
+            let value = self.composer.read(cx).value().to_string();
+            let text = self.emoji_chars.expand(&value);
+            let names = &self.composer_known;
+            if self.emoji_chars.compress(&text, |n| {
+                names.binary_search_by(|k| k.as_str().cmp(n)).is_ok()
+            }) != value
+            {
+                self.set_composer(&text, window, cx);
+            }
+        }
+        let pics = emoji_pictures(cx);
+        let mut want: Vec<(char, usize)> = self
+            .emoji_chars
+            .all()
+            .map(|(c, n)| (c, pics.get(n).map_or(0, |p| Arc::as_ptr(p) as usize)))
+            .collect();
+        want.sort_unstable();
+        if want == self.composer_pics {
+            return;
+        }
+        self.composer_pics = want;
+        let map = self
+            .emoji_chars
+            .all()
+            .map(|(c, n)| {
+                let p = InlinePicture {
+                    text: format!(":{n}:").into(),
+                    image: pics.get(n).cloned(),
+                };
+                (c, p)
+            })
+            .collect();
+        self.composer.update(cx, |i, cx| i.set_pictures(map, cx));
+    }
+
+    pub(super) fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.convert_emoji(window, cx);
         let (text, caret) = {
             let c = self.composer.read(cx);
             (c.value(), c.cursor())
@@ -2064,13 +2171,14 @@ impl Vesper {
     /// `--bg-element`) with the reply bar, the upload tray and the row: Attach, the text (1 to 10 lines), the count
     /// past 3600 characters, Formatting help and Send. The @ list floats 4 px over the box.
     pub(super) fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.sync_composer_pictures(window, cx);
         let t = tokens(cx).clone();
         let now = Instant::now();
         let m = &self.model;
         let Some(room) = m.active else {
             return div();
         };
-        let text = self.composer.read(cx).value();
+        let text = self.composer_text(cx);
         let count = text.trim().chars().count();
         let over = count.saturating_sub(MAX_CHARS);
         let busy = m.tray.busy(room);
