@@ -543,6 +543,42 @@ scene('not-found', async ({ alice }) => {
 
 // The first Tab stop from the top of the page is the skip link, shown over the sidebar; Enter moves focus to the main pane.
 // A room open puts focus in the composer, so the scene moves the start of Tab to the body first.
+// 3.0 motion, ideas 4 and 15: the amber face on the empty states (the pointer to its left, so it looks that way) and the
+// drawn doorway for a bad link (the pointer to the right, so the sign swings).
+scene('empty-faces', async ({ alice, api, open }) => {
+  const page = alice.page;
+  const look = async (x, y) => { await page.mouse.move(x, y, { steps: 4 }); await sleep(900); };
+  const save = async (p, name) => { await p.screenshot({ path: `${out}${name}.png` }); console.log(`${out}${name}.png`); };
+  await page.goto(`${ORIGIN}/no/such/page`);
+  await page.getByText('There is no page at this address.').waitFor();
+  await sleep(500);
+  await look(1300, 300);
+  await save(page, 'gone-page');
+  await page.goto(`${ORIGIN}/r/99999`);
+  await page.getByText('This room is not here.').waitFor();
+  await sleep(500);
+  await look(500, 300);
+  await save(page, 'gone-room');
+  await api(page, 'POST', '/api/rooms', { name: 'empty' });
+  await page.goto(`${ORIGIN}/`);
+  await signedIn(page);
+  await openRoom(page, 'empty');
+  await page.getByText('No messages yet.').waitFor();
+  await look(900, 200);
+  await save(page, 'empty-room');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByLabel('Search messages').fill('zebra crossing');
+  await page.getByText('No messages found.').waitFor({ timeout: 10000 });
+  await look(300, 700);
+  await save(page, 'empty-search');
+  await page.keyboard.press('Escape');
+  const inv = await open(`${ORIGIN}/invite#not-a-real-code`);
+  await inv.getByText('You cannot sign up with this link').waitFor();
+  await inv.mouse.move(1200, 150, { steps: 4 });
+  await sleep(900);
+  await save(inv, 'empty-invite');
+});
+
 scene('skip-link', async ({ alice, shot }) => {
   await home(alice.page);
   await alice.page.mouse.move(1439, 899);
@@ -1405,40 +1441,45 @@ scene('reconnecting', async ({ alice, server, shot }) => {
 });
 
 
-// 3.0 motion, ideas 4 and 15: the amber face on the empty states (the pointer to its left, so it looks that way) and the
-// drawn doorway for a bad link (the pointer to the right, so the sign swings).
-scene('empty-faces', async ({ alice, api, open }) => {
+// The soundboard's pads (3.0 motion, idea 10): six clips of different lengths, one playing (its LED lit and its bar
+// part way), then one held down by the pointer.
+const toneWav = (secs, rate = 16000) => {
+  const n = Math.round(secs * rate);
+  const b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(4000 * Math.sin((i * 440 * 2 * Math.PI) / rate)), 44 + i * 2);
+  return [...b];
+};
+scene('soundboard', async ({ alice }) => {
   const page = alice.page;
-  const look = async (x, y) => { await page.mouse.move(x, y, { steps: 4 }); await sleep(900); };
-  const save = async (p, name) => { await p.screenshot({ path: `${out}${name}.png` }); console.log(`${out}${name}.png`); };
-  await page.goto(`${ORIGIN}/no/such/page`);
-  await page.getByText('There is no page at this address.').waitFor();
-  await sleep(500);
-  await look(1300, 300);
-  await save(page, 'gone-page');
-  await page.goto(`${ORIGIN}/r/99999`);
-  await page.getByText('This room is not here.').waitFor();
-  await sleep(500);
-  await look(500, 300);
-  await save(page, 'gone-room');
-  await api(page, 'POST', '/api/rooms', { name: 'empty' });
-  await page.goto(`${ORIGIN}/`);
-  await signedIn(page);
-  await openRoom(page, 'empty');
-  await page.getByText('No messages yet.').waitFor();
-  await look(900, 200);
-  await save(page, 'empty-room');
-  await page.getByRole('button', { name: 'Search', exact: true }).click();
-  await page.getByLabel('Search messages').fill('zebra crossing');
-  await page.getByText('No messages found.').waitFor({ timeout: 10000 });
-  await look(300, 700);
-  await save(page, 'empty-search');
+  await home(page);
+  for (const [name, secs] of [['airhorn', 0.9], ['rimshot', 1.4], ['sad trombone', 4.5], ['boop', 0.7], ['crickets', 1.8], ['gg', 1.1]]) {
+    await page.evaluate(async ([name, bytes]) => {
+      const r = await fetch(`/api/sounds?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: new Uint8Array(bytes) });
+      if (!r.ok) throw new Error(`POST /api/sounds: ${r.status}`);
+    }, [name, toneWav(secs)]);
+  }
+  await joinVoice(page);
+  await page.getByRole('button', { name: 'Sounds' }).click();
+  const board = page.getByRole('dialog', { name: 'Sounds' });
+  await board.getByRole('button', { name: /sad trombone/ }).waitFor();
+  await rest(page);
+  const shoot = async (name) => { const b = await board.boundingBox(); await page.screenshot({ path: `${out}${name}.png`, clip: { x: b.x - 16, y: b.y - 16, width: b.width + 32, height: b.height + 32 } }); console.log(`${out}${name}.png`); };
+  await shoot('pads');
+  await board.getByRole('button', { name: /sad trombone/ }).click();
+  await page.mouse.move(1439, 899);
+  await sleep(1800); // part way through the 4.5 s clip
+  await shoot('pads-playing');
+  const gg = await board.getByRole('button', { name: /^.*gg/ }).boundingBox();
+  await page.mouse.move(gg.x + gg.width / 2, gg.y + gg.height / 2);
+  await page.mouse.down();
+  await sleep(200);
+  await shoot('pads-pressed');
+  await page.mouse.up();
   await page.keyboard.press('Escape');
-  const inv = await open(`${ORIGIN}/invite#not-a-real-code`);
-  await inv.getByText('You cannot sign up with this link').waitFor();
-  await inv.mouse.move(1200, 150, { steps: 4 });
-  await sleep(900);
-  await save(inv, 'empty-invite');
+  await page.getByRole('button', { name: 'Leave' }).click();
 });
 
 // npm run shots -- uploads, -- admin, or -- all (every scene in order)

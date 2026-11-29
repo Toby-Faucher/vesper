@@ -44,8 +44,12 @@ describe('the soundboard store', () => {
     await S.heard({ type: 'sound_play', sound_id: 2, user_id: 'b'.repeat(32) }, player);
     expect(played).toEqual([[3, 0.25]]);
     expect(S.sounds.playing).toBe(2);
+    expect(S.sounds.playMs).toBe(1500); // the pad's bar fills over the clip's real length
+    const n = S.sounds.playStart;
     vi.advanceTimersByTime(1500);
     expect(S.sounds.playing).toBeNull();
+    await S.heard({ type: 'sound_play', sound_id: 2, user_id: 'b'.repeat(32) }, player);
+    expect(S.sounds.playStart).toBe(n + 1); // a replay starts the bar again
   });
 
   it('stops at the budget without sending, and says how long to wait', () => {

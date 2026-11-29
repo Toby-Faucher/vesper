@@ -23,6 +23,9 @@ class Sounds {
   maxBytes = $state(512 * 1024);
   /** The clip playing now, for the board's "Playing" mark. */
   playing = $state<number | null>(null);
+  /** Counts the plays heard and holds the last one's length: the pad's bar starts again on each and fills over `playMs`. */
+  playStart = $state(0);
+  playMs = $state(0);
   /** Clip volume, for you: 0 to 100. */
   volume = $state(loadClipVolume(storage));
   /** Alt+1 to Alt+9 play clips (off unless turned on: Firefox on Linux uses them for tabs). */
@@ -112,6 +115,8 @@ export async function heard(m: Extract<ServerMsg, { type: 'sound_play' }>, playe
     const secs = await player.clip(await audio(s), clipGain(sounds.volume));
     clearTimeout(playingTimer);
     sounds.playing = s.id;
+    sounds.playMs = Math.round(secs * 1000);
+    sounds.playStart++;
     playingTimer = setTimeout(() => (sounds.playing = null), secs * 1000);
   } catch {
     say(`Could not play "${s.name}".`);
