@@ -970,90 +970,6 @@ mod tests {
         );
     }
 
-    /// What a viewer spends on a share: libvpx's frames of a scrolling page (as `share_bench`), decoded by the
-    /// viewers' decoder, turned into BGRA at the size sent and at a 1280x720 tile, and made into GPUI's image. Run:
-    /// `cargo test --release --lib -- --ignored watch_bench --nocapture --test-threads 1`.
-    #[test]
-    #[ignore]
-    fn watch_bench() {
-        let src = text_page(1920, 2400);
-        let (iw, ih) = (src.width() as usize, src.height() as usize);
-        let kbps = PRESET_KBPS;
-        for (name, fps, (sw, sh)) in [
-            ("sharp", 15u8, (2560u32, 1440u32)),
-            ("smooth", 60, (1920, 1080)),
-        ] {
-            for (motion, step) in [("scroll", 8usize), ("still", 0)] {
-                let mut enc = Vp8::new(sw, sh, kbps).unwrap();
-                let ticks = 90_000 / u64::from(fps);
-                let mut pictures = I420::default();
-                let mut frames = vec![];
-                for f in 0..usize::from(fps) * 4 {
-                    let mut data = vec![0u8; sw as usize * sh as usize * 4];
-                    for (y, row) in data.chunks_exact_mut(sw as usize * 4).enumerate() {
-                        let sy = (y + f * step) % ih;
-                        for (x, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                            *p = src.get_pixel((x % iw) as u32, sy as u32).0;
-                        }
-                    }
-                    if f % 2 == 0 {
-                        data[..32 * 4].fill(255);
-                    }
-                    let s = Shot {
-                        width: sw,
-                        height: sh,
-                        stride: sw as usize * 4,
-                        bpp: 4,
-                        rgb: [0, 1, 2],
-                        data,
-                    };
-                    let i420 = pictures.convert(&s, sw, sh);
-                    if let Some((out, _)) = enc.encode(i420, f as u64 * ticks, ticks, f == 0) {
-                        frames.push(out);
-                    }
-                }
-                let mut dec = vp8_decoder::Decoder::new();
-                let (mut d, mut full, mut tile, mut img) = (
-                    Duration::ZERO,
-                    Duration::ZERO,
-                    Duration::ZERO,
-                    Duration::ZERO,
-                );
-                let n = frames.len() as f64;
-                for f in &frames {
-                    let t = Instant::now();
-                    let p = dec.decode(f).unwrap().unwrap();
-                    let t2 = Instant::now();
-                    let b = super::super::video::bgra(&p, p.width, p.height);
-                    let t3 = Instant::now();
-                    let (tw, th) =
-                        super::super::video::scaled(p.width, p.height, Some((1280, 720)));
-                    let small = super::super::video::bgra(&p, tw, th);
-                    let t4 = Instant::now();
-                    // As `ui::share::picture`.
-                    let buf = image::RgbaImage::from_raw(p.width, p.height, b).unwrap();
-                    let pic = gpui::RenderImage::new(vec![image::Frame::new(buf)]);
-                    let t5 = Instant::now();
-                    std::hint::black_box((pic, small));
-                    (d, full, tile, img) = (
-                        d + (t2 - t),
-                        full + (t3 - t2),
-                        tile + (t4 - t3),
-                        img + (t5 - t4),
-                    );
-                }
-                let ms = |x: Duration| x.as_secs_f64() * 1000. / n;
-                println!(
-                    "BENCH watch {name:6} {sw}x{sh} {fps:2} fps {motion:6} decode {:5.2} ms  bgra full {:5.2} ms  bgra 720p tile {:5.2} ms  image {:5.2} ms",
-                    ms(d),
-                    ms(full),
-                    ms(tile),
-                    ms(img)
-                );
-            }
-        }
-    }
-
     /// A page of text, as code in an editor: dark strokes in words on a light background, `w` x `h` RGBA.
     fn text_page(w: usize, h: usize) -> image::RgbaImage {
         let mut img =
@@ -1094,8 +1010,9 @@ mod tests {
 
     /// Each preset on 1080p, 1440p and 4K screens: the size sent, the time a frame takes (convert and scale, then
     /// encode), the most frames a second one core keeps up with, the bitrate libvpx really sent at the preset's
-    /// frame rate, and the quality. The picture is web/e2e/parity/image-viewer-side.png (`desktop/scripts/parity.sh
-    /// image-viewer`) when it is there, else a page of made-up text. Run:
+    /// frame rate, the quality, and a viewer's decode and BGRA per frame. The picture is
+    /// web/e2e/parity/image-viewer-side.png (`desktop/scripts/parity.sh image-viewer`) when it is there, else a page
+    /// of made-up text. Run:
     /// `cargo test --release --lib -- --ignored share_bench --nocapture --test-threads 1`.
     #[test]
     #[ignore]
@@ -1129,6 +1046,9 @@ mod tests {
                     let mut pictures = I420::default();
                     let (mut conv, mut code, mut bytes, mut psnr, mut n, mut key) =
                         (Duration::ZERO, Duration::ZERO, 0, 0., 0., 0);
+                    // What a viewer spends: decode, then BGRA at the size sent and at a 1280x720 tile.
+                    let (mut dec_t, mut full_t, mut tile_t) =
+                        (Duration::ZERO, Duration::ZERO, Duration::ZERO);
                     for f in 0..frames {
                         let mut data = vec![0u8; sw as usize * sh as usize * 4];
                         for (y, row) in data.chunks_exact_mut(sw as usize * 4).enumerate() {
@@ -1154,12 +1074,22 @@ mod tests {
                         let out = enc.encode(i420, f as u64 * ticks, ticks, f == 0);
                         let t3 = Instant::now();
                         let Some((out, _)) = out else { continue };
+                        let t4 = Instant::now();
                         let d = dec.decode(&out).unwrap().unwrap();
+                        let t5 = Instant::now();
+                        std::hint::black_box(super::super::video::bgra(&d, d.width, d.height));
+                        let t6 = Instant::now();
+                        let (tw, th) =
+                            super::super::video::scaled(d.width, d.height, Some((1280, 720)));
+                        std::hint::black_box(super::super::video::bgra(&d, tw, th));
+                        let t7 = Instant::now();
                         if f == 0 {
                             key = out.len();
                             continue;
                         }
                         (conv, code) = (conv + (t2 - t), code + (t3 - t2));
+                        (dec_t, full_t, tile_t) =
+                            (dec_t + (t5 - t4), full_t + (t6 - t5), tile_t + (t7 - t6));
                         (bytes, n) = (bytes + out.len(), n + 1.);
                         let (wu, hu) = (w as usize, h as usize);
                         let mut se = 0f64;
@@ -1172,17 +1102,19 @@ mod tests {
                         }
                         psnr += 10. * (255f64 * 255. / (se / (wu * hu) as f64).max(1e-9)).log10();
                     }
-                    let (c, e) = (
-                        conv.as_secs_f64() * 1000. / n,
-                        code.as_secs_f64() * 1000. / n,
-                    );
+                    let ms = |t: Duration| t.as_secs_f64() * 1000. / n;
+                    let (c, e) = (ms(conv), ms(code));
                     println!(
                         "BENCH {sw}x{sh} {name:6} {fps:2} fps {kbps:4} kbps -> {w}x{h} {motion:6} convert+scale {c:5.1} ms  \
-                         encode {e:5.1} ms  max fps {:5.1}  sent {:5.0} kbps  keyframe {:3} KB  Y PSNR {:4.1} dB",
+                         encode {e:5.1} ms  max fps {:5.1}  sent {:5.0} kbps  keyframe {:3} KB  Y PSNR {:4.1} dB  \
+                         viewer: decode {:5.1} ms  BGRA {:5.1} ms  720p tile {:5.1} ms",
                         1000. / (c + e),
                         bytes as f64 / n * 8. * f64::from(fps) / 1000.,
                         key / 1024,
-                        psnr / n
+                        psnr / n,
+                        ms(dec_t),
+                        ms(full_t),
+                        ms(tile_t)
                     );
                 }
             }

@@ -112,11 +112,8 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   --test-threads 1`. It uses `web/e2e/parity/image-viewer-side.png` (`desktop/scripts/parity.sh image-viewer` writes it), else a
   page of made-up text, and prints, for each preset ([ADR 0013](decisions/0013-share-presets.md)) on 1080p, 1440p and 4K screens,
   the size sent, the milliseconds a frame takes to convert and to encode, the most frames a second that allows, the bitrate libvpx
-  really sent at the preset's frame rate, the keyframe size and the luma PSNR after the viewers' decoder.
-- How fast a share is watched: `cd desktop && ../scripts/capped.sh cargo test --release --lib -- --ignored watch_bench --nocapture
-  --test-threads 1`. It encodes a scrolling and a still page of made-up text with libvpx (Sharp at 1440p, Smooth at 1080p) and
-  prints the milliseconds a frame takes to decode, to turn into BGRA at the size sent and at a 1280x720 tile, and to become
-  GPUI's image.
+  really sent at the preset's frame rate, the keyframe size and the luma PSNR after the viewers' decoder. Then what a viewer spends
+  on each frame: the decode, and BGRA at the size sent and at a 1280x720 tile.
 - `VESPER_DEV_SHARE=1280x720` (debug builds, with `VESPER_DEV_VOICE`) shares moving colour bars in place of the screen through the
   real encoder and sender. `desktop/src/ui/dev.rs` lists the `VESPER_DEV_*` variables.
 - Check: `scripts/check-desktop.sh` (fmt, clippy `-D warnings`, tests). It is not part of `scripts/check.sh`; CI runs it as its own job.
