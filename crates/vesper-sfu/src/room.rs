@@ -19,6 +19,7 @@ use tracing::{debug, warn};
 use crate::client::{Client, ClientId, Propagated};
 use crate::keyframe::KeyframeCounters;
 use crate::recv::Reader;
+use crate::send::Writer;
 use crate::stats::{Counters, MediaDrop, classify};
 use crate::{Command, JoinError, JoinOk, SfuConfig, SfuEvent};
 
@@ -42,6 +43,7 @@ pub(crate) fn run(
     // Force-muted users: their audio is dropped at the forward point, whatever the client sends.
     let mut muted: HashSet<String> = HashSet::new();
     let mut reader = Reader::new();
+    let mut writer = Writer::new(&socket);
 
     loop {
         // Dropping a client drops its incoming tracks, which makes the other clients stop them.
@@ -81,7 +83,7 @@ pub(crate) fn run(
 
         let mut timeout = Instant::now() + MAX_WAIT;
         for client in clients.iter_mut() {
-            let t = poll_until_timeout(client, &mut to_propagate, &socket, stats);
+            let t = poll_until_timeout(client, &mut to_propagate, &mut writer, stats);
             timeout = timeout.min(t);
         }
 
@@ -93,6 +95,9 @@ pub(crate) fn run(
             }
             continue;
         }
+
+        // Everything made this pass goes out before the wait.
+        writer.flush(stats);
 
         // The read timeout must not be 0.
         let wait = timeout
@@ -110,7 +115,7 @@ pub(crate) fn run(
             Ok(_) => {
                 for (data, source) in reader.packets() {
                     if let Some(client) = route(data, source, socket_addr, &mut clients, stats) {
-                        poll_until_timeout(client, &mut to_propagate, &socket, stats);
+                        poll_until_timeout(client, &mut to_propagate, &mut writer, stats);
                     }
                 }
             }
@@ -375,14 +380,14 @@ fn new_client(
 fn poll_until_timeout(
     client: &mut Client,
     queue: &mut VecDeque<Propagated>,
-    socket: &UdpSocket,
+    writer: &mut Writer<'_>,
     stats: &Counters,
 ) -> Instant {
     loop {
         if !client.rtc.is_alive() {
             return Instant::now();
         }
-        match client.poll_output(socket, stats) {
+        match client.poll_output(writer, stats) {
             Propagated::Timeout(t) => return t,
             Propagated::Noop => {}
             p => queue.push_back(p),

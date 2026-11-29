@@ -14,6 +14,7 @@ mod layers;
 mod meter;
 mod recv;
 mod room;
+mod send;
 mod socket;
 mod stats;
 #[cfg(feature = "test-support")]

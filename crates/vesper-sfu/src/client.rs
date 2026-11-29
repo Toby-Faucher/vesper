@@ -2,7 +2,7 @@
 //! Adapted from str0m's `examples/chat.rs`; renegotiation goes over `SfuEvent`.
 
 use std::collections::HashSet;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -16,6 +16,7 @@ use tracing::{debug, warn};
 use crate::keyframe::{KeyframeCounters, KeyframeLimiter, Verdict};
 use crate::layers::{Chooser, LayerFilter, LayerRates, LayerReader, Layered};
 use crate::meter::RateMeter;
+use crate::send::Writer;
 use crate::stats::{Counters, MediaDrop, classify};
 use crate::{SfuConfig, SfuEvent};
 
@@ -233,7 +234,7 @@ impl Client {
             .map(|p| p.spec().codec.kind())
     }
 
-    pub fn poll_output(&mut self, socket: &UdpSocket, stats: &Counters) -> Propagated {
+    pub fn poll_output(&mut self, out: &mut Writer<'_>, stats: &Counters) -> Propagated {
         if !self.rtc.is_alive() {
             return Propagated::Noop;
         }
@@ -265,7 +266,7 @@ impl Client {
                     .filter_map(|(_, l)| l.deadline())
                     .fold(t, Instant::min),
             ),
-            Ok(output) => self.handle_output(output, socket, stats),
+            Ok(output) => self.handle_output(output, out, stats),
             Err(e) => {
                 warn!("client {} poll_output failed: {e:?}", self.user);
                 self.rtc.disconnect();
@@ -277,7 +278,7 @@ impl Client {
     fn handle_output(
         &mut self,
         output: Output,
-        socket: &UdpSocket,
+        out: &mut Writer<'_>,
         stats: &Counters,
     ) -> Propagated {
         match output {
@@ -291,11 +292,7 @@ impl Client {
                 // Counted before the send, so a peer that got the datagram never reads a count without it.
                 let kind = classify(&t.contents, |pt| self.kind_of_pt(pt));
                 stats.packet_out(kind);
-                if let Err(e) = socket.send_to(&t.contents, destination) {
-                    // UDP send errors (e.g. ICMP unreachable) are transient; ICE handles loss.
-                    debug!("send_to {} failed: {e}", t.destination);
-                    stats.send_error(kind);
-                }
+                out.send(t.contents.into(), destination, kind, stats);
                 Propagated::Noop
             }
             Output::Timeout(t) => Propagated::Timeout(t),

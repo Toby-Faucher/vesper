@@ -299,7 +299,7 @@ unit tests in `hub.rs` and `voice.rs`.
   (`join`, `answer`, `leave`, `set_muted`, `set_sharing`, `watch`, `hold`, `set_advertised`) over a channel and gets `SfuEvent::Offer`,
   `SfuEvent::ShareCut` and `SfuEvent::Closed` back per session.
 - The receive path (`socket.rs`, `recv.rs`): the socket asks for a 4 MiB receive buffer (`VESPER_UDP_RECV_BUFFER_KB`) and logs what
-  the kernel granted. On Linux one `recvmmsg` call reads every datagram that is queued, up to 32; elsewhere one `recv_from` reads one.
+  the kernel granted. On Linux one `recvmmsg` call reads every datagram that is queued, up to 32; elsewhere one `recv_from` reads one. Sends are queued and go out together before the loop waits again: on Linux one `sendmmsg` call per 32, elsewhere one `send_to` each.
   Each datagram goes to its client, and that client's output is drained before the next datagram goes in, as str0m requires (one
   input, then `poll_output` until `Timeout`).
 - Video ([ADR 0009](decisions/0009-video-in-the-sfu.md)): a join offer has one audio m-line and at most one VP8 video m-line. A client with
@@ -827,7 +827,7 @@ Origin check. Every value is read at scrape time: atomics, a count under the voi
 | `vesper_sfu_up` | gauge | 1 while the SFU thread runs. |
 | `vesper_sfu_sessions`, `vesper_sfu_rooms` | gauge | Live SFU peer connections and their rooms. A connection check is a session in a room of its own. |
 | `vesper_sfu_packets_total{direction,kind}` | counter | Datagrams on the media socket. `direction` is `in` or `out` (every send tried). `kind` is `audio`, `video`, `rtcp` or `other` (STUN, DTLS, unknown payload types). |
-| `vesper_sfu_packets_dropped_total{direction,kind,reason}` | counter | `in` with `reason="no_session"`: no session took the datagram. `out` with `reason="send_error"`: `send_to` failed. |
+| `vesper_sfu_packets_dropped_total{direction,kind,reason}` | counter | `in` with `reason="no_session"`: no session took the datagram. `out` with `reason="send_error"`: the send (`sendmmsg` or `send_to`) failed. |
 | `vesper_sfu_media_dropped_total{kind,reason}` | counter | Media received and not forwarded: `muted` (force-mute), `not_sharing`, `over_ceiling` (the frame that cut a share), `write_failed`, `layer` (a video frame of a temporal layer above what that viewer's link takes, counted per viewer). Audio counts packets, video counts frames. |
 | `vesper_sfu_socket_receive_drops_total` | counter | Datagrams the kernel dropped for a full receive buffer (`drops` in `/proc/net/udp`). Linux only; absent when `/proc` cannot be read. |
 | `vesper_sfu_socket_receive_queue_bytes` | gauge | Bytes waiting in the media socket's receive buffer (`rx_queue`). Linux only. |
