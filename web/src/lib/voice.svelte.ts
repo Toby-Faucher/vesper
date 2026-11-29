@@ -27,6 +27,7 @@ import type { ServerMsg } from './gen/ServerMsg';
 import type { ShareSettings } from './share/prefs';
 import { clearShares, shares, type Mine } from './share/state.svelte';
 import type { Signaling } from './signaling';
+import { claimSoundError } from './sound-claim';
 
 // Accessing localStorage itself throws when storage is blocked.
 const storage = (() => { try { return localStorage; } catch { return null; } })();
@@ -291,6 +292,10 @@ export function startVoice(): () => void {
           if (voice.speaking.has(m.user_id)) voice.speaking = new Set([...voice.speaking].filter((i) => i !== m.user_id));
         }
         onShareMsg(m);
+        if (m.type === 'sound_play' && voice.joined && !voice.deafened && playback) {
+          const pb = playback;
+          void import('./sounds.svelte').then((s) => s.heard(m, pb)); // the board's code stays out of the first load
+        }
         const c = callEvent(m, { userId: voice.joined ? voice.userId : '', room: voice.joinedRoom, muted: voice.muted });
         if (c.end) {
           if (c.leave) session.sig?.leave();
@@ -514,7 +519,7 @@ export async function join(roomId: number): Promise<boolean> {
     asked = true;
     const r = await code.joinRoom(sig, {
       roomId: room, stream, bitrateKbps: voice.settings.bitrateKbps, dtx: voice.settings.dtx,
-      onError: (err) => (voice.error = shareRefused(err) ?? (shareLimited(err) ? SHARE_CUT : err.message)),
+      onError: (err) => claimSoundError((err as { code?: string }).code) || (voice.error = shareRefused(err) ?? (shareLimited(err) ? SHARE_CUT : err.message)),
       // ICE restarts did not bring the media back: join the room again, as after a failed resume.
       onLost: () => rejoinLater(room),
       onRemoteStream: (id, s, kind) => {

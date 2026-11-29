@@ -21,6 +21,8 @@
   import IconButton from '../lib/ui/c/IconButton.svelte';
   import ShareCard from './ShareCard.svelte';
   import ShareDialog from './ShareDialog.svelte';
+  import Soundboard from './Soundboard.svelte';
+  import { hasSoundboard } from '../lib/sounds.svelte';
   import { monitorUp } from '../lib/share/icons';
   import { canPopOut, closePopOut } from '../lib/share/pip';
   import { shares } from '../lib/share/state.svelte';
@@ -177,6 +179,7 @@
           <IconButton icon={monitorUp} label="Share screen" tip="up" onclick={() => (sharing = true)} />
         {/if}
       {/if}
+      {#if hasSoundboard()}<Soundboard />{/if}
       {#if voice.settings.pushToTalk.enabled}
         <!-- Both texts share one grid cell, so the pill keeps its width while the key goes down and up. Not a live region:
              it changes on every press, and the Mute state already speaks. -->

@@ -137,6 +137,7 @@ function open(): void {
     onServerMsg(m, prev); // mention notifications and the join and leave sounds
     if (m.type === 'hello') session.emoji = null; // the chat chunk (emoji.svelte.ts) loads the list again
     else if (m.type === 'emoji_changed') session.emoji = m.emoji;
+    if (m.type === 'sounds_changed') void import('./sounds.svelte').then((s) => s.onSoundsMsg(m)); // lazy: out of the first load
     badge(session.state.unread);
     if (m.type === 'hello') void seedActivity(session.state.dms).then((a) => (session.state = { ...session.state, activity: { ...a, ...session.state.activity } }));
     if (m.type === 'hello') void resync(); // events may have been missed while the socket was down
