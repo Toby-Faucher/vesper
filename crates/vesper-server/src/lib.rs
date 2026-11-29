@@ -451,6 +451,7 @@ async fn guard(State(g): State<Arc<Guard>>, req: Request, next: Next) -> Respons
         res = ([(header::CONTENT_TYPE, "text/html")], html).into_response();
     }
     let immutable = path.starts_with("/assets/") && res.status() == StatusCode::OK;
+    let emoji = path.starts_with("/twemoji/") && res.status() == StatusCode::OK;
     // Kept when the handler set it (`/api/uploads/*`).
     res.headers_mut()
         .entry(header::CACHE_CONTROL)
@@ -459,6 +460,10 @@ async fn guard(State(g): State<Arc<Guard>>, req: Request, next: Next) -> Respons
                 "public, max-age=31536000, immutable"
             } else if path.starts_with("/api/") {
                 "no-store"
+            } else if emoji {
+                // Emoji pictures: one file per emoji, the same for a Twemoji version. A week, so a page load does not
+                // ask again for each one.
+                "public, max-age=604800"
             } else {
                 "no-cache"
             })

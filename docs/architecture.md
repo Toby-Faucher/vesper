@@ -79,6 +79,7 @@ The "Not verified" list at the end says what was only read.
   | a bare `http://` or `https://` URL | a link |
   | `@name` | a mention |
   | `@everyone`, `@here` | a mention of every member, or of every member online now (drawn like a mention of you) |
+  | a standard emoji (a pictograph with its modifiers and ZWJ joins, a flag, a keycap) | its [Twemoji](https://github.com/jdecked/twemoji) picture from `/twemoji/<code points>.svg`, a little over text height, loaded when first shown; the alt and the copied text are the character. A picture that fails (a newer emoji, or no `scripts/fetch-twemoji.sh`) shows the character. © ® and other symbols drawn as text by default stay text without FE0F (`lib/twemoji.ts`) |
   | `:name:` (2 to 32 of `a-z`, `0-9`, `_`, not right after a letter or digit) | one of the group's custom emoji, as a picture at text height; the name as typed when there is no such emoji (deleted, or a server without `custom_emoji`) |
 
   Not supported, shown as typed: raw HTML, images (`![x](y)`), `[text](url)` links (the text could hide where a link goes),

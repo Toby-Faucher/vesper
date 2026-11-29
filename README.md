@@ -109,4 +109,4 @@ Last updated 2026-11-13. This is a personal project. The latest release is v1.7.
 
 MIT, see [LICENSE](LICENSE).
 
-The DeepFilterNet3 model is not in this repository: `scripts/fetch-model.sh` downloads it from the DeepFilterNet repository, which licenses it under MIT or Apache-2.0. The research corpus (CSTR VCTK, CC BY 4.0) is downloaded by `research/scripts/` and is not in the repository either. Dependencies keep their own licenses; `cargo deny check licenses` lists the allowed ones in `deny.toml`.
+The DeepFilterNet3 model is not in this repository: `scripts/fetch-model.sh` downloads it from the DeepFilterNet repository, which licenses it under MIT or Apache-2.0. The research corpus (CSTR VCTK, CC BY 4.0) is downloaded by `research/scripts/` and is not in the repository either. The emoji pictures are [Twemoji](https://github.com/jdecked/twemoji) (graphics CC BY 4.0, code MIT), downloaded by `scripts/fetch-twemoji.sh`. Dependencies keep their own licenses; `cargo deny check licenses` lists the allowed ones in `deny.toml`. [THIRD_PARTY.md](THIRD_PARTY.md) lists what ships with Vesper.

@@ -26,6 +26,16 @@ This fetches the DeepFilterNet3 model if it is missing (`scripts/fetch-model.sh`
 Neither the model nor `web/public/dsp/` is committed. Run it again after any change to `crates/vesper-dsp` or a `wasm-bindgen` bump.
 The Docker build does the same inside the image.
 
+## Fetch the emoji pictures
+
+```bash
+scripts/fetch-twemoji.sh            # web/public/twemoji/: about 4000 SVG files, 10 MB
+scripts/fetch-twemoji.sh --desktop  # also desktop/assets/twemoji/: the 72 px PNG files the desktop app bundles
+```
+
+It downloads Twemoji (jdecked/twemoji, the version pinned in the script, sha256 checked; [THIRD_PARTY.md](../THIRD_PARTY.md)). Nothing
+it writes is committed. Without it the web app shows emoji as text from the system font. CI's e2e job and the Docker build run it.
+
 ## Run
 
 Browsers only allow the mic on `localhost` or HTTPS. You sign in with an account; make the first one with `create-owner`
@@ -402,8 +412,8 @@ speech 6 and 12 dB over full scale and compares it with a hard clip.
 | `supply-chain` | `deny` |
 | `web` | `web`, then `npm audit --audit-level=high` |
 | `dsp-wasm` | `wasm`, uploaded as the `dsp` artifact, then `dsp-tests` |
-| `e2e` | the release server and `npm run e2e`, with the `dsp` artifact in `web/dist/dsp` |
-| `docker` | `docker build -f deploy/Dockerfile` (no push), then starts the image once and waits for `/health`. Skipped on a pull request that touches none of `deploy/`, `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `scripts/build-dsp.sh` and `ci.yml` |
+| `e2e` | the release server and `npm run e2e`, with the `dsp` artifact in `web/dist/dsp` and the Twemoji pictures (`scripts/fetch-twemoji.sh`, cached) |
+| `docker` | `docker build -f deploy/Dockerfile` (no push), then starts the image once and waits for `/health`. Skipped on a pull request that touches none of `deploy/`, `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `scripts/build-dsp.sh`, `scripts/fetch-twemoji.sh` and `ci.yml` |
 | `changes` | decides whether `e2e` and `dsp-wasm` run (below) |
 | `prune-caches` | on pushes to main, after the others: deletes all but the newest Actions cache of each kind (`scripts/prune-caches.py`) |
 

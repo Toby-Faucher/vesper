@@ -104,6 +104,7 @@
   </fieldset>
 
   <p class="text-sm text-fg-2">When your system asks for less motion, Vesper fades panels in place of sliding them.</p>
+  <p class="text-sm text-fg-2">Emoji pictures are <a class="text-accent-fg underline" href="https://github.com/jdecked/twemoji" target="_blank" rel="noopener noreferrer">Twemoji</a>, by Twitter and the Twemoji contributors, under <a class="text-accent-fg underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC-BY 4.0</a>.</p>
 </div>
 
 <style>
