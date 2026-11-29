@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use axum::extract::ws::Utf8Bytes;
 use tokio::sync::{mpsc, watch};
 use vesper_protocol::compat::Wire;
 use vesper_protocol::{RoomInfo, ServerMsg, UserInfo};
@@ -16,6 +17,42 @@ use crate::api_rooms::{can_see, listed};
 
 /// Messages one socket may have waiting to be written.
 pub const QUEUE: usize = 256;
+
+/// One message as JSON text, ready to write. Cloning it does not copy the text, so a broadcast encodes once and every
+/// socket's queue shares that one copy.
+pub type Frame = Utf8Bytes;
+
+fn encode(msg: &ServerMsg) -> Frame {
+    serde_json::to_string(msg)
+        .expect("ServerMsg serialises")
+        .into()
+}
+
+/// One message for many sockets: adapted to each [`Wire`] and encoded once per wire, not once per socket. A server
+/// has a few wires at most (protocol and features), so the list stays short.
+pub struct Broadcast {
+    msg: ServerMsg,
+    frames: Vec<(Wire, Option<Frame>)>,
+}
+
+impl Broadcast {
+    pub fn new(msg: ServerMsg) -> Broadcast {
+        Broadcast {
+            msg,
+            frames: Vec::new(),
+        }
+    }
+
+    /// The message as `wire` reads it, or `None` if `wire` drops it.
+    fn frame(&mut self, wire: Wire) -> Option<Frame> {
+        if let Some((_, f)) = self.frames.iter().find(|(w, _)| *w == wire) {
+            return f.clone();
+        }
+        let f = wire.adapt(self.msg.clone()).map(|m| encode(&m));
+        self.frames.push((wire, f.clone()));
+        f
+    }
+}
 /// Close code for a socket whose queue filled up (1013, "try again later").
 pub const CLOSE_TOO_SLOW: u16 = 1013;
 
@@ -23,16 +60,26 @@ pub const CLOSE_TOO_SLOW: u16 = 1013;
 /// [`Wire`], so every message is adapted to what the socket reads, or dropped, before it is queued (ADR 0017).
 #[derive(Clone, Debug)]
 pub struct Outbox {
-    queue: mpsc::Sender<ServerMsg>,
+    queue: mpsc::Sender<Frame>,
     close: Arc<watch::Sender<Option<u16>>>,
     wire: Wire,
 }
 
 /// The socket task's side of an [`Outbox`].
 pub struct Inbox {
-    pub queue: mpsc::Receiver<ServerMsg>,
+    pub queue: mpsc::Receiver<Frame>,
     /// Becomes `Some(code)` once the socket must close.
     pub close: watch::Receiver<Option<u16>>,
+}
+
+#[cfg(test)]
+impl Inbox {
+    /// The next queued message, decoded.
+    pub(crate) fn try_next(&mut self) -> Result<ServerMsg, mpsc::error::TryRecvError> {
+        self.queue
+            .try_recv()
+            .map(|f| serde_json::from_str(&f).expect("a queued frame is a ServerMsg"))
+    }
 }
 
 /// An outbox for a socket that speaks the current protocol with every feature.
@@ -60,10 +107,20 @@ impl Outbox {
     /// Queue `msg` as this socket reads it, or close the socket if its queue is full. A message the socket must not
     /// get (a feature it does not have) is dropped.
     pub fn send(&self, msg: ServerMsg) {
-        let Some(msg) = self.wire.adapt(msg) else {
-            return;
-        };
-        if let Err(mpsc::error::TrySendError::Full(_)) = self.queue.try_send(msg) {
+        if let Some(msg) = self.wire.adapt(msg) {
+            self.queue_frame(encode(&msg));
+        }
+    }
+
+    /// [`Outbox::send`] for one of many sockets: the encoding is shared with the others of the same wire.
+    pub fn send_broadcast(&self, b: &mut Broadcast) {
+        if let Some(f) = b.frame(self.wire) {
+            self.queue_frame(f);
+        }
+    }
+
+    fn queue_frame(&self, f: Frame) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.queue.try_send(f) {
             self.close(CLOSE_TOO_SLOW);
         }
     }
@@ -152,16 +209,18 @@ impl Hub {
     }
 
     pub fn send_user(&self, user_id: &str, msg: ServerMsg) {
+        let mut b = Broadcast::new(msg);
         for c in self.lock().conns.values() {
             if c.user.user_id == user_id {
-                c.tx.send(msg.clone());
+                c.tx.send_broadcast(&mut b);
             }
         }
     }
 
     pub fn broadcast(&self, msg: ServerMsg) {
+        let mut b = Broadcast::new(msg);
         for c in self.lock().conns.values() {
-            c.tx.send(msg.clone());
+            c.tx.send_broadcast(&mut b);
         }
     }
 
@@ -172,9 +231,10 @@ impl Hub {
 
     /// [`Hub::broadcast_room`], but not to the sockets `skip` feeds.
     pub fn broadcast_room_except(&self, room: &RoomInfo, msg: ServerMsg, skip: &[&Outbox]) {
+        let mut b = Broadcast::new(msg);
         for c in self.lock().conns.values() {
             if can_see(&c.user, room) && !skip.iter().any(|s| s.same(&c.tx)) {
-                c.tx.send(msg.clone());
+                c.tx.send_broadcast(&mut b);
             }
         }
     }
@@ -218,7 +278,10 @@ impl Hub {
             if c.user.user_id == user.user_id {
                 c.user = user.clone();
             }
-            c.tx.send(ServerMsg::UserUpdated { user: user.clone() });
+        }
+        let mut b = Broadcast::new(ServerMsg::UserUpdated { user });
+        for c in h.conns.values() {
+            c.tx.send_broadcast(&mut b);
         }
     }
 }
@@ -274,6 +337,36 @@ mod tests {
     }
 
     #[test]
+    fn a_broadcast_is_encoded_once_per_wire() {
+        let hub = Hub::default();
+        let old = Wire::negotiate(None, None).unwrap();
+        let (a, mut a_rx) = outbox();
+        let (b, mut b_rx) = outbox();
+        let (c, mut c_rx) = outbox_for(old);
+        hub.add(user('a', Role::Member), 1, a);
+        hub.add(user('b', Role::Member), 2, b);
+        hub.add(user('c', Role::Member), 3, c);
+        hub.broadcast(ServerMsg::Pong);
+        let (fa, fb, fc) = (
+            a_rx.queue.try_recv().unwrap(),
+            b_rx.queue.try_recv().unwrap(),
+            c_rx.queue.try_recv().unwrap(),
+        );
+        assert_eq!(fa.as_str(), r#"{"type":"pong"}"#);
+        assert_eq!(
+            fa.as_str().as_ptr(),
+            fb.as_str().as_ptr(),
+            "one encoding per wire"
+        );
+        assert_eq!(fc.as_str(), fa.as_str());
+        assert_ne!(
+            fc.as_str().as_ptr(),
+            fa.as_str().as_ptr(),
+            "another wire, its own encoding"
+        );
+    }
+
+    #[test]
     fn each_socket_gets_messages_as_its_protocol_reads_them() {
         let hub = Hub::default();
         let old = Wire::negotiate(None, None).unwrap();
@@ -293,12 +386,9 @@ mod tests {
             },
         });
         hub.broadcast(ServerMsg::Pong);
-        assert_eq!(rx2.queue.try_recv(), Ok(ServerMsg::Pong));
-        assert!(matches!(
-            rx3.queue.try_recv(),
-            Ok(ServerMsg::Unsupported { .. })
-        ));
-        assert_eq!(rx3.queue.try_recv(), Ok(ServerMsg::Pong));
+        assert_eq!(rx2.try_next(), Ok(ServerMsg::Pong));
+        assert!(matches!(rx3.try_next(), Ok(ServerMsg::Unsupported { .. })));
+        assert_eq!(rx3.try_next(), Ok(ServerMsg::Pong));
     }
 
     #[test]
@@ -327,10 +417,7 @@ mod tests {
             role: Role::Moderator,
             ..member
         });
-        assert!(matches!(
-            rx.queue.try_recv(),
-            Ok(ServerMsg::UserUpdated { .. })
-        ));
+        assert!(matches!(rx.try_next(), Ok(ServerMsg::UserUpdated { .. })));
         hub.broadcast_room(
             &room,
             ServerMsg::ForceMuted {
