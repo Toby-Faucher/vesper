@@ -44,6 +44,8 @@
   /* text selection, everywhere (page, inputs, the composer): the accent at 30% over whatever is under it, so it follows
      a custom accent and both schemes. docs/ui-design.md has the value for the desktop app. */
   --selection: color-mix(in srgb, var(--accent) 30%, transparent);
+  /* the room list's spotlight (spotlight.ts, out of a call only): the light under the pointer and the rows' edges near it */
+  --spot-fill: rgb(var(--glow-rgb) / 0.13); --spot-line: rgb(var(--glow-rgb) / 0.55);
   --danger-fg: #f66d67; --danger-solid: #ba2b2e; --on-danger: var(--gray-12); --danger-subtle: #3a1412;
   --warn-fg: #f7945a; --warn-subtle: #371c0c;
   --ok-fg: #68ca80; --ok-subtle: #102816;
