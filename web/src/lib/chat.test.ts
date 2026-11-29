@@ -18,6 +18,23 @@ afterEach(() => {
 });
 
 describe('applyChatMsg', () => {
+  it('poll_updated changes the poll in place and keeps updated_at', () => {
+    const poll = (votes: string[][]) => ({ question: 'q', options: votes.map((voters, i) => ({ text: `o${i}`, voters })) });
+    const start: ChatState = { rooms: { 1: { messages: [msg(1), msg(2, { poll: poll([[], []]) })], moreBefore: false, moreAfter: false } }, typing: {} };
+    const s = applyChatMsg(start, { type: 'poll_updated', room_id: 1, message_id: 2, poll: poll([['a'], []]) });
+    expect(s.rooms[1].messages[1].poll?.options[0].voters).toEqual(['a']);
+    expect(s.rooms[1].messages[1].updated_at).toBe(2);
+    expect(s.rooms[1].messages[0]).toBe(start.rooms[1].messages[0]);
+    // Not loaded: nothing changes.
+    expect(applyChatMsg(start, { type: 'poll_updated', room_id: 1, message_id: 9, poll: poll([[]]) })).toBe(start);
+    expect(applyChatMsg(start, { type: 'poll_updated', room_id: 5, message_id: 2, poll: poll([[]]) })).toBe(start);
+  });
+
+  it('lastOwn skips a poll: Up does not edit one', () => {
+    chat.state = { rooms: { 1: { messages: [msg(1), msg(2, { poll: { question: 'q', options: [] } })], moreBefore: false, moreAfter: false } }, typing: {} };
+    expect(lastOwn(1, 'a')?.id).toBe(1);
+  });
+
   it('message_new appends in id order and ignores duplicates', () => {
     let s = applyChatMsg(loaded([1, 3]), { type: 'message_new', message: msg(4) });
     s = applyChatMsg(s, { type: 'message_new', message: msg(2) });

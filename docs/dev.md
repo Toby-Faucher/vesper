@@ -320,6 +320,9 @@ starts (the call bar and Diagnostics say `deepfilter`). CI copies the dsp-wasm j
 from the Ours tab and sends it, it shows inline, bob reacts with it, and after the owner deletes it in Admin > Emoji the message
 and the reaction show the name.
 
+`web/e2e/polls.mjs` (after flows) checks polls: alice makes one from the composer, bob votes and alice's bars move live, bob
+changes and takes back his vote, and a poll has no Edit.
+
 `web/e2e/push.mjs` runs last, on the debug server built with `test-push` (it may POST to 127.0.0.1; a release build refuses the
 feature) and a fake push service on a spare port. Bob runs in full Chromium in its new headless mode (the headless shell refuses the
 notification permission), with a stand-in `PushManager` that hands out a subscription holding keys the test made. He turns push on in

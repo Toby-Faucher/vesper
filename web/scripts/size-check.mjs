@@ -54,7 +54,10 @@ export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 200, cssFirst: 12, css
 // 2026-11-29: 63.9 to 64.3 for the soundboard (sound-claim.ts, the sound_play hand-off in voice.svelte.ts, the
 // sounds_changed hand-off in the shell's socket and the Sounds icon); measured 63.92 on the dev machine against 63.57
 // before, so CI is expected near 64.1. The board, its store and Admin > Sounds are lazy chunks.
-export const RATCHET_GZIP_KB = { first: 64.3 };
+// 2026-11-29: 64.3 to 64.5 for polls (3.0): `poll_updated` in the chat state, which the session applies to every socket
+// message; the poll card, the vote and the dialog stay in the chat chunk. Measured 64.06 on the dev machine on top of the
+// soundboard, and CI reads about 0.25 kB more, so 64.3 left no room.
+export const RATCHET_GZIP_KB = { first: 64.5 };
 
 // Static imports and re-exports in a built chunk: `import{a as b}from"./x.js"`, `import"./x.js"`, `export*from"./x.js"`.
 // import("./x.js") is dynamic and left out: the `(` cannot follow `import` here.

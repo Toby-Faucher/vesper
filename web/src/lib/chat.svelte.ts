@@ -68,6 +68,11 @@ export function applyChatMsg(s: ChatState, m: ServerMsg): ChatState {
       const messages = upsert(log.messages, msg, m.type === 'message_new');
       return { typing, rooms: messages === log.messages ? s.rooms : { ...s.rooms, [msg.room_id]: { ...log, messages } } };
     }
+    case 'poll_updated': {
+      // A vote: the held copy with the new poll. Its updated_at stays, so a later copy from the server still wins.
+      const old = s.rooms[m.room_id]?.messages.find((x) => x.id === m.message_id);
+      return old ? applyChatMsg(s, { type: 'message_updated', message: { ...old, poll: m.poll } }) : s;
+    }
     case 'typing':
       return { ...s, typing: { ...s.typing, [m.room_id]: { ...s.typing[m.room_id], [m.user_id]: Date.now() + TYPING_MS } } };
     default:
@@ -110,7 +115,7 @@ export const chat = $state({
 /** Your newest loaded message in a room that is not deleted, for Up in an empty composer. */
 export function lastOwn(roomId: number, myId: string): Message | null {
   const list = chat.state.rooms[roomId]?.messages ?? [];
-  for (let i = list.length - 1; i >= 0; i--) if (list[i].author_id === myId && !list[i].deleted) return list[i];
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].author_id === myId && !list[i].deleted && !list[i].poll) return list[i]; // a poll is not edited
   return null;
 }
 
