@@ -66,6 +66,17 @@ describe('markdown', () => {
     expect(parse('snake_case_name')).toEqual([text('snake_case_name')]);
   });
 
+  it('custom emoji: :name: at a word start, never in a time or a word', () => {
+    expect(parse('count me in :sambruh: :a_1:!')).toEqual([
+      text('count me in '), { t: 'emoji', name: 'sambruh' }, text(' '), { t: 'emoji', name: 'a_1' }, text('!'),
+    ]);
+    expect(parse('**:pog:**')).toEqual([{ t: 'b', c: [{ t: 'emoji', name: 'pog' }] }]);
+    for (const s of ['10:30:45', 'a:pog:', ':Pog:', ':a:', ':pog', ': pog :', `:${'z'.repeat(33)}:`]) expect(parse(s)).toEqual([text(s)]);
+    // Markup inside a name is text, never HTML.
+    expect(parse(':<img>:')).toEqual([text(':<img>:')]);
+    expect(decorate('hi :pog: x').map((r) => r.v).join('')).toBe('hi :pog: x');
+  });
+
   it('markdown_unclosed_is_text', () => {
     expect(parse('**a')).toEqual([text('**a')]);
     expect(parse('a **b *c')).toEqual([text('a **b *c')]);
@@ -88,7 +99,7 @@ describe('markdown', () => {
     for (const s of [
       '*'.repeat(big), '_'.repeat(big), '~'.repeat(big), '`'.repeat(big), '**a'.repeat(big / 3), '*a '.repeat(big / 3),
       '> '.repeat(big / 2), '>\n'.repeat(big / 2), '```\n'.repeat(big / 4), 'https://'.repeat(big / 8), 'http://a.test/'.repeat(big / 14),
-      '@'.repeat(big), '@abc'.repeat(big / 4), '<script>'.repeat(big / 8), '**a *b ~~c _d '.repeat(big / 14), 'a'.repeat(big),
+      '@'.repeat(big), '@abc'.repeat(big / 4), ':'.repeat(big), ':ab:'.repeat(big / 4), ':ab'.repeat(big / 3), '<script>'.repeat(big / 8), '**a *b ~~c _d '.repeat(big / 14), 'a'.repeat(big),
       '#'.repeat(big), '# a\n'.repeat(big / 4), '- '.repeat(big / 2), '- a\n'.repeat(big / 4), '1. a\n- b\n'.repeat(big / 10),
       '-'.repeat(big), '- - '.repeat(big / 4) + 'x', '1'.repeat(big) + '. a', '```js\n'.repeat(big / 6),
       '- a\n    1. b\n'.repeat(big / 12), ' '.repeat(big) + '- a', ' - a\n  - b\n   - c\n    - d\n'.repeat(big / 32),

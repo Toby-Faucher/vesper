@@ -90,6 +90,7 @@ export function plain(nodes: Md[]): string {
           case 'br': case 'hr': return ' ';
           case 'link': return n.href;
           case 'mention': return `@${n.username}`;
+          case 'emoji': return `:${n.name}:`;
           case 'quote': case 'h': case 'li': return ` ${walk(n.c)} `;
           default: return walk(n.c);
         }

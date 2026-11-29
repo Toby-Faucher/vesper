@@ -13,6 +13,7 @@
   import Attachments from './Attachments.svelte';
   import Markdown from './Markdown.svelte';
   import { parse } from '../lib/markdown';
+  import { emoji, emojiToken, emojiUrl, findEmoji } from '../lib/emoji.svelte';
   import { chat, edit, pin, react, remove } from '../lib/chat.svelte';
   import type { Message } from '../lib/gen/Message';
   import * as I from '../lib/ui/icons';
@@ -216,9 +217,11 @@
       <div class="flex flex-wrap gap-1" class:mt-1={m.reactions.length}>
           {#each m.reactions as r (r.emoji)}
             {@const on = r.user_ids.includes(myId)}
+            {@const t = emojiToken(r.emoji)}
+            {@const ce = t ? findEmoji(t) : undefined}
             <button type="button" class="pill" class:on aria-pressed={on} aria-label="React {r.emoji}, {r.user_ids.length}"
               title={names(r.user_ids)} onclick={() => toggle(r.emoji, !on)} in:motion={'bump'} out:motion={'bump'}>
-              <span>{r.emoji}</span>{#key r.user_ids.length}<span class="inline-block tabular-nums" in:motion={'bump'}>{r.user_ids.length}</span>{/key}
+              {#if ce}<img class="cemo" src={emojiUrl(ce)} alt={r.emoji} draggable="false" />{:else}<span>{r.emoji}</span>{/if}{#key r.user_ids.length}<span class="inline-block tabular-nums" in:motion={'bump'}>{r.user_ids.length}</span>{/key}
             </button>
           {/each}
       </div>
@@ -255,6 +258,15 @@
         <button type="button" class="pick" aria-label="React {e}" aria-pressed={has(e)} onclick={() => pick(e)}>{e}</button>
       {/each}
     </div>
+    {#if emoji.list.length}
+      <!-- The group's own emoji, by name. -->
+      <div class="ours" role="group" aria-label="Ours">
+        {#each emoji.list as e (e.name)}
+          <button type="button" class="pick" aria-label="React :{e.name}:" title=":{e.name}:" aria-pressed={has(`:${e.name}:`)}
+            onclick={() => pick(`:${e.name}:`)}><img class="cemo" src={emojiUrl(e)} alt="" draggable="false" /></button>
+        {/each}
+      </div>
+    {/if}
     <form class="mt-1 flex gap-1" onsubmit={pickTyped}>
       <input class="control h-8 min-w-0 flex-1 px-2" aria-label="Any symbol" placeholder="Any symbol" maxlength="16" bind:value={symbol} />
       <Button size="sm" type="submit">Add</Button>
@@ -385,6 +397,10 @@
   .tb:global([aria-expanded='true']) { background: var(--bg-selected); color: var(--fg); }
   .pick { width: 32px; height: 32px; border-radius: var(--radius); font-size: 16px; }
   .pick:hover, .pick[aria-pressed='true'] { background: var(--bg-hover); }
+  .pick { display: inline-flex; align-items: center; justify-content: center; }
+  .cemo { width: 16px; height: 16px; object-fit: contain; }
+  .pick .cemo { width: 22px; height: 22px; }
+  .ours { display: grid; grid-template-columns: repeat(6, 32px); gap: 4px; max-height: 144px; margin-top: 4px; padding-top: 4px; overflow-y: auto; border-top: 1px solid var(--line-subtle); }
   @media (prefers-reduced-motion: reduce) {
     .msg, .tools, .gtime, .quiet { transition: none; }
   }

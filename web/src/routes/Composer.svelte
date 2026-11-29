@@ -26,6 +26,7 @@
   import { isGenericPaste, pastedName } from '../lib/ui/attachments';
   import { tray } from '../lib/ui/tray.svelte';
   import UploadTray from './UploadTray.svelte';
+  import EmojiPicker from './EmojiPicker.svelte';
 
   let { roomId, replyTo = $bindable(null) }: { roomId: number; replyTo?: Message | null } = $props();
 
@@ -41,6 +42,8 @@
   let mirror = $state<HTMLDivElement>();
   let helpEl = $state<HTMLButtonElement | null>(null);
   let help = $state({ mounted: false, open: false });
+  let emojiEl = $state<HTMLButtonElement | null>(null);
+  let emojiPop = $state({ mounted: false, open: false });
   let error = $state('');
   let sending = $state(false);
   let lastTyping = 0;
@@ -188,6 +191,18 @@
     el.focus();
   }
 
+  /** Puts `text` at the caret (over a selection), with a space before it when it would touch a word. */
+  async function insert(text: string) {
+    if (!el) return;
+    const [a, b] = [el.selectionStart, el.selectionEnd];
+    const pad = a > 0 && !/\s/.test(draft[a - 1]) ? ' ' : '';
+    setDraft(draft.slice(0, a) + pad + text + draft.slice(b));
+    const at = a + pad.length + text.length;
+    await tick();
+    el.setSelectionRange(at, at);
+    el.focus();
+  }
+
   function onKey(e: KeyboardEvent) {
     if (listOpen && !e.isComposing) {
       const n = people.length;
@@ -306,6 +321,7 @@
       {#if count >= COUNT_FROM}
         <span class="count" class:over={over > 0}>{count}/{MAX}</span>
       {/if}
+      <IconButton icon={I.smile} label="Emoji" bind:el={emojiEl} onclick={() => (emojiPop = { mounted: true, open: !emojiPop.open })} />
       <IconButton icon={I.help} label="Formatting help" bind:el={helpEl} onclick={() => (help = { mounted: true, open: !help.open })} />
       <button type="submit" class="send" aria-label="Send" aria-disabled={!canSend} aria-busy={sending || undefined} data-tip={busy ? UI_MESSAGES.waitUploads : 'Send'} data-tip-up>
         <Icon d={I.send} />
@@ -335,6 +351,13 @@
   </form>
 </div>
 
+{#if emojiPop.mounted}
+  <Popover anchor={emojiEl} open={emojiPop.open} side="top" label="Emoji" onclose={() => (emojiPop.open = false)}
+    onopen={(p) => p.querySelector<HTMLElement>('input')?.focus()}>
+    <EmojiPicker onpick={(t) => { emojiPop.open = false; void insert(t); }} />
+  </Popover>
+{/if}
+
 {#if help.mounted}
   <Popover anchor={helpEl} open={help.open} side="top" label="Formatting" onclose={() => (help.open = false)}>
     <div class="help">
@@ -352,6 +375,7 @@
         <dt><code>https://...</code></dt><dd>link</dd>
         <dt><code>@name</code></dt><dd>mention</dd>
         <dt><code>@everyone</code>, <code>@here</code></dt><dd>everyone, or everyone online</dd>
+        <dt><code>:name:</code></dt><dd>one of the group's emoji</dd>
       </dl>
       <p class="mt-2 text-fg-2">HTML and images show as typed. Enter sends, Shift+Enter adds a line, Up edits your last message.</p>
     </div>

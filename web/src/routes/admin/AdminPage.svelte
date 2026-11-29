@@ -7,11 +7,12 @@
   import Button from '../../lib/ui/c/Button.svelte';
   import EmptyState from '../../lib/ui/c/EmptyState.svelte';
   import Disk from './Disk.svelte';
+  import Emoji from './Emoji.svelte';
   import Invites from './Invites.svelte';
   import Members from './Members.svelte';
   import Rooms from './Rooms.svelte';
   import Server from './Server.svelte';
-  // A lazy chunk, framed like Settings: moderators get Invites and Members, the owner also Rooms, Disk use and Server. The server
+  // A lazy chunk, framed like Settings: moderators get Invites, Members and Emoji, the owner also Rooms, Disk use and Server. The server
   // enforces the same rules; this only keeps a member or moderator from a page that would answer 403 everywhere.
   let { section }: { section: AdminSection } = $props();
   const role = $derived(session.state.me!.user.role);
@@ -42,6 +43,8 @@
           <Invites />
         {:else if section === 'members'}
           <Members />
+        {:else if section === 'emoji'}
+          <Emoji />
         {:else if section === 'rooms'}
           <Rooms />
         {:else if section === 'server'}

@@ -7,6 +7,7 @@ import { recentKey } from './ui/recent';
 import { tray } from './ui/tray.svelte';
 import { STALLED, Signaling } from './signaling';
 import { applyServerMsg, emptyState, type AppState } from './state';
+import type { CustomEmoji } from './gen/CustomEmoji';
 import type { Me } from './gen/Me';
 import type { MessagePage } from './gen/MessagePage';
 import type { Feature } from './gen/Feature';
@@ -80,6 +81,8 @@ export const session = $state({
   stale: false,
   /** The features the server picked for this socket (`hello.features`). Show a feature only while it is here. */
   features: [] as Feature[],
+  /** The custom emoji from the last `emoji_changed`; null after a hello, until emoji.svelte.ts loads them. */
+  emoji: null as CustomEmoji[] | null,
 
   /** Opens the one socket for this page. Reconnects after a drop, except on 4001 (go to sign in) and 4003. */
   connect(): void {
@@ -132,6 +135,8 @@ function open(): void {
     session.state = applyServerMsg(prev, m);
     chat.state = applyChatMsg(chat.state, m);
     onServerMsg(m, prev); // mention notifications and the join and leave sounds
+    if (m.type === 'hello') session.emoji = null; // the chat chunk (emoji.svelte.ts) loads the list again
+    else if (m.type === 'emoji_changed') session.emoji = m.emoji;
     badge(session.state.unread);
     if (m.type === 'hello') void seedActivity(session.state.dms).then((a) => (session.state = { ...session.state, activity: { ...a, ...session.state.activity } }));
     if (m.type === 'hello') void resync(); // events may have been missed while the socket was down
