@@ -1,0 +1,30 @@
+# VP8 decoding for watching screen shares: libvpx behind input checks, the pure Rust decoder as the fallback
+# (docs/decisions/0019-libvpx-decodes-shares.md). Its own crate so the fuzz target (vp8/fuzz) builds without GPUI.
+[package]
+name = "vesper-vp8"
+version = "3.0.0-rc.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+vp8-decoder = "=0.1.1"
+# libvpx, linked statically from desktop/.libvpx (scripts/build-libvpx.sh). Patched in desktop/vendor/vpx-rs.
+vpx-rs = "0.2.1"
+
+[dev-dependencies]
+vp8-encoder = "=0.1.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# The same set as desktop/Cargo.toml's [lints.clippy]; keep the two in step.
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+ignore_without_reason = "warn"
+redundant_clone = "warn"
+format_collect = "warn"
+derive_partial_eq_without_eq = "warn"
+semicolon_if_nothing_returned = "warn"

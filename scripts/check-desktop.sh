@@ -14,9 +14,10 @@ for s in "${steps[@]}"; do
   echo "== desktop $s"
   case "$s" in
     fmt) cargo fmt --check ;;
-    clippy) cap cargo clippy --all-targets --locked -- -D warnings ;;
+    # --workspace: the app and vp8/ (the share decoder).
+    clippy) cap cargo clippy --workspace --all-targets --locked -- -D warnings ;;
     # nextest runs the test binaries side by side (cargo test ran them one after another); there are no doc tests.
-    test) cap cargo nextest run --locked ;;
+    test) cap cargo nextest run --workspace --locked ;;
     *) echo "unknown step: $s" >&2; exit 2 ;;
   esac
 done

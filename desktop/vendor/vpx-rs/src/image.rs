@@ -464,30 +464,55 @@ impl<'a, T: YUVPixelType> YUVImageData<'a, T> {
         // `DecodedImage::data()`.
         let format = ImageFormat::from_vpx::<T>(img.fmt)
             .expect("Internal image decoding error");
-        let ranges =
-            format.plane_ranges(img.w as usize, img.h as usize).unwrap();
+        // vesper patch: each plane's slice covers exactly its visible rows: (rows - 1) strides and one row of the
+        // display width. 0.2.1 sized them from img.w x img.h as if packed, but libvpx's VP8 decoder sets w to the
+        // stride and h to the height plus 64 border rows, so the V plane's slice ran past the end of the frame
+        // buffer (a slice over memory not allocated). Strides are in samples here, as the getters say (libvpx's are
+        // in bytes), and an image with a negative (flipped) stride is refused.
+        let sample = std::mem::size_of::<T>();
+        let (w, h) = (img.d_w as usize, img.d_h as usize);
+        let chroma = |n: usize, shift: u32| (n + (1 << shift) - 1) >> shift;
+        let (cw, ch) = if format == ImageFormat::NV12 {
+            // U and V interleaved: two samples a chroma pixel.
+            (2 * chroma(w, img.x_chroma_shift), chroma(h, img.y_chroma_shift))
+        } else {
+            (chroma(w, img.x_chroma_shift), chroma(h, img.y_chroma_shift))
+        };
+        let stride = |plane: u32| {
+            let s = img.stride[plane as usize];
+            assert!(s >= 0, "libvpx returned a flipped image");
+            s as usize / sample
+        };
+        let len = |stride: usize, rows: usize, row: usize| {
+            if rows == 0 || row == 0 {
+                0
+            } else {
+                assert!(stride >= row, "libvpx returned a stride below the width");
+                stride * (rows - 1) + row
+            }
+        };
         let y = img.planes[vpx_sys::VPX_PLANE_Y as usize] as *const T;
-        let y_stride = img.stride[vpx_sys::VPX_PLANE_Y as usize] as usize;
-        let y_sz = ranges.y.end - ranges.y.start;
+        let y_stride = stride(vpx_sys::VPX_PLANE_Y);
+        let y_sz = len(y_stride, h, w);
         // Flip the U and V planes when the image format is YV12.
         // Otherwise keep the normal order.
         let (u_plane, v_plane) =
             if img.fmt == vpx_sys::vpx_img_fmt::VPX_IMG_FMT_YV12 {
-                (vpx_sys::VPX_PLANE_V as usize, vpx_sys::VPX_PLANE_U as usize)
+                (vpx_sys::VPX_PLANE_V, vpx_sys::VPX_PLANE_U)
             } else {
-                (vpx_sys::VPX_PLANE_U as usize, vpx_sys::VPX_PLANE_V as usize)
+                (vpx_sys::VPX_PLANE_U, vpx_sys::VPX_PLANE_V)
             };
-        let u = img.planes[u_plane] as *const T;
-        let u_stride = img.stride[u_plane] as usize;
-        let u_sz = ranges.u.end - ranges.u.start;
-        let v = img.planes[v_plane] as *const T;
-        let v_stride = img.stride[v_plane] as usize;
-        let v_sz = ranges.v.end - ranges.v.start;
+        let u = img.planes[u_plane as usize] as *const T;
+        let u_stride = stride(u_plane);
+        let u_sz = len(u_stride, ch, cw);
+        let v = img.planes[v_plane as usize] as *const T;
+        let v_stride = stride(v_plane);
+        let v_sz = len(v_stride, ch, cw);
         unsafe {
             Self {
                 format,
-                width: img.d_w as usize,
-                height: img.d_h as usize,
+                width: w,
+                height: h,
                 y: std::slice::from_raw_parts(y, y_sz),
                 y_stride,
                 u: std::slice::from_raw_parts(u, u_sz),
@@ -575,7 +600,9 @@ impl<'a, T: YUVPixelType> YUVImageData<'a, T> {
         self.height
     }
     /// Returns the image planes, containing the raw pixel data of the image.
-    pub fn planes(&self) -> YUVImagePlanes<T> {
+    /// vesper patch: they live as long as the image data does ('a), not
+    /// only as long as this borrow of it.
+    pub fn planes(&self) -> YUVImagePlanes<'a, T> {
         if self.u.as_ptr() == self.v.as_ptr() {
             assert_eq!(self.u.len(), self.v.len());
             YUVImagePlanes {

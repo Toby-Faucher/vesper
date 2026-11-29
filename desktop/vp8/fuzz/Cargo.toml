@@ -1,0 +1,43 @@
+# Fuzz targets for desktop/vp8, the VP8 decoder of a watched share (libvpx behind checks). Needs nightly and
+# cargo-fuzz; see docs/dev.md ("Fuzz the share decoder"). Its own workspace, kept out of desktop's.
+[package]
+name = "vesper-vp8-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vesper-vp8 = { path = ".." }
+vp8-encoder = "=0.1.1"
+
+# Each input is a stream: frames of a share, one after another, through one decoder.
+[[bin]]
+name = "decode"
+path = "fuzz_targets/decode.rs"
+test = false
+doc = false
+bench = false
+
+# Writes the seed corpus: real streams from the pure Rust encoder. `cargo run --bin seed -- <dir>`.
+[[bin]]
+name = "seed"
+path = "src/seed.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
+
+# The same patched crates as desktop/Cargo.toml.
+[patch.crates-io]
+env-libvpx-sys = { path = "../../vendor/env-libvpx-sys" }
+vpx-rs = { path = "../../vendor/vpx-rs" }
+
+[lints.rust]
+unsafe_code = "forbid"

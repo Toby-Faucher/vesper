@@ -1,5 +1,5 @@
 vpx-rs 0.2.1 from crates.io (BSD-2-Clause, LICENSE, https://git.hotstart.net/skiselkov/vpx-rs), the safe libvpx API the
-screen share encoder uses (desktop/src/voice/share.rs). Everything is the published crate: src/ unchanged except the
+screen share encoder uses (desktop/src/voice/share.rs) and the VP8 decoder of a watched share uses (desktop/vp8). Everything is the published crate: src/ unchanged except the
 lines marked "vesper patch". Left out: README.md and Cargo.toml.orig, and the readme entry in Cargo.toml.
 
 The fix (src/enc/ctrl.rs, EncoderControlSet::CpuUsed): 0.2.1 passed a reference to the value through
@@ -14,6 +14,21 @@ Two additions (src/enc.rs):
   stats pointers. 0.2.1 had no way to change the bitrate, so the share made a new encoder (and a keyframe) for each one.
 - TemporalLayer::new, since its fields are private and a temporal layer could not be configured.
 
+Three fixes to the decoder side (src/dec.rs, src/image.rs), so desktop/vp8 can decode other people's shares with it
+(docs/decisions/0019-libvpx-decodes-shares.md):
+
+- DecodedImage borrows the decoder. 0.2.1's had no lifetime and called vpx_img_free on drop, but libvpx's decoders own
+  the images they return and reuse their memory on the next decode: an image kept past it read freed or rewritten
+  memory. Now the next decode cannot start while one is alive, and dropping it does nothing (vpx_img_free did nothing
+  for these images either: neither img_data_owner nor self_allocd is set).
+- YUVImageData::from_vpx_image sizes each plane's slice from the visible rows and its stride. 0.2.1 used img.w x img.h
+  as if the planes were packed; libvpx's VP8 decoder sets w to the stride and h to the height plus 64 border rows, so
+  the V plane's slice ran past the end of the frame buffer. Strides are now in samples, as the getters say.
+- YUVImageData::planes returns planes of the image data's lifetime, not of the borrow of it, so a decoded picture can be
+  handed out while the decoder stays borrowed.
+- libvpx_version(): the libvpx linked, for desktop/vp8's check of the pinned release.
+
 To update: drop this folder and its [patch.crates-io] entry in desktop/Cargo.toml once a release passes the value,
 or copy the new release here and apply the marked lines again. Then check that share_bench's timings move with
-CPU_USED in share.rs, and that a_new_bitrate_is_taken_in_place_without_a_keyframe passes.
+CPU_USED in share.rs, that a_new_bitrate_is_taken_in_place_without_a_keyframe passes, and that desktop/vp8's tests and
+both_decoders_give_the_same_picture pass.

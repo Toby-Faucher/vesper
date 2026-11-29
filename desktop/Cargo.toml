@@ -2,7 +2,7 @@
 # pins (tract, sqlx, time). Shares wire types with the server through the vesper-protocol path dependency.
 [workspace]
 # vendor/ holds patched copies of upstream crates (each says why in its PATCHED.txt); they are not members.
-exclude = ["vendor"]
+exclude = ["vendor", "vp8/fuzz"]
 
 [package]
 name = "vesper-desktop"
@@ -47,7 +47,8 @@ vesper-dsp = { version = "3.0.0-rc.1", path = "../crates/vesper-dsp", features =
 vesper-protocol = { version = "3.0.0-rc.1", path = "../crates/vesper-protocol" }
 # Soundboard clips: reads their Ogg Opus file. The server's transcoding (feature `transcode`) stays off.
 vesper-clip = { path = "../crates/vesper-clip" }
-vp8-decoder = "=0.1.1"
+# Watching a screen share: libvpx's VP8 decoder behind input checks, the pure Rust one as a fallback (vp8/, ADR 0019).
+vesper-vp8 = { path = "vp8" }
 # Sending a screen share: libvpx's VP8 encoder in realtime mode, linked statically from desktop/.libvpx
 # (scripts/build-libvpx.sh, docs/dev.md).
 vpx-rs = "0.2.1"
@@ -99,6 +100,8 @@ gpui = { version = "=0.2.2", features = ["test-support"] }
 minisign = "0.10"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+# The reference decoder of the share encoder's tests (src/voice/share.rs).
+vp8-decoder = "=0.1.1"
 # A pure Rust VP8 encoder for the tests' fake shares (tests/share.rs, the engine and video tests).
 vp8-encoder = "=0.1.1"
 

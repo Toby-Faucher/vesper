@@ -1,6 +1,7 @@
 //! Watching screen shares: the call engine hands each watched share's VP8 frames to a thread of that share's own
-//! (`vesper-video`), which decodes them (`vp8-decoder`, pure Rust) and turns each picture into BGRA, what GPUI draws.
-//! A thread each, so several shares decode side by side.
+//! (`vesper-video`), which decodes them (`vesper-vp8`: libvpx behind input checks, or the pure Rust decoder with
+//! `VESPER_VP8_DECODER=rust`) and turns each picture into BGRA, what GPUI draws. A thread and a decoder each, so
+//! several shares decode side by side and a bad stream touches only its own decoder.
 //!
 //! Each picture comes at the size the UI draws it (`Video::size`), never larger than sent: a 1440p share in a smaller
 //! tile is scaled down here, so the UI thread uploads only what it shows.
@@ -16,7 +17,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use vp8_decoder::{DecodeError, Decoder, Picture};
+use vesper_vp8::{Backend, Decoder, Error, Picture};
 
 /// Compressed frames waiting for a decoder at most (half a second at 60 fps).
 pub const QUEUE: usize = 30;
@@ -65,6 +66,8 @@ struct Worker {
 /// The engine's end of the decoder threads. Dropping it ends them.
 pub struct Video {
     emit: Emit,
+    /// The decoder each share gets.
+    backend: Backend,
     workers: HashMap<String, Worker>,
     /// The size each share is drawn at. It can come before the watch (the tile is drawn first).
     sizes: HashMap<String, (u32, u32)>,
@@ -75,9 +78,17 @@ pub struct Video {
 impl Video {
     /// `emit` gets each picture for the UI, from the share's own thread.
     pub fn start(emit: impl Fn(Frame) + Send + Sync + 'static) -> Video {
+        Video::with(Backend::from_env(), emit)
+    }
+
+    /// As [`Video::start`], with each share decoded by `backend`.
+    pub fn with(backend: Backend, emit: impl Fn(Frame) + Send + Sync + 'static) -> Video {
         let (need_tx, needs) = channel();
+        let (a, b, c) = vesper_vp8::libvpx_version();
+        log::info!("watching shares with the {backend:?} VP8 decoder (libvpx {a}.{b}.{c} linked)");
         Video {
             emit: Arc::new(emit),
+            backend,
             workers: HashMap::new(),
             sizes: HashMap::new(),
             need_tx,
@@ -110,15 +121,16 @@ impl Video {
             let _ = tx.send(In::Size(w, h));
         }
         let queued = Arc::new(AtomicUsize::new(0));
-        let (q, need, emit, id) = (
+        let (q, need, emit, id, backend) = (
             queued.clone(),
             self.need_tx.clone(),
             self.emit.clone(),
             user_id.clone(),
+            self.backend,
         );
         std::thread::Builder::new()
             .name("vesper-video".into())
-            .spawn(move || run(&id, &rx, &q, &need, &*emit))
+            .spawn(move || run(&id, Decoder::new(backend), &rx, &q, &need, &*emit))
             .expect("the video thread starts");
         self.workers.insert(user_id, Worker { tx, queued });
     }
@@ -133,12 +145,12 @@ impl Video {
 
 fn run(
     user_id: &str,
+    mut decoder: Decoder,
     rx: &Receiver<In>,
     queued: &AtomicUsize,
     need: &Sender<Need>,
     emit: &dyn Fn(Frame),
 ) {
-    let mut decoder = Decoder::new();
     // The newest picture the UI has not had, as I420 with its size.
     let mut waiting: Option<(Vec<u8>, u32, u32)> = None;
     // The picture the UI holds. The next one goes once this is dropped.
@@ -164,7 +176,7 @@ fn run(
                         continue;
                     }
                     Ok(None) => continue, // a hidden frame: references only
-                    Err(DecodeError::NeedKeyframe) => false,
+                    Err(Error::NeedKeyframe) => false,
                     Err(_) => true,
                 };
                 let user_id = user_id.into();
