@@ -71,14 +71,19 @@ impl Vesper {
         cx.notify();
     }
 
-    /// Asks for the shown picture once.
+    /// Asks once for the shown picture, then for the ones before and after it, so Next and Previous show at once.
     fn viewer_fetch(&mut self) {
         let Some(v) = &mut self.viewer else { return };
-        let id = v.items[v.at].id.clone();
-        if !v.full.contains_key(&id) {
-            v.full.insert(id.clone(), Pic::Loading);
-            self.run(vec![Cmd::FetchFull(id)]);
+        let n = v.items.len();
+        let mut cmds = vec![];
+        for d in [0, 1, n - 1] {
+            let id = v.items[(v.at + d) % n].id.clone();
+            if !v.full.contains_key(&id) {
+                v.full.insert(id.clone(), Pic::Loading);
+                cmds.push(Cmd::FetchFull(id));
+            }
         }
+        self.run(cmds);
     }
 
     pub(super) fn viewer_go(&mut self, d: isize, cx: &mut Context<Self>) {
@@ -157,7 +162,21 @@ impl Vesper {
                     .child(chat::IMAGE_FAILED),
                 440.,
             ),
-            _ => (stage(&t), 440.),
+            // Still coming: the timeline's smaller copy, at the size the full one will have, so the dialog
+            // neither shows an empty box nor changes size when it comes.
+            _ => match self.images.get(&a.id) {
+                Some(chat::Img::Ready(i)) => {
+                    let s = i.size(0);
+                    let (w, h) = fit(s.width.0 as f32, s.height.0 as f32, inner_max);
+                    let el = chat::picture(i, format!("full-{}", a.id), w, h, cx);
+                    let stand_in = stage(&t)
+                        .debug_selector(|| "viewer-stand-in".into())
+                        .bg(gpui::transparent_black())
+                        .child(el);
+                    (stand_in, (w + 42.).max(440.))
+                }
+                _ => (stage(&t), 440.),
+            },
         };
         let (open, save) = (a.clone(), a.clone());
         let nav = (n > 1).then(|| {
