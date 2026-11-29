@@ -14,7 +14,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::prelude::FluentBuilder;
 use gpui::{
     App, Bounds, Corners, Div, ElementId, Hsla, InteractiveElement, MouseMoveEvent, ParentElement,
     PathBuilder, Pixels, Point, Styled, Window, canvas, div, point, px, size,
@@ -162,6 +161,10 @@ struct State {
     /// The timer that wakes the window at the blink's next change, and when.
     wake: Option<(gpui::Task<()>, Instant)>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The pointer's last move over the window, none once it left (the face turns back to you).
+    pointer: Rc<Cell<Option<Point<Pixels>>>>,
+    /// The window was hovered last frame: a change to not hovered means the pointer left.
+    was_hovered: bool,
 }
 
 /// The face, `size` px square, kept per `id`. While `still` (in a call: the call screen is cheap) it faces you, does not
@@ -180,15 +183,20 @@ pub fn face(
         since: Instant::now(),
         wake: None,
         bounds: Rc::new(Cell::new(None)),
+        pointer: Rc::new(Cell::new(None)),
+        was_hovered: false,
     });
     let now = Instant::now();
-    // The pointer's target, from where the face was last drawn.
-    let mouse = window.mouse_position();
-    // GPUI's test window is never hovered; the tests move a pointer over it all the same.
-    let hovered = window.is_window_hovered() || cfg!(test);
-    let (spring, shut, bounds) = st.update(cx, |s, ecx| {
-        let (ty, tp) = match s.bounds.get() {
-            Some(b) if !still && hovered => {
+    let hovered = window.is_window_hovered();
+    let (spring, shut, bounds, pointer) = st.update(cx, |s, ecx| {
+        // The pointer left the window: forget where it was.
+        if s.was_hovered && !hovered {
+            s.pointer.set(None);
+        }
+        s.was_hovered = hovered;
+        // The target, from the pointer's last move and where the face was last drawn.
+        let (ty, tp) = match (s.bounds.get(), s.pointer.get()) {
+            (Some(b), Some(mouse)) if !still => {
                 let c = b.center();
                 target(f32::from(mouse.x - c.x), f32::from(mouse.y - c.y))
             }
@@ -217,7 +225,7 @@ pub fn face(
             }
             shut
         };
-        (s.spring, shut, s.bounds.clone())
+        (s.spring, shut, s.bounds.clone(), s.pointer.clone())
     });
     if spring.moving() {
         window.request_animation_frame();
@@ -235,18 +243,15 @@ pub fn face(
         .flex_none()
         .size(px(size_px))
         .relative()
-        // The left eye's centre, for the tests.
-        .when(cfg!(test), |d| {
-            let k = size_px / 76.;
-            d.child(
-                div()
-                    .debug_selector(|| "face-eye".into())
-                    .absolute()
-                    .left(px(p.eyes[0].cx * k))
-                    .top(px(p.eyes[0].cy * k))
-                    .size(px(1.)),
-            )
-        })
+        // The left eye's centre, an empty 1 px box that tests find.
+        .child(
+            div()
+                .debug_selector(|| "face-eye".into())
+                .absolute()
+                .left(px(p.eyes[0].cx * size_px / 76.))
+                .top(px(p.eyes[0].cy * size_px / 76.))
+                .size(px(1.)),
+        )
         .child(
             canvas(
                 move |b, _, _| bounds.set(Some(b)),
@@ -256,6 +261,7 @@ pub fn face(
                         // A pointer move that changes the target draws a frame; the spring asks for the rest.
                         let at = (spring.ty, spring.tp);
                         window.on_mouse_event(move |e: &MouseMoveEvent, _, window, _| {
+                            pointer.set(Some(e.position));
                             let c = b.center();
                             let to = target(
                                 f32::from(e.position.x - c.x),
