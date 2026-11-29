@@ -133,20 +133,23 @@ pub(crate) async fn load(c: &mut SqliteConnection, rows: Vec<MsgRow>) -> Result<
         mentions.entry(msg).or_default().push(user);
     }
     let mut attachments: HashMap<i64, Vec<Attachment>> = HashMap::new();
-    let files: Vec<(i64, String, String, String, i64)> = sqlx::query_as(
-        "SELECT message_id, id, name, mime, size FROM uploads
+    let files: Vec<FileRow> = sqlx::query_as(
+        "SELECT message_id, id, name, mime, size, width, height FROM uploads
          WHERE message_id IN (SELECT value FROM json_each(?1)) ORDER BY created_at, id",
     )
     .bind(&ids)
     .fetch_all(&mut *c)
     .await?;
-    for (msg, id, name, mime, size) in files {
+    for (msg, id, name, mime, size, width, height) in files {
+        let (width, height) = drawn_size(width, height);
         attachments.entry(msg).or_default().push(Attachment {
             kind: AttachmentKind::of(&mime),
             id,
             name,
             mime,
             size,
+            width,
+            height,
         });
     }
     let mut polls: HashMap<i64, Vec<PollOption>> = HashMap::new();
@@ -693,5 +696,17 @@ impl Store {
         .bind(json_strs(names))
         .fetch_all(&self.pool)
         .await?)
+    }
+}
+
+/// An attached upload as `attachments` reads it: message, id, name, type, size, width, height.
+type FileRow = (i64, String, String, String, i64, Option<i64>, Option<i64>);
+
+/// An upload's stored size as the wire has it: both sides above 0, or none (not measured, or unreadable).
+pub fn drawn_size(width: Option<i64>, height: Option<i64>) -> (Option<u32>, Option<u32>) {
+    let side = |n: Option<i64>| n.and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
+    match (side(width), side(height)) {
+        (Some(w), Some(h)) => (Some(w), Some(h)),
+        _ => (None, None),
     }
 }

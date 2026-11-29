@@ -24,14 +24,18 @@ pub struct UploadRow {
     pub size: i64,
     /// Upload time in milliseconds since the epoch.
     pub created_at: i64,
+    /// An image's drawn width and height. None: not measured yet; 0 and 0: measured, unreadable.
+    pub width: Option<i64>,
+    /// See `width`.
+    pub height: Option<i64>,
 }
 
 impl Store {
     /// An unknown room or uploader is `NotFound`; a used id is `Conflict`.
     pub async fn insert_upload(&self, u: &UploadRow) -> Result<()> {
         sqlx::query(
-            "INSERT INTO uploads (id, room_id, uploader_id, message_id, name, mime, size, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO uploads (id, room_id, uploader_id, message_id, name, mime, size, created_at, width, height)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )
         .bind(&u.id)
         .bind(u.room_id)
@@ -41,6 +45,8 @@ impl Store {
         .bind(&u.mime)
         .bind(u.size)
         .bind(u.created_at)
+        .bind(u.width)
+        .bind(u.height)
         .execute(&self.pool)
         .await
         .map_err(|e| constraint(e, Conflict::UploadExists))?;
@@ -119,5 +125,25 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(r.rows_affected() == 1)
+    }
+
+    /// Ids of image uploads whose size was never measured (kept before v3.0, or retyped since).
+    pub async fn unmeasured_images(&self) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT id FROM uploads WHERE mime LIKE 'image/%' AND width IS NULL ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Stores an image's measured size; 0 and 0 when its header could not be read.
+    pub async fn set_upload_size(&self, id: &str, width: i64, height: i64) -> Result<()> {
+        sqlx::query("UPDATE uploads SET width = ?2, height = ?3 WHERE id = ?1")
+            .bind(id)
+            .bind(width)
+            .bind(height)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 }

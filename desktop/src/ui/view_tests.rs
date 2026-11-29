@@ -2206,6 +2206,33 @@ fn search_asks_after_a_pause_and_jumps(cx: &mut TestAppContext) {
     });
 }
 
+/// A picture whose size the server sent takes that shape before it comes (nothing moves when it does); one without
+/// takes the largest box.
+#[gpui::test]
+fn a_picture_with_a_size_keeps_its_box_while_it_loads(cx: &mut TestAppContext) {
+    let (view, cx, _rx) = open(cx);
+    signed_in(&view, cx);
+    let (wide, plain) = ("ab".repeat(16), "cd".repeat(16));
+    let mut a = msg(30, "b", "");
+    a["attachments"] = json!([{ "id": wide, "name": "w.png", "mime": "image/png", "size": 100, "kind": "image",
+        "width": 1200, "height": 600 }]);
+    let mut b = msg(31, "b", "");
+    b["attachments"] = json!([{ "id": plain, "name": "p.png", "mime": "image/png", "size": 100, "kind": "image" }]);
+    let page: MessagePage = serde_json::from_value(
+        json!({ "messages": [a, b], "more_before": false, "more_after": false }),
+    )
+    .unwrap();
+    apply(&view, cx, Event::Latest { room: 1, page });
+    // The tagged row is as wide as the list; its height is the box's plus the 4 px above it.
+    let mut height = |id: &str| {
+        let b = cx.debug_bounds(tagged(format!("image-{id}"))).unwrap();
+        f32::from(b.size.height).round() - 4.
+    };
+    // 1200 x 600 scaled into 360 x 280 is 360 x 180.
+    assert_eq!(height(&wide), 180.);
+    assert_eq!(height(&plain), 280.);
+}
+
 /// A click on a picture opens the viewer in the app (not the system's), which fetches the full size once; Esc closes
 /// it and lets the picture go.
 #[gpui::test]
