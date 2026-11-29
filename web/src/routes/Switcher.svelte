@@ -17,7 +17,7 @@
   import SwitcherField from './SwitcherField.svelte';
   // Ctrl/Cmd+K: one text field over a list of rooms, people and actions (a combobox and a listbox; focus stays in the
   // field and aria-activedescendant points at the active row). The letters that match are amber. The active row is a
-  // marker (its fill and a 2 px amber bar) that slides to the next row on an arrow key or the pointer, --dur-2 ease-out,
+  // marker (its fill and a 2 px amber bar) that slides to the next row on an arrow key or the pointer, like the selection pill (--dur-3, --ease-glide),
   // and jumps when the list itself changes. The dialog pops open like every dialog. A lazy chunk, loaded on the first open, drawn in the shell's dialog, which opens at once with a plain field;
   // `q` is that field's text, so what was typed while the chunk loaded is kept. The shell keeps it mounted after that.
   let { open, current, recent, onclose, q = $bindable('') }:
@@ -253,7 +253,7 @@
     border-radius: 2px;
     background: var(--accent);
   }
-  .marker.slide { transition: transform var(--dur-2) var(--ease-out), height var(--dur-2) var(--ease-out); }
+  .marker.slide { transition: transform var(--dur-3) var(--ease-glide), height var(--dur-3) var(--ease-glide); }
   /* Matching letters: amber text in the strong weight, no fill (dark: 10.7:1 on the dialog, 7.9:1 on the marker). In the
      light scheme the amber is 3.3:1 on the marker, so the active row keeps its text colour there and underlines the
      letters in amber instead. */
