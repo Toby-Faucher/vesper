@@ -29,7 +29,7 @@ use vesper_sfu::{JoinError, SfuEvent, SfuHandle};
 use vesper_store::random_hex;
 
 use crate::api_rooms::can_see;
-use crate::hub::{Hub, Outbox};
+use crate::hub::{Broadcast, Hub, Outbox};
 
 /// How long a rejoin waits for the SFU to confirm the old session closed.
 const REPLACE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -760,9 +760,10 @@ impl Voice {
             x,
             y,
         };
+        let mut b = Broadcast::new(msg);
         for (id, o) in &st.members {
             if o.room == m.room && id != user_id {
-                o.tx.send(msg.clone());
+                o.tx.send_broadcast(&mut b);
             }
         }
         Ok(())
@@ -784,8 +785,9 @@ impl Voice {
             sound_id,
             user_id: user_id.into(),
         };
+        let mut b = Broadcast::new(msg);
         for o in st.members.values().filter(|o| o.room == m.room) {
-            o.tx.send(msg.clone());
+            o.tx.send_broadcast(&mut b);
         }
         Ok(())
     }
@@ -1150,10 +1152,10 @@ mod tests {
             user_id: "alice".into(),
             share: None,
         };
-        assert_eq!(b_rx.queue.try_recv().unwrap(), gone);
-        assert_eq!(a_rx.queue.try_recv().unwrap(), gone);
+        assert_eq!(b_rx.try_next().unwrap(), gone);
+        assert_eq!(a_rx.try_next().unwrap(), gone);
         assert!(matches!(
-            a_rx.queue.try_recv().unwrap(),
+            a_rx.try_next().unwrap(),
             ServerMsg::Error {
                 code: ErrorCode::RateLimited,
                 ..

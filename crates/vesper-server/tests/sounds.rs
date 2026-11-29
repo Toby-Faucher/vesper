@@ -72,7 +72,8 @@ async fn a_member_adds_a_clip_and_everyone_can_fetch_it() {
         sound.duration_ms
     );
 
-    let ServerMsg::SoundsChanged { sounds } = v3_in.queue.try_recv().unwrap() else {
+    let frame = v3_in.queue.try_recv().unwrap();
+    let ServerMsg::SoundsChanged { sounds } = serde_json::from_str(&frame).unwrap() else {
         panic!("not sounds_changed")
     };
     assert_eq!(sounds, std::slice::from_ref(&sound));

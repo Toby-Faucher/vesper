@@ -457,9 +457,8 @@ async fn handle(
         tokio::select! {
             biased;
             _ = close.changed() => break (End::Server, *close.borrow() == Some(CLOSE_TOO_SLOW)),
-            Some(m) = queue.recv() => {
-                let text = serde_json::to_string(&m).expect("ServerMsg serialises");
-                if !send(&mut socket, &mut close, Message::text(text)).await {
+            Some(frame) = queue.recv() => {
+                if !send(&mut socket, &mut close, Message::Text(frame)).await {
                     break (End::WriteFailed, true);
                 }
             }
