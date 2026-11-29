@@ -64,6 +64,16 @@
   .control:hover:enabled { border-color: var(--line-strong); }
   .control[aria-invalid='true'] { border-color: var(--danger-fg); }
   .control:disabled { cursor: not-allowed; border-color: var(--line-subtle); color: var(--fg-disabled); }
+  /* The focus line on a text field (focus-line.ts): the border takes the focus colour and a 2 px accent line along the
+     foot grows out from where you clicked (--ox; the start for keyboard focus), --dur-3 ease-out. It is the field's focus
+     ring, so no outline. Reduced motion: it shows at once. */
+  :is(input, textarea).control {
+    background-image: linear-gradient(var(--accent), var(--accent));
+    background-repeat: no-repeat;
+    background-position: var(--ox, 0%) 100%;
+    background-size: 0% 2px;
+    transition: border-color var(--dur-1) var(--ease-out), background-size var(--dur-3) var(--ease-out);
+  }
 
   /* Small actions inside a row: a 24 px icon button (.mini-x) and an icon with a word (.mini-act, .lined in a footer). */
   .mini-x, .mini-act {
@@ -91,6 +101,9 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* A text field's focus ring is its border in the focus colour and the focus line along its foot (the .control rules above):
+   no outline. Unlayered, so it wins over the outline. */
+:is(input, textarea).control:focus-visible { outline: none; border-color: var(--focus); background-size: 100% 2px; }
 
 /* CSS tooltip: data-tip="Mute" on a button. Shows after 400 ms of hover or on keyboard focus. tip.ts sets data-tip-side
    and --tip-dx before it shows, so it flips or shifts to stay inside the viewport. */
