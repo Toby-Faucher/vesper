@@ -689,6 +689,9 @@ impl Calls {
                 .point(&j.user_id, j.session, &sharer, x, y)
                 .err()
                 .map(|code| (code, "Bad pointer position.".into())),
+            (Ok(ClientMsg::PlaySound { sound_id }), Some(j)) => {
+                play_sound(st, j, sound_id).await.err()
+            }
             // Ends the call and the connection check, whichever runs.
             (Ok(ClientMsg::Leave), j) if j.is_some() || self.check.is_some() => {
                 self.end(st, tx);
@@ -715,6 +718,35 @@ impl Calls {
         }
         self.end(st, tx);
     }
+}
+
+/// A soundboard play: the rate limit first, so a flood never reaches the store, then the clip must exist.
+async fn play_sound(
+    st: &WsState,
+    j: &JoinResult,
+    sound_id: i64,
+) -> Result<(), (ErrorCode, String)> {
+    let limits = &st.app.limits;
+    if limits.check(Kind::Sound, &j.user_id, limits.now()).is_err() {
+        return Err((
+            ErrorCode::RateLimited,
+            "Too many clips. Wait a moment.".into(),
+        ));
+    }
+    match st.app.store.sound(sound_id).await {
+        Ok(_) => {}
+        Err(StoreError::NotFound) => {
+            return Err((ErrorCode::BadMessage, "That clip was removed.".into()));
+        }
+        Err(e) => {
+            tracing::error!("play_sound: {e}");
+            return Err((ErrorCode::Internal, describe(ErrorCode::Internal).into()));
+        }
+    }
+    st.app
+        .voice
+        .play_sound(&j.user_id, j.session, sound_id)
+        .map_err(|code| (code, "A moderator muted you.".into()))
 }
 
 /// What a `resume` names: the call, and the login session the socket belongs to.

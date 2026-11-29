@@ -403,6 +403,7 @@ speech 6 and 12 dB over full scale and compares it with a hard clip.
 | `web` | `web`, then `npm audit --audit-level=high` |
 | `dsp-wasm` | `wasm`, uploaded as the `dsp` artifact, then `dsp-tests` |
 | `e2e` | the release server and `npm run e2e`, with the `dsp` artifact in `web/dist/dsp` |
+| `docker` | `docker build -f deploy/Dockerfile` (no push), then starts the image once and waits for `/health`. Skipped on a pull request that touches none of `deploy/`, `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `scripts/build-dsp.sh` and `ci.yml` |
 | `changes` | decides whether `e2e` and `dsp-wasm` run (below) |
 | `prune-caches` | on pushes to main, after the others: deletes all but the newest Actions cache of each kind (`scripts/prune-caches.py`) |
 

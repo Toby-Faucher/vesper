@@ -3261,3 +3261,141 @@ async fn a_protocol_that_is_not_a_number_is_400_and_needs_a_session_first() {
     let r = connect_to(server.addr, "/ws?protocol=1", None, Some(ORIGIN), false).await;
     assert_eq!(http_status(r), 401);
 }
+
+// The soundboard (ADR 0018): a play goes to everyone in the call who has the feature, never to a 2.x app.
+
+async fn a_clip(server: &TestServer, name: &str, by: &str) -> i64 {
+    server
+        .state
+        .store
+        .add_sound(
+            vesper_store::NewSound {
+                name,
+                duration_ms: 1000,
+                added_by: by,
+                version: "0123456789abcdef",
+                audio: b"OggS",
+            },
+            1,
+        )
+        .await
+        .unwrap()
+        .id
+}
+
+fn is_play(sound: i64, by: &str) -> impl Fn(&ServerMsg) -> bool + '_ {
+    move |m| matches!(m, ServerMsg::SoundPlay { sound_id, user_id } if *sound_id == sound && user_id == by)
+}
+
+#[tokio::test]
+async fn a_clip_plays_for_the_call_but_not_for_a_2x_app() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let carol = server.account("carol", Role::Member).await;
+    let new = || Arc::new(FakeClient::new().expect("fake client"));
+    let a = Conn::open_at(&server, &alice, V3_PATH, false, new()).await;
+    let b = Conn::open_at(&server, &bob, V3_PATH, false, new()).await;
+    // Carol is a 2.x app: no protocol in the URL.
+    let c = Conn::open_at(&server, &carol, "/ws", false, new()).await;
+    let (mut a, a_id, _) = a.join_as(room).await;
+    let (mut b, _, _) = b.join_as(room).await;
+    let (mut c, _, _) = c.join_as(room).await;
+    let bruh = a_clip(&server, "bruh", &a_id).await;
+
+    a.send(&ClientMsg::PlaySound { sound_id: bruh });
+    a.until("alice's own play", is_play(bruh, &a_id)).await;
+    b.until("alice's play", is_play(bruh, &a_id)).await;
+    // Something carol gets after the play: had the play reached her, it would be before this.
+    a.mute(true);
+    c.until(
+        "alice's mute",
+        |m| matches!(m, ServerMsg::PeerState { user_id, muted: true, .. } if *user_id == a_id),
+    )
+    .await;
+    let types = c.types.lock().unwrap().clone();
+    assert!(!types.iter().any(|t| t.starts_with("sound")), "{types:?}");
+
+    // Carol's own play is refused: her socket does not have the feature.
+    c.send(&ClientMsg::PlaySound { sound_id: bruh });
+    c.until("carol's refusal", |m| {
+        matches!(
+            m,
+            ServerMsg::Error {
+                code: ErrorCode::BadMessage,
+                ..
+            }
+        )
+    })
+    .await;
+
+    // A clip that is gone.
+    a.send(&ClientMsg::PlaySound {
+        sound_id: bruh + 100,
+    });
+    a.until("gone", |m| {
+        matches!(m, ServerMsg::Error { code: ErrorCode::BadMessage, message } if message.contains("removed"))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn plays_are_rate_limited_and_need_a_call() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let new = || Arc::new(FakeClient::new().expect("fake client"));
+    let mut a = Conn::open_at(&server, &alice, V3_PATH, false, new()).await;
+    let clip = a_clip(&server, "nice", &alice.user.user_id).await;
+
+    a.send(&ClientMsg::PlaySound { sound_id: clip });
+    a.until("join first", |m| {
+        matches!(m, ServerMsg::Error { code: ErrorCode::BadMessage, message } if message.contains("join"))
+    })
+    .await;
+
+    let (mut a, a_id, _) = a.join_as(room).await;
+    // The play before the join was refused before the limit, so all three are left.
+    for _ in 0..3 {
+        a.send(&ClientMsg::PlaySound { sound_id: clip });
+        a.until("a play", is_play(clip, &a_id)).await;
+    }
+    a.send(&ClientMsg::PlaySound { sound_id: clip });
+    a.until("the limit", |m| {
+        matches!(
+            m,
+            ServerMsg::Error {
+                code: ErrorCode::RateLimited,
+                ..
+            }
+        )
+    })
+    .await;
+    server.state.limits.advance(Duration::from_secs(4));
+    a.send(&ClientMsg::PlaySound { sound_id: clip });
+    a.until("a play after the wait", is_play(clip, &a_id)).await;
+}
+
+#[tokio::test]
+async fn a_force_muted_user_cannot_play_clips() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let new = || Arc::new(FakeClient::new().expect("fake client"));
+    let a = Conn::open_at(&server, &alice, V3_PATH, false, new()).await;
+    let (mut a, a_id, _) = a.join_as(room).await;
+    let clip = a_clip(&server, "gg", &a_id).await;
+    assert!(server.state.voice.force_mute(&a_id, true, None));
+    a.send(&ClientMsg::PlaySound { sound_id: clip });
+    a.until("refused", |m| {
+        matches!(
+            m,
+            ServerMsg::Error {
+                code: ErrorCode::Forbidden,
+                ..
+            }
+        )
+    })
+    .await;
+}

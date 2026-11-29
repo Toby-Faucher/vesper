@@ -32,6 +32,8 @@ pub enum Kind {
     Calls,
     /// The share dialog's upload speed test. Key: user id.
     Speedtest,
+    /// Soundboard plays. Key: user id.
+    Sound,
 }
 
 impl Kind {
@@ -52,6 +54,8 @@ impl Kind {
             Kind::Push => (20.0, s(10)),
             Kind::Calls => (10.0, s(60)),
             Kind::Speedtest => (3.0, s(20)),
+            // Three in a row, then one every 4 s: a clip is up to 5 s, so nobody can keep two going at once.
+            Kind::Sound => (3.0, s(4)),
         }
     }
 }

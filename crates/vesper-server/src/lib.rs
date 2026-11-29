@@ -9,6 +9,7 @@ pub mod api_messages;
 pub mod api_passkeys;
 pub mod api_push;
 pub mod api_rooms;
+pub mod api_sounds;
 pub mod auth;
 pub mod avatars;
 pub mod cli;
@@ -93,9 +94,10 @@ pub fn router(state: AppState) -> Router {
         .merge(api_calls::routes())
         .layer(RequestBodyTimeoutLayer::new(state.cfg.body_idle))
         .layer(RequestBodyDeadlineLayer::new(state.cfg.body_total));
-    // Uploads apply the same limits in `uploads::read_body`; a picture is at most 512 KiB.
+    // Uploads apply the same limits in `uploads::read_body`; a picture and a clip file are at most 512 KiB.
     let pictures = avatars::routes()
         .merge(api_emoji::routes())
+        .merge(api_sounds::routes())
         .layer(RequestBodyTimeoutLayer::new(uploads::READ_IDLE))
         .layer(RequestBodyDeadlineLayer::new(uploads::READ_TOTAL));
     let api = json

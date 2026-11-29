@@ -22,6 +22,7 @@ mod resets;
 mod rooms;
 mod search;
 mod sessions;
+mod sounds;
 mod uploads;
 
 pub use accounts::{LoginRow, NewAccount};
@@ -35,6 +36,7 @@ pub use resets::RESET_TTL_MS;
 pub use search::HITS as SEARCH_SQL;
 pub use search::{MAX_SEARCH, fts_query};
 pub use sessions::{NewSession, SESSION_TTL_MS};
+pub use sounds::NewSound;
 pub use uploads::UploadRow;
 
 /// Result of a store call.
@@ -97,6 +99,10 @@ pub enum Conflict {
     EmojiExists,
     /// The server already has `EMOJI_MAX` custom emoji.
     TooManyEmoji,
+    /// The server already has `SOUND_MAX_COUNT` clips.
+    TooManySounds,
+    /// A clip with that name exists (ignoring case).
+    SoundNameTaken,
 }
 
 impl fmt::Display for Conflict {
@@ -129,6 +135,8 @@ impl fmt::Display for Conflict {
             Conflict::PasskeyExists => "that passkey is already registered",
             Conflict::EmojiExists => "an emoji with that name exists",
             Conflict::TooManyEmoji => "the server has 200 emoji, the most it holds",
+            Conflict::TooManySounds => "the soundboard is full: remove a clip first",
+            Conflict::SoundNameTaken => "a clip with that name exists",
         })
     }
 }

@@ -1,0 +1,22 @@
+[package]
+name = "vesper-clip"
+description = "Soundboard clips: the Ogg Opus file format, and (feature `transcode`) turning an upload into one."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+# The server's side: decode an upload, resample, encode. The desktop app only reads clips and leaves it off.
+transcode = ["dep:opus", "dep:rubato", "dep:symphonia"]
+
+[dependencies]
+# Same pin as vesper-audiolab: bundles and builds libopus 1.5 with cmake (opusic-sys).
+opus = { version = "=0.4.0", optional = true }
+# Already in the tree (vesper-dsp's resampling, through deep_filter).
+rubato = { version = "0.14.1", optional = true }
+# Pure Rust decoders for what people upload. Opus inside Ogg or WebM goes to libopus instead.
+symphonia = { version = "0.5.5", optional = true, default-features = false, features = ["aac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+
+[lints]
+workspace = true

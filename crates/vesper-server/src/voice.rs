@@ -768,6 +768,28 @@ impl Voice {
         Ok(())
     }
 
+    /// `user_id` plays soundboard clip `sound_id`: everyone in the call gets `sound_play`, the player too
+    /// ([ADR 0018](../../../docs/decisions/0018-soundboard-plays-on-each-client.md)). Sockets without the `soundboard`
+    /// feature drop it in their adapter. `Forbidden` while a moderator holds the player muted; nothing when `session`
+    /// was replaced.
+    pub fn play_sound(&self, user_id: &str, session: u64, sound_id: i64) -> Result<(), ErrorCode> {
+        let st = self.lock();
+        let Some(m) = st.members.get(user_id).filter(|m| m.session == session) else {
+            return Ok(());
+        };
+        if m.force_muted {
+            return Err(ErrorCode::Forbidden);
+        }
+        let msg = ServerMsg::SoundPlay {
+            sound_id,
+            user_id: user_id.into(),
+        };
+        for o in st.members.values().filter(|o| o.room == m.room) {
+            o.tx.send(msg.clone());
+        }
+        Ok(())
+    }
+
     /// Everyone in voice in a room for which `visible(room_id)` is true.
     pub fn peers(&self, visible: impl Fn(i64) -> bool) -> Vec<Peer> {
         self.lock()
