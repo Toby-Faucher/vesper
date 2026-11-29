@@ -192,7 +192,8 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
 - Parity with the web app: `desktop/scripts/parity.sh [scene...]` builds what is missing, then `web/e2e/parity.mjs` starts one
   server, shoots each scene in Chromium and in the desktop app (a debug build in a headless sway of its own, 1440x900, scale 1,
   a throwaway home with no keyring) and writes `web/e2e/parity/<scene>-web.png`, `-desktop.png`, `-side.png` and `-diff.png`
-  with the share of pixels that differ. Scenes: `login`, `shell-empty`, `timeline-general` (the 40 seeded messages),
+  with the share of pixels that differ. `SHOTS_SCHEME=light` runs the scenes in the light scheme into `web/e2e/parity/light/`
+  (`npm run shots` takes it too, into `web/e2e/shots/light/`). Scenes: `login`, `shell-empty`, `timeline-general` (the 40 seeded messages),
   `timeline` (shots.mjs's plans room over three days, with the New row), `timeline-empty`, `composer` (a multi-line draft),
   `composer-typing` (bob typing), `pins`, `message-image`, `upload-tray`, `composer-mention`, `motion-send` (also
   `motion-send-{web,desktop}-{60,150}ms.png`: a sent message 60 and 150 ms into its rise), `shell` (four people in voice

@@ -23,7 +23,7 @@ use gpui::{
 };
 use vesper_protocol::{Peer, RoomInfo, RoomKind};
 
-use super::c::{Avatar, Badge, Ellipsis, IconButton, MenuItem, mix, popover_frame};
+use super::c::{Avatar, Badge, Ellipsis, IconButton, MenuItem, mix, panel, popover_frame};
 use super::icons::icon;
 use super::motion::{self, BUMP, Pose, ROW, Roster, Tween};
 use super::sign_in::logo;
@@ -32,7 +32,6 @@ use super::{Vesper, theme};
 use crate::model::Phase;
 
 /// `w-62`.
-pub const WIDTH: f32 = 248.;
 /// More people than this fold into an avatar stack until the chevron opens them.
 const FOLD_ABOVE: usize = 5;
 /// Avatars drawn when folded; the rest is `+n`.
@@ -133,30 +132,46 @@ impl Vesper {
         }
         let width = window.viewport_size().width;
         let target = self.side.slide.as_ref().map_or(1., |t| t.target());
-        let main_w = width - px(WIDTH * target);
+        let t = tokens(cx).clone();
+        // Horizon (3.0): the sidebar and the main pane are inset panels on the canvas, a gutter around and between them.
+        // Hidden, the sidebar sits wholly off the left edge and the pane takes its width and gutter.
+        let g = f32::from(t.gutter);
+        let sw = f32::from(t.sidebar_w);
+        let step = sw + g;
+        let main_w = width - px(2. * g + step * target);
+        // The call is a tray docked across the foot of the pane, in the flow, so it covers nothing.
+        let call = self.render_call(window, cx);
         div()
             .size_full()
             .relative()
             .overflow_hidden()
+            .bg(t.bg_canvas)
             .child(
                 div()
                     .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(WIDTH * shown))
+                    .top(px(g))
+                    .bottom(px(g))
+                    .left(px(g + step * shown))
                     .w(main_w)
                     .flex()
-                    .child(main),
+                    .child(
+                        panel(&t, t.bg_app)
+                            // A row of one, as the pane was before the panels: a column would size the header's
+                            // text before it knew its width, and the room name shrank to nothing.
+                            .child(div().flex().flex_1().min_h_0().child(main))
+                            .children(call),
+                    ),
             )
             .when(shown > 0., |d| {
                 d.child(
                     div()
                         .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(px(WIDTH * (shown - 1.)))
-                        .w(px(WIDTH))
-                        .child(self.render_sidebar(window, cx)),
+                        .top(px(g))
+                        .bottom(px(g))
+                        .left(px(g + step * (shown - 1.)))
+                        .w(t.sidebar_w)
+                        .flex()
+                        .child(panel(&t, t.bg_sidebar).child(self.render_sidebar(window, cx))),
                 )
             })
     }
@@ -335,7 +350,7 @@ impl Vesper {
                         .left_0()
                         .right_0()
                         .top(y)
-                        .h(px(28.))
+                        .h(t.row_h)
                         .rounded(t.radius_sm)
                         .bg(t.bg_selected),
                 )
@@ -420,13 +435,10 @@ impl Vesper {
         });
 
         div()
+            .relative()
             .flex()
             .flex_col()
-            .h_full()
-            .w(px(WIDTH))
-            .border_r_1()
-            .border_color(t.line_subtle)
-            .bg(t.bg_sidebar)
+            .size_full()
             .child(
                 div()
                     .flex()
@@ -581,7 +593,7 @@ impl Vesper {
             .debug_selector(|| format!("room-{id}"))
             .relative()
             .flex()
-            .h(px(28.))
+            .h(t.row_h)
             .items_center()
             .rounded(t.radius_sm)
             .bg(fill)

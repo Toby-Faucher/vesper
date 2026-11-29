@@ -12,9 +12,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ORIGIN, browser, inVoice, openRoom, signup, sleep, startServer, track } from './lib.mjs';
-import { LONG_ROOM, VIEWPORT, api, backdate, cast, gif, home, photosRoom, plans, pngDisc, rest, shotBrowser } from './shotlib.mjs';
+import { LONG_ROOM, SCHEME, VIEWPORT, api, backdate, cast, gif, home, photosRoom, plans, pngDisc, rest, shotBrowser } from './shotlib.mjs';
 
-const out = fileURLToPath(new URL('parity/', import.meta.url));
+const out = fileURLToPath(new URL(SCHEME ? `parity/${SCHEME}/` : 'parity/', import.meta.url)); // SHOTS_SCHEME=light: the light scheme, in parity/light/
 const app = process.env.VESPER_DESKTOP_BIN || fileURLToPath(new URL('../../desktop/target/debug/vesper-desktop', import.meta.url));
 const TOLERANCE = 24;
 const PASSWORD = 'test-password-1'; // what signup() in lib.mjs gives every account
@@ -876,6 +876,7 @@ async function startSway(dir) {
 // The desktop app in sway, put into `state`; resolves once it printed VESPER_DEV_READY and had time to draw.
 async function shootDesktop(sway, state, path, dir) {
   const home = await mkdtemp(join(dir, 'home-'));
+  if (SCHEME) state = { ...state, settings: { ...state.settings, scheme: SCHEME } }; // SHOTS_SCHEME=light, as the web's
   if (state.settings) {
     await mkdir(join(home, '.config/Vesper'), { recursive: true });
     await writeFile(join(home, '.config/Vesper/settings.json'), JSON.stringify(state.settings));

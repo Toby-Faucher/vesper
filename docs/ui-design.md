@@ -115,7 +115,10 @@ follows the accent: `roles()` in `accent.ts` turns the fill's Oklab hue 25 degre
 `243 138 44`). `--glow-peak` is the band's total alpha at the bottom edge: 0.12 in dark, 0.06 in light. `tokens.test.ts`
 checks that `--fg`, `--fg-2` and `--fg-3` keep 4.5:1 over the panels with the glow at its peak, and `accent.test.ts` checks
 it for every preset in both schemes. The desktop copies the values into `Tokens` (`desktop/src/ui/theme.rs`), and a test
-there reads `tokens.css` and fails when the two differ. There is no theme picker in 3.0; a later theme is one more block of
+there reads `tokens.css` and fails when the two differ. On the desktop each panel draws the band as two GPUI linear gradients in Oklab
+(`glow_band` in `desktop/src/ui/c.rs`). GPUI does not dither, so the band steps one 8-bit level at a time, in bands about
+10 to 20 px tall that show only with the contrast raised; Chromium dithers its gradients. Seen in captures of the
+headless parity run (software Vulkan), not on a real screen. There is no theme picker in 3.0; a later theme is one more block of
 raw values and its glow.
 
 To see every role, the type scale, the radii and the focus ring, run `npm --prefix web run dev` and open `/_gallery` (dev server only).
