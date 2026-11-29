@@ -26,8 +26,9 @@
     background: var(--c);
     cursor: pointer;
     box-shadow: 0 0 0 2px var(--gap), 0 0 0 4px transparent;
-    transition: box-shadow var(--dur-1) var(--ease-out);
+    transition: box-shadow var(--dur-1) var(--ease-out), transform var(--dur-3) var(--ease-pop);
   }
+  .swatch:hover { transform: scale(1.12); }
   .swatch:has(:checked) { box-shadow: 0 0 0 2px var(--gap), 0 0 0 4px var(--fg); }
   .swatch:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 5px; }
 </style>

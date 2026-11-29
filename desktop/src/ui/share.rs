@@ -764,6 +764,13 @@ impl Vesper {
         let s = &self.share;
         let thumb = kind == Tile::Thumb;
         let tile_id = ElementId::Name(format!("share-tile-{id}-{kind:?}").into());
+        // Motion B, idea 19: speaking marks are state, never motion. The tile's edge turns accent and the name gets
+        // its bar.
+        let speaking = if id == self.model.state.my_id() {
+            c.me_speaking
+        } else {
+            c.speaking.iter().any(|u| u == id)
+        };
         let mo = &t.motion;
         let (hov, on_hover) =
             motion::transition(tile_id.clone(), mo.or(mo.dur_2, Duration::ZERO), window, cx);
@@ -1053,7 +1060,7 @@ impl Vesper {
             .h(px(h))
             .overflow_hidden()
             .border_1()
-            .border_color(t.line_subtle)
+            .border_color(if speaking { t.accent } else { t.line_subtle })
             .bg(t.bg_sidebar)
             .map(|d| match kind {
                 Tile::Big => d.rounded(t.radius_lg),
@@ -1063,6 +1070,24 @@ impl Vesper {
             .on_hover(on_hover)
             .child(frame)
             .children(struggle)
+            // The accent edge: the border, and a second pixel inside it over the picture (the web's outline).
+            .when(speaking, |d| {
+                let radius = match kind {
+                    Tile::Big => t.radius_lg - px(1.),
+                    Tile::Thumb => t.radius - px(1.),
+                    Tile::Full => px(0.),
+                };
+                let sel = format!("share-speaking-{id}");
+                d.child(
+                    div()
+                        .debug_selector(move || sel)
+                        .absolute()
+                        .inset_0()
+                        .border_1()
+                        .border_color(t.accent)
+                        .rounded(radius),
+                )
+            })
             .children(toolbar)
             .child(
                 div()
@@ -1086,7 +1111,12 @@ impl Vesper {
                                 accent_of(id),
                                 20,
                             ))
-                            .child(name.to_string()),
+                            .child(c::name_bar(
+                                name.to_string(),
+                                speaking,
+                                &format!("{id}-{kind:?}"),
+                                t,
+                            )),
                     )
                     .children(line.map(|l| {
                         chip()

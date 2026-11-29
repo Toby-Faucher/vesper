@@ -23,9 +23,11 @@ use gpui::{
 };
 use vesper_protocol::{Peer, RoomInfo, RoomKind};
 
-use super::c::{Avatar, Badge, Ellipsis, IconButton, MenuItem, mix, panel, popover_frame};
+use super::c::{
+    Avatar, Badge, Ellipsis, IconButton, MenuItem, mix, name_bar, panel, popover_frame, sun_rise,
+};
 use super::icons::icon;
-use super::motion::{self, BUMP, Member, Pose, Roster, Tween};
+use super::motion::{self, BUMP, Member, Pose, Roster, Sun, Tween};
 use super::sign_in::logo;
 use super::theme::{TEXT_SM, TEXT_XS, TextStepExt, tokens};
 use super::{Vesper, theme};
@@ -49,6 +51,8 @@ pub struct Side {
     slide: Option<Tween>,
     /// The glow band's strength: 1 in a call, 0 out of one, fading between.
     glow: Option<Tween>,
+    /// The call connecting on the main pane's foot (motion B, idea 5), and since when.
+    sun: Option<(Sun, Instant)>,
     /// The selected fill's glide: from this row top, since then.
     glide: Option<(Pixels, Instant)>,
     /// Row tops of the last frame, by room id, and the list's top.
@@ -88,6 +92,12 @@ impl Side {
     #[cfg(test)]
     pub fn glow_target(&self) -> Option<f32> {
         self.glow.as_ref().map(Tween::target)
+    }
+
+    /// The call's sunrise phase last drawn: breathing while connecting, rising once on connect.
+    #[cfg(test)]
+    pub fn sun(&self) -> Option<Sun> {
+        self.sun.map(|s| s.0)
     }
 
     /// How much of the sidebar shows now (0 to 1).
@@ -155,6 +165,36 @@ impl Vesper {
         if fade.running(now) {
             window.request_animation_frame();
         }
+        // Motion B, idea 5 (`Sun.svelte`): while you join, or a dropped call comes back, the main pane's band breathes;
+        // when the call is up the sun rises once, then nothing moves while the call runs. Reduced motion: a still band
+        // while connecting and no rise.
+        let c = &self.model.call;
+        let connecting = matches!(c.phase, Phase::Starting | Phase::Joining)
+            || (c.phase == Phase::Idle && c.rejoin.is_some())
+            || c.reconnecting(now);
+        let was = self.side.sun.map(|s| s.0);
+        let next = motion::sun(was, connecting, joined);
+        if next != was {
+            self.side.sun = next.map(|s| (s, now));
+        }
+        let (main_glow, rise) = match self.side.sun {
+            Some((Sun::Breathe, at)) => {
+                if !t.motion.reduced {
+                    window.request_animation_frame();
+                }
+                (motion::breathe(&t.motion, now - at), None)
+            }
+            Some((Sun::Rise, at)) => {
+                let rise = motion::sunrise(&t.motion, at, now);
+                if rise.is_some() {
+                    window.request_animation_frame();
+                } else {
+                    self.side.sun = None;
+                }
+                (glow, rise)
+            }
+            None => (glow, None),
+        };
         // Horizon (3.0): the sidebar and the main pane are inset panels on the canvas, a gutter around and between them.
         // Hidden, the sidebar sits wholly off the left edge and the pane takes its width and gutter.
         let g = f32::from(t.gutter);
@@ -177,7 +217,10 @@ impl Vesper {
                     .w(main_w)
                     .flex()
                     .child(
-                        panel(&t, t.bg_app, glow)
+                        panel(&t, t.bg_app, main_glow)
+                            .when_some(rise, |d, (opacity, drop)| {
+                                d.child(sun_rise(&t, opacity, drop))
+                            })
                             // A row of one, as the pane was before the panels: a column would size the header's
                             // text before it knew its width, and the room name shrank to nothing.
                             .child(div().flex().flex_1().min_h_0().child(main))
@@ -870,7 +913,13 @@ impl Vesper {
                     .child(
                         Avatar::new(p.user_id.clone(), p.name.clone(), accent(&p), 20).speaking(sp),
                     )
-                    .child(div().min_w_0().ellipsis().child(p.name.clone()))
+                    // Motion B, idea 19: the ring stays on the avatar; the name gets the accent bar.
+                    .child(name_bar(
+                        p.name.clone(),
+                        sp,
+                        &format!("{room}-{}", p.user_id),
+                        &t,
+                    ))
                     .when(sp, |d| d.child(speaking_glyph(t.fg_2)))
                     .when_some(state, |d, (name, _)| {
                         d.child(icon(name).text_color(t.danger_fg))

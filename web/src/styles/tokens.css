@@ -78,10 +78,18 @@
   /* exits are shorter and ease in; --dur-calm is every preset under reduced motion; --ease-pop overshoots a little;
      --dur-reveal is the theme switch, a whole window and rare */
   --dur-out: 120ms; --dur-calm: 80ms; --dur-reveal: 400ms;
+  /* The welcome steps slide one at a time over --dur-step (Welcome.svelte); the avatar pops on it too. */
+  --dur-step: 320ms;
   /* the selection pill arriving (glide in motion.ts, theme.rs Motion::ease_glide): a little overshoot, less than --ease-pop */
   --ease-glide: cubic-bezier(0.3, 1.25, 0.5, 1);
   /* the glow band fading in on joining a call and out on leaving (theme.rs Motion::dur_glow, dur_glow_out) */
   --dur-glow: 600ms; --dur-glow-out: 400ms;
+  /* Switches and checks spring (Switch.svelte, app.css): the knob lands over --dur-spring with --ease-pop and stretches
+     over --dur-stretch while held; a check draws in over --dur-3 after --dur-1. */
+  --dur-spring: 320ms; --dur-stretch: 140ms;
+  /* The light that follows the pointer over a filled or outlined button (Button.svelte): warm white on the accent, the
+     glow colour on an outline. */
+  --btn-light: rgb(255 230 170 / 0.28); --btn-light-line: rgb(var(--glow-rgb) / 0.22);
   --ease-in: cubic-bezier(0.4, 0, 1, 1); --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
   /* The call connecting (Shell.svelte): while you join or reconnect the band breathes (--sun-band, its opacity between
      0.45 and 1 over --dur-breathe each way); on connect a soft sun rises once from the foot of the main pane

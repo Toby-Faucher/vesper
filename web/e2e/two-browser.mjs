@@ -354,10 +354,15 @@ try {
   await bob.page.getByRole('button', { name: 'Settings', exact: true }).click();
   await bob.page.getByRole('link', { name: 'Account', exact: true }).click();
   await bob.page.getByRole('link', { name: 'Run the welcome steps again' }).click();
-  await bob.page.getByRole('heading', { name: 'How others see you' }).waitFor();
+  await bob.page.getByRole('heading', { name: 'What should friends call you?' }).waitFor();
   await stillInCall('on the welcome steps');
   await bob.page.getByRole('button', { name: 'Next' }).click();
-  await bob.page.getByText('Step 2 of 3').waitFor();
+  await bob.page.getByText('Step 2 of 4').waitFor();
+  await bob.page.getByRole('button', { name: 'Next' }).click();
+  await bob.page.getByText('Step 3 of 4').waitFor();
+  await bob.page.getByRole('button', { name: 'Say something' }).click(); // reads the call's own stream and leaves it running
+  await bob.page.getByText(/^(Sounds good|We heard very little)/).waitFor({ timeout: 10000 });
+  await stillInCall('after the mic check');
   await bob.page.getByRole('button', { name: 'Next' }).click();
   await bob.page.getByRole('button', { name: 'Open Vesper' }).click();
   await bob.page.waitForURL(/\/r\/\d+$/);

@@ -40,8 +40,8 @@ second line. The tray can still fold to a small pill. Message text is 15/23 px, 
 Settings and Admin use the same shell: a list of sections on the left of the pane and one page of controls. The page
 title is 20 px, a step above its 16 px sections. A list of choices (Colour scheme) is one bordered box with hairlines
 between the rows, not a stack of boxes. An empty room says "No messages yet." at the foot of the list, left aligned with the
-message text, where the first message will land; only a missing room or page centres its empty state. The welcome steps show
-"Step 1 of 3" next to their buttons, not above the heading.
+message text, where the first message will land; only a missing room or page centres its empty state. The welcome steps ask one
+thing at a time (name, colour, a quick mic check, mentions) and show "Step 1 of 4" next to their buttons, not above the heading.
 
 **The tokens rule.** A component uses role names only (`bg-app`, `text-fg-2`, `bg-accent`, `text-danger`). Raw steps and
 hex values live only in [`web/src/styles/tokens.css`](../web/src/styles/tokens.css). Sizes follow the 4 px scale. Text uses six
@@ -145,6 +145,13 @@ is the instant change it has under reduced motion).
 | `row` | 8 px from the left, 160 ms | an unpinned row leaving |
 | `bump` | scale 0.6 with a small overshoot, 160 ms | a reaction coming, going or changing its count; a sidebar unread count |
 
+**The welcome steps** (3.0, `Welcome.svelte`): the four steps sit side by side and slide one width per step
+(`--dur-step`, 320 ms, ease-out); only the shown one takes focus or clicks (the others are `inert`). The avatar and name on
+top show you as friends will and update as you type or pick; the avatar pops on a new colour and the step dots stretch to
+the current one. The mic check reads the real microphone (the call's own stream when you are in one) for 5 s as 14 bars,
+then lets it go and says what it heard. Name and colour are saved together on leaving the colour step. Reduced motion:
+the steps change at once.
+
 Enter eases out (`--ease-out`, `--ease-pop` for `bump`); exit runs the pose backwards in 120 ms, easing in.
 
 **People in the voice list** (`member`, a Svelte transition in `PresenceList.svelte`): a person who joins opens their row
@@ -173,6 +180,12 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   (`morph`: size and corners, `--dur-3` ease-out, content fading in over `--dur-2`); size moves here because the bar floats
   over the pane, so only its own box lays out again. Popovers and menus scale from the middle of their anchor's facing
   edge (`transform-origin`); dialogs stay centred. The desktop's popovers fade only (GPUI has no element scale).
+
+**Buttons, switches and checks** (3.0): a primary, call or secondary button carries a soft light under the pointer while
+hovered (a radial gradient at the pointer, `--btn-light` on a fill, `--btn-light-line` on an outline, whose border also turns
+`--accent-line`); nothing runs at rest, and reduced motion shows none. A switch's knob lands with `--ease-pop` over
+`--dur-spring` (320 ms) and stretches toward its way while held (`--dur-stretch`). A checkbox fills with the accent and its
+check draws in from the left (`--dur-3` after `--dur-1`); it shrinks a little while pressed.
 
 **The room list's spotlight** (`spotlight`, in `motion-late.ts`): a soft warm light (140 px, `--spot-fill`) follows the pointer
 over the room list, and the rows near it catch it on their edge (a 1 px ring, `--spot-line`). It is a fixed background,
@@ -244,6 +257,29 @@ badge, status line, empty state. Dialogs are native `<dialog>` with `showModal()
 `place()` in `web/src/lib/ui/place.ts`. The CSS tooltip (`data-tip`) goes through `place()` too
 (`web/src/lib/ui/tip.ts`), so it flips or shifts to stay on screen. Per-user colour is an avatar slot from `web/src/lib/ui/avatar.ts`. An avatar shows the person's picture when they set one (Settings > Account), else their initials on the slot colour; the speaking ring (in the accent colour, not the slot colour) and the mute glyph draw the same around either. Icons are Lucide paths in
 `web/src/lib/ui/icons.ts`; the screen share ones are in `web/src/lib/share/icons.ts`, in the lazy call chunk. `/_gallery?primitives` shows each one in its states.
+
+**3.0 motion B on the desktop** (GPUI draws no radial gradient, mask or element scale, so some of it is drawn another way;
+the tokens are mirrored in `desktop/src/ui/theme.rs`):
+
+- **Connecting** (`sidebar.rs`): the main pane's glow band breathes while you join, wait to rejoin or reconnect, and on
+  connect a sun rises once (`c::sun_rise`: two linear gradients, the full pane high, instead of the web's radial one).
+- **Mute and deafen** (`call.rs`): the icon stays and a slash draws over it, a box over the icon that grows from its top
+  left in `--dur-slash`. Talking while muted shakes the mic once and shows "You're muted" over it instead of in the status
+  line. Deafen draws only its own slash.
+- **Speaking marks**: the ring stays on the avatars in the sidebar and the tray. A speaker's name in the sidebar and on a
+  share tile gets the 2 px accent bar (`c::name_bar`), and the tile an accent edge. All instant.
+- **Soundboard pads** (`board.rs`): a 4 px press with the floor shadow going from 5 to 1 px, the LED, and the bar that
+  fills once over the clip's length.
+- **Buttons, switches, checks** (`c.rs`): a hovered primary or secondary button gets an amber shadow (the web's pointer
+  light is a radial gradient). The switch knob springs and stretches while held. The member picker's check draws in
+  from the left; it does not shrink while pressed.
+- **The face** (`face.rs`): on the empty room and on a search with no results. It turns toward the pointer with the web's
+  sphere and spring math, drawn from rounded quads and a stroked path; the shading is a linear gradient (GPUI has no
+  radial one). Frames are drawn only while it moves. Its blink is two frames, and a timer wakes the window only at each
+  change. In a call it holds still; under reduced motion it turns at once and does not blink.
+
+Reduced motion on the desktop follows `Motion::reduced` the same way as the web: a still band and no rise, no shake, no
+pad bar, no blink, and everything else at once.
 
 ## Checked
 
