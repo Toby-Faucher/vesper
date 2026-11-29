@@ -143,6 +143,10 @@ pub struct Tl {
     /// whether the whole pill came (else only its count changed).
     reacts: HashMap<i64, Vec<(String, usize)>>,
     bumps: HashMap<(i64, String), (Instant, bool)>,
+    /// The composer box's bounds as last drawn, and where across it (0 to 1) the last press fell: the focus line grows
+    /// from there.
+    composer_box: Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    focus_ox: f32,
     /// The New row: its room and the read marker when the room opened, and when the room was read since.
     read_at: Option<(i64, i64)>,
     read_done: Option<Instant>,
@@ -2154,6 +2158,36 @@ impl Vesper {
         } else {
             mix(t.line.into(), t.line_strong.into(), h)
         };
+        // The focus line (`.box::after` in Composer.svelte): a 2 px accent line along the foot that grows out from where
+        // you pressed, `--dur-3` ease-out; at once under reduced motion.
+        let grown = motion::follow(
+            "composer-focus-line",
+            if focused { 1. } else { 0. },
+            t.motion.or(t.motion.dur_3, Duration::ZERO),
+            window,
+            cx,
+        );
+        let ox = self.tl.focus_ox;
+        let line = (grown > 0.).then(|| {
+            div()
+                .absolute()
+                .left(px(12.))
+                .right(px(12.))
+                .bottom(px(-1.))
+                .h(px(2.))
+                .child(
+                    div()
+                        .debug_selector(|| "composer-focus-line".into())
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(gpui::relative(ox * (1. - grown)))
+                        .w(gpui::relative(grown))
+                        .rounded(px(2.))
+                        .bg(t.accent),
+                )
+        });
+        let bounds = self.tl.composer_box.clone();
         let slot = self.composer_slot(over, &t, now, cx);
         let reply = self.reply_bar(&t, window, cx);
         let away = self.away_line(room, &t);
@@ -2213,12 +2247,29 @@ impl Vesper {
         div().flex_none().px(px(16.)).pb(px(16.)).child(slot).child(
             div()
                 .id("composer-box")
+                .debug_selector(|| "composer-box".into())
                 .relative()
                 .border_1()
                 .border_color(border)
                 .rounded(t.radius_lg)
                 .bg(t.bg_element)
                 .on_hover(on_hover)
+                .child(
+                    gpui::canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, e: &gpui::MouseDownEvent, _, _| {
+                        let b = this.tl.composer_box.get();
+                        if b.size.width > px(0.) {
+                            this.tl.focus_ox =
+                                ((e.position.x - b.origin.x) / b.size.width).clamp(0., 1.);
+                        }
+                    }),
+                )
+                .children(line)
                 .children(reply)
                 .children(away)
                 .children(tray)

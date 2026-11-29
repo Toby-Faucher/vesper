@@ -45,3 +45,47 @@ export function member(el: Element, axis: 'x' | 'y' | undefined, { direction }: 
   }
   return { duration };
 }
+
+// The room list's spotlight: a soft warm light under the pointer, and the nearby rows' edges catching it (CSS in
+// Sidebar.svelte). {@attach spotlight} on the list. Each pointer move (at most one per frame) sets --spot-x and --spot-y,
+// the pointer in the viewport (the light is a fixed background), and data-spot while it is over the list. Off while you
+// are in a call (data-call on <html>: a repaint per move is not worth it there), under reduced motion and for touch.
+export function spotlight(node: HTMLElement): () => void {
+  let frame = 0;
+  let at = { x: 0, y: 0 };
+  const off = () => {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    delete node.dataset.spot;
+  };
+  const move = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' || 'call' in document.documentElement.dataset || matchMedia('(prefers-reduced-motion: reduce)').matches) return off();
+    at = { x: e.clientX, y: e.clientY };
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      node.style.setProperty('--spot-x', `${at.x}px`);
+      node.style.setProperty('--spot-y', `${at.y}px`);
+      node.dataset.spot = '';
+    });
+  };
+  node.addEventListener('pointermove', move);
+  node.addEventListener('pointerleave', off);
+  return () => {
+    off();
+    node.removeEventListener('pointermove', move);
+    node.removeEventListener('pointerleave', off);
+  };
+}
+
+// The focus line (app.css, Composer.svelte): a 2 px accent line along the foot of a text field grows out from where you
+// clicked. A press on a text field (`input.control`, `textarea.control`, or anything marked data-focus-line) sets --ox,
+// the press's place across it in percent; the CSS grows the line from there. Keyboard focus keeps the last value, or 0%,
+// so it grows from the start, where the caret is. Watched from when this chunk loads (right after the first load): until
+// then a line grows from the start.
+export const watchFocusLine = (doc: Document): void =>
+  doc.addEventListener('pointerdown', (e) => {
+    const t = (e.target as Element).closest?.<HTMLElement>('input.control,textarea.control,[data-focus-line]');
+    const r = t?.getBoundingClientRect();
+    if (r) t!.style.setProperty('--ox', `${((e.clientX - r.left) / r.width) * 100}%`);
+  }, true);
+if (typeof document !== 'undefined') watchFocusLine(document);

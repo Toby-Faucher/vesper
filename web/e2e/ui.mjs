@@ -372,6 +372,24 @@ try {
   assert.equal(await roomLink(a, 'hangout').evaluate((e) => !!e.parentElement.querySelector(':scope > .mark')), true, 'the selected room has no marker');
   console.log('selection pill: ok');
 
+  // The room list's spotlight: a light under the pointer out of a call (off in a call: checked on bob's page below).
+  const roomsNav = a.getByRole('navigation', { name: 'Rooms' });
+  const navBox = await roomsNav.boundingBox();
+  await a.mouse.move(navBox.x + 60, navBox.y + 60, { steps: 4 });
+  await a.waitForFunction(() => /radial-gradient/.test(getComputedStyle(document.querySelector('nav[aria-label="Rooms"]')).backgroundImage));
+  await a.mouse.move(5, 5);
+  console.log('room list spotlight: ok');
+
+  // The focus line: a click three quarters along the composer grows its line from there.
+  await openRoom(a, 'general');
+  const cbox = await a.locator('[data-composer]').boundingBox();
+  await a.mouse.click(cbox.x + cbox.width * 0.75, cbox.y + cbox.height - 14);
+  await a.waitForFunction(() => getComputedStyle(document.querySelector('[data-composer]'), '::after').transform === 'matrix(1, 0, 0, 1, 0, 0)');
+  const ox = await a.evaluate(() => parseFloat(document.querySelector('[data-composer]').style.getPropertyValue('--ox')));
+  assert.ok(Math.abs(ox - 75) < 2, `the focus line grows from ${ox}%, not where the click was`);
+  await a.locator('main').focus();
+  console.log('focus line from the click: ok');
+
   // Layout shift on bob's page, from after his join: opening a room, a message arriving, an image loading, hovering the
   // messages and the typing line. Every shift counts, also those right after his click (CLS drops those, but a room open
   // is a click and the brief measures it).
@@ -384,6 +402,12 @@ try {
   await b.getByRole('button', { name: 'Leave' }).waitFor();
   await opens;
   console.log('a voice row opens: ok');
+  const bNav = await b.getByRole('navigation', { name: 'Rooms' }).boundingBox();
+  await b.mouse.move(bNav.x + 60, bNav.y + 60, { steps: 4 });
+  await sleep(100);
+  assert.equal(await b.evaluate(() => getComputedStyle(document.querySelector('nav[aria-label="Rooms"]')).backgroundImage), 'none', 'the spotlight is on in a call');
+  await b.mouse.move(5, 5);
+  console.log('no spotlight in a call: ok');
   // The sleeps in this block are the windows the layout shifts are counted over; no event ends them.
   await sleep(500);
   await b.evaluate(() => {
@@ -486,13 +510,14 @@ try {
         if (!e || e === document.body) return null;
         const cs = getComputedStyle(e);
         const name = (e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || '').trim().split('\n')[0];
-        // A ring is an outline, or (the composer) a parent's border in the focus colour.
+        // A ring is an outline, or a border in the focus colour: a text field's own (with the focus line) or (the
+        // composer) a parent's.
         const probe = document.body.appendChild(document.createElement('i'));
         probe.style.color = 'var(--focus)';
         const focus = getComputedStyle(probe).color;
         probe.remove();
         const parents = [e.parentElement, e.parentElement?.parentElement, e.parentElement?.parentElement?.parentElement].filter(Boolean); // the composer's box is three up
-        return { name, ring: (cs.outlineStyle !== 'none' && cs.outlineWidth !== '0px') || parents.some((p) => getComputedStyle(p).borderTopColor === focus) };
+        return { name, ring: (cs.outlineStyle !== 'none' && cs.outlineWidth !== '0px') || [e, ...parents].some((p) => getComputedStyle(p).borderTopColor === focus) };
       });
       if (!at) continue;
       assert.ok(at.ring, `no focus outline on ${JSON.stringify(at.name)}`);
