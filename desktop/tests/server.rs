@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::assert_matches;
 use std::sync::Arc;
 
 use common::{Client, PASSWORD, Server, two};
@@ -218,7 +219,7 @@ async fn scrolling_up_loads_an_older_page() {
     assert_eq!(log.messages.last().unwrap().body, "seed 69");
 
     let cmds = c.model.scrolled(true, false);
-    assert!(matches!(cmds.as_slice(), [Cmd::LoadOlder { .. }]));
+    assert_matches!(cmds.as_slice(), [Cmd::LoadOlder { .. }]);
     c.run(cmds);
     c.until("the older page", |m| !m.loading_older).await;
     let log = c.model.log().unwrap();

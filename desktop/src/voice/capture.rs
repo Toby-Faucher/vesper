@@ -690,6 +690,7 @@ mod windows {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     /// Needs a real X server (`DISPLAY`, no `WAYLAND_DISPLAY`), run by hand. Xwayland lists its screens, but its root
     /// window has no picture (`GetImage` fails with BadMatch), so the capture fails there.
@@ -699,7 +700,7 @@ mod tests {
         let list = sources();
         eprintln!("{list:?}");
         let first = list.first().expect("a screen").source;
-        assert!(matches!(first, Source::Monitor(_)), "screens come first");
+        assert_matches!(first, Source::Monitor(_), "screens come first");
         let mut screen = open(30, Some(first)).unwrap();
         let shot = screen.next().unwrap().expect("a picture");
         assert!(shot.width > 0 && shot.data.len() >= shot.stride * shot.height as usize);

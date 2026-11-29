@@ -3,6 +3,7 @@
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::Root;
 use serde_json::json;
+use std::assert_matches;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use vesper_protocol::{ForceMute, Me, MessagePage, ServerMsg};
 
@@ -93,7 +94,7 @@ fn signed_in(view: &Entity<Vesper>, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn the_sign_in_view_sends_a_login(cx: &mut TestAppContext) {
     let (view, cx, mut rx) = open(cx);
-    assert!(matches!(drain(&mut rx).as_slice(), [Cmd::Restore]));
+    assert_matches!(drain(&mut rx).as_slice(), [Cmd::Restore]);
     apply(
         &view,
         cx,
@@ -120,9 +121,9 @@ fn the_sign_in_view_sends_a_login(cx: &mut TestAppContext) {
     cx.simulate_click(button.center(), Modifiers::none());
     cx.run_until_parked();
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(cmds.as_slice(), [Cmd::Login { server, username, password }]
-            if server == "https://v.example" && username == "ann" && &**password == "test-password-1"),
+    assert_matches!(
+        cmds.as_slice(), [Cmd::Login { server, username, password }]
+            if server == "https://v.example" && username == "ann" && &**password == "test-password-1",
         "{cmds:?}"
     );
     view.read_with(cx, |v, cx| {
@@ -171,9 +172,9 @@ fn an_invite_link_turns_sign_in_into_create_your_account(cx: &mut TestAppContext
     drain(&mut rx);
     click(cx, "sign-in-button");
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(cmds.as_slice(), [Cmd::Signup { invite, display_name, .. }]
-            if **invite == code && display_name == "Ann"),
+    assert_matches!(
+        cmds.as_slice(), [Cmd::Signup { invite, display_name, .. }]
+            if **invite == code && display_name == "Ann",
         "{cmds:?}"
     );
 }
@@ -208,7 +209,7 @@ fn an_update_shows_a_quiet_bar_once_downloaded_and_installs_on_the_click(cx: &mu
     assert!(cx.debug_bounds("update-banner").is_some());
     drain(&mut rx);
     click(cx, "update-restart");
-    assert!(matches!(drain(&mut rx).as_slice(), [Cmd::InstallUpdate(_)]));
+    assert_matches!(drain(&mut rx).as_slice(), [Cmd::InstallUpdate(_)]);
 }
 
 #[gpui::test]
@@ -264,9 +265,9 @@ fn the_room_view_shows_rooms_and_messages_and_sends(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(cmds.as_slice(), [Cmd::Signal(ClientMsg::Typing { room_id: 1 }), Cmd::Send { room: 1, body, .. }]
-            if body == "hello\nworld"),
+    assert_matches!(
+        cmds.as_slice(), [Cmd::Signal(ClientMsg::Typing { room_id: 1 }), Cmd::Send { room: 1, body, .. }]
+            if body == "hello\nworld",
         "{cmds:?}"
     );
     view.read_with(cx, |v, cx| assert_eq!(v.composer.read(cx).value(), ""));
@@ -333,11 +334,9 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
 
     click(cx, "join-voice");
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(
-            cmds.as_slice(),
-            [Cmd::Voice(VoiceCmd::Start { call: 1, .. })]
-        ),
+    assert_matches!(
+        cmds.as_slice(),
+        [Cmd::Voice(VoiceCmd::Start { call: 1, .. })],
         "{cmds:?}"
     );
     apply(
@@ -348,10 +347,10 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
             ev: VoiceEvent::Offer("offer".into()),
         },
     );
-    assert!(matches!(
+    assert_matches!(
         drain(&mut rx).as_slice(),
         [Cmd::Signal(ClientMsg::Join { room_id: 1, .. })]
-    ));
+    );
     // Bob is already in voice in the room shown.
     let bob = serde_json::from_value(
         json!({ "user_id": "b", "name": "Bob", "room_id": 1, "muted": false,
@@ -445,18 +444,16 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
 
     click(cx, "call-mute");
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(
-            cmds.as_slice(),
-            [
-                Cmd::Voice(VoiceCmd::Muted(true)),
-                Cmd::Voice(VoiceCmd::Listen(true)),
-                Cmd::Signal(ClientMsg::SetVoiceState {
-                    muted: true,
-                    deafened: false
-                })
-            ]
-        ),
+    assert_matches!(
+        cmds.as_slice(),
+        [
+            Cmd::Voice(VoiceCmd::Muted(true)),
+            Cmd::Voice(VoiceCmd::Listen(true)),
+            Cmd::Signal(ClientMsg::SetVoiceState {
+                muted: true,
+                deafened: false
+            })
+        ],
         "{cmds:?}"
     );
     // Talking while muted: "You are muted" in the status line, once the lost device is back.
@@ -470,18 +467,16 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(v.model.call.muted_speech));
     click(cx, "call-deafen");
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(
-            cmds.as_slice(),
-            [
-                Cmd::Voice(VoiceCmd::Deafened(true)),
-                Cmd::Voice(VoiceCmd::Listen(false)),
-                Cmd::Signal(ClientMsg::SetVoiceState {
-                    muted: true,
-                    deafened: true
-                })
-            ]
-        ),
+    assert_matches!(
+        cmds.as_slice(),
+        [
+            Cmd::Voice(VoiceCmd::Deafened(true)),
+            Cmd::Voice(VoiceCmd::Listen(false)),
+            Cmd::Signal(ClientMsg::SetVoiceState {
+                muted: true,
+                deafened: true
+            })
+        ],
         "{cmds:?}"
     );
     view.read_with(cx, |v, _| {
@@ -504,11 +499,9 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
 
     click(cx, "call-leave");
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(
-            cmds.as_slice(),
-            [Cmd::Signal(ClientMsg::Leave), Cmd::Voice(VoiceCmd::Stop)]
-        ),
+    assert_matches!(
+        cmds.as_slice(),
+        [Cmd::Signal(ClientMsg::Leave), Cmd::Voice(VoiceCmd::Stop)],
         "{cmds:?}"
     );
     // GPUI 0.2.2 never forgets a debug selector once drawn, so the bar's going is checked on the model.
@@ -872,12 +865,11 @@ fn the_settings_view_changes_the_settings(cx: &mut TestAppContext) {
     drain(&mut rx);
     click(cx, "join-voice");
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(
+    assert_matches!(
+
             cmds.as_slice(),
             [Cmd::Voice(VoiceCmd::Start { setup, .. }), Cmd::Voice(VoiceCmd::Muted(true))]
-                if setup.denoise == Denoise::Gate && setup.input.as_deref() == Some("USB mic")
-        ),
+                if setup.denoise == Denoise::Gate && setup.input.as_deref() == Some("USB mic"),
         "{cmds:?}"
     );
     assert_eq!(
@@ -887,10 +879,10 @@ fn the_settings_view_changes_the_settings(cx: &mut TestAppContext) {
     );
     view.update(cx, |v, cx| v.act(|m| m.set_ptt(true), cx));
     cx.run_until_parked();
-    assert!(matches!(
+    assert_matches!(
         drain(&mut rx).as_slice(),
         [Cmd::Voice(VoiceCmd::Muted(false))]
-    ));
+    );
 }
 
 /// Push to talk ignores a press while typing: the key thread hears when a text input gains and loses focus.
@@ -1027,21 +1019,21 @@ fn markdown_reactions_links_and_files(cx: &mut TestAppContext) {
 
     // My reaction comes off on a click.
     click(cx, "reaction-20-0");
-    assert!(
-        matches!(drain(&mut rx).as_slice(), [Cmd::React { id: 20, on: false, emoji }] if emoji == "\u{1f44d}")
+    assert_matches!(
+        drain(&mut rx).as_slice(), [Cmd::React { id: 20, on: false, emoji }] if emoji == "\u{1f44d}"
     );
     // The picker adds another.
     click(cx, "react-21");
     assert!(cx.debug_bounds("picker-21").is_some());
     click(cx, "pick-21-1");
-    assert!(matches!(
+    assert_matches!(
         drain(&mut rx).as_slice(),
         [Cmd::React {
             id: 21,
             on: true,
             ..
         }]
-    ));
+    );
     view.read_with(cx, |v, _| assert_eq!(v.model.picking, None));
 
     // A link opens in the browser.
@@ -1059,18 +1051,15 @@ fn markdown_reactions_links_and_files(cx: &mut TestAppContext) {
     let to = std::env::temp_dir().join("vesper-test-notes.txt");
     cx.simulate_new_path_selection(|_| Some(to.clone()));
     cx.run_until_parked();
-    assert!(
-        matches!(drain(&mut rx).as_slice(), [Cmd::Download { to: t, open: false, .. }] if *t == to)
+    assert_matches!(
+        drain(&mut rx).as_slice(), [Cmd::Download { to: t, open: false, .. }] if *t == to
     );
 
     // A pin, then the pins panel.
     click(cx, "pin-21");
-    assert!(matches!(
-        drain(&mut rx).as_slice(),
-        [Cmd::Pin { id: 21, on: true }]
-    ));
+    assert_matches!(drain(&mut rx).as_slice(), [Cmd::Pin { id: 21, on: true }]);
     click(cx, "pins-button");
-    assert!(matches!(drain(&mut rx).as_slice(), [Cmd::LoadPins(1)]));
+    assert_matches!(drain(&mut rx).as_slice(), [Cmd::LoadPins(1)]);
     let pinned: vesper_protocol::Message =
         serde_json::from_value(msg(21, "b", "https://a.test/x")).unwrap();
     apply(
@@ -1189,8 +1178,8 @@ fn the_upload_tray_shows_progress_cancels_and_sends(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(cmds.as_slice(), [Cmd::Upload { key: 1, path, .. }, Cmd::Upload { key: 2, .. }] if *path == a),
+    assert_matches!(
+        cmds.as_slice(), [Cmd::Upload { key: 1, path, .. }, Cmd::Upload { key: 2, .. }] if *path == a,
         "the folder is left out: {cmds:?}"
     );
     for s in ["upload-tray", "upload-1", "upload-2", "upload-remove-1"] {
@@ -1208,7 +1197,7 @@ fn the_upload_tray_shows_progress_cancels_and_sends(cx: &mut TestAppContext) {
 
     // Cancel stops the running upload and the row goes.
     click(cx, "upload-remove-2");
-    assert!(matches!(drain(&mut rx).as_slice(), [Cmd::CancelUpload(2)]));
+    assert_matches!(drain(&mut rx).as_slice(), [Cmd::CancelUpload(2)]);
     view.read_with(cx, |v, _| assert_eq!(v.model.tray.items.len(), 1));
 
     // Sending waits for the file, then takes it.
@@ -1229,8 +1218,8 @@ fn the_upload_tray_shows_progress_cancels_and_sends(cx: &mut TestAppContext) {
     drain(&mut rx);
     cx.simulate_keystrokes("enter");
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(cmds.as_slice(), [Cmd::Send { body, attachments, .. }] if body.is_empty() && attachments.len() == 1),
+    assert_matches!(
+        cmds.as_slice(), [Cmd::Send { body, attachments, .. }] if body.is_empty() && attachments.len() == 1,
         "{cmds:?}"
     );
 }
@@ -1252,8 +1241,8 @@ fn edit_reply_delete_mentions_and_typing(cx: &mut TestAppContext) {
     cx.simulate_input(" again");
     cx.simulate_keystrokes("enter");
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(cmds.as_slice(), [Cmd::Edit { id: 11, body }] if body == "mine again"),
+    assert_matches!(
+        cmds.as_slice(), [Cmd::Edit { id: 11, body }] if body == "mine again",
         "{cmds:?}"
     );
     let mut edited = msg(11, "a", "mine again");
@@ -1278,7 +1267,7 @@ fn edit_reply_delete_mentions_and_typing(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("confirm-11").is_some());
     assert!(drain(&mut rx).is_empty());
     click(cx, "confirm-delete");
-    assert!(matches!(drain(&mut rx).as_slice(), [Cmd::Delete(11)]));
+    assert_matches!(drain(&mut rx).as_slice(), [Cmd::Delete(11)]);
     assert!(
         cx.debug_bounds("delete-10").is_none(),
         "not someone else's, for a member"
@@ -1297,8 +1286,8 @@ fn edit_reply_delete_mentions_and_typing(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(v.mention.is_none()));
     drain(&mut rx);
     cx.simulate_keystrokes("enter");
-    assert!(
-        matches!(drain(&mut rx).as_slice(), [Cmd::Send { body, reply_to: Some(10), .. }] if body == "hi @bob")
+    assert_matches!(
+        drain(&mut rx).as_slice(), [Cmd::Send { body, reply_to: Some(10), .. }] if body == "hi @bob"
     );
 
     // Someone typing shows under the list.
@@ -1333,8 +1322,8 @@ fn the_person_card_opens_from_the_sidebar_and_moderates(cx: &mut TestAppContext)
     );
     click(cx, "person-mute-15m");
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(cmds.as_slice(), [Cmd::Moderate { user_id, action: "force-mute", mute: Some(ForceMute { muted: true, seconds: Some(900) }) }] if user_id == "b"),
+    assert_matches!(
+        cmds.as_slice(), [Cmd::Moderate { user_id, action: "force-mute", mute: Some(ForceMute { muted: true, seconds: Some(900) }) }] if user_id == "b",
         "{cmds:?}"
     );
     apply(&view, cx, Event::Moderated(Err("Not allowed.".into())));
@@ -1343,15 +1332,13 @@ fn the_person_card_opens_from_the_sidebar_and_moderates(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("person-confirm").is_some());
     click(cx, "person-confirm-disconnect");
     let cmds = drain(&mut rx);
-    assert!(
-        matches!(
-            cmds.as_slice(),
-            [Cmd::Moderate {
-                action: "disconnect",
-                mute: None,
-                ..
-            }]
-        ),
+    assert_matches!(
+        cmds.as_slice(),
+        [Cmd::Moderate {
+            action: "disconnect",
+            mute: None,
+            ..
+        }],
         "{cmds:?}"
     );
 
@@ -1359,7 +1346,7 @@ fn the_person_card_opens_from_the_sidebar_and_moderates(cx: &mut TestAppContext)
     // Message opens the DM the server answers with.
     click(cx, "person-2-b");
     click(cx, "person-message");
-    assert!(matches!(drain(&mut rx).as_slice(), [Cmd::OpenDm(u)] if u == "b"));
+    assert_matches!(drain(&mut rx).as_slice(), [Cmd::OpenDm(u)] if u == "b");
     let dm = serde_json::from_value(json!({ "kind": "dm", "id": 3, "name": "x", "position": 3,
         "restricted": false, "members": ["a", "b"], "archived": false }))
     .unwrap();
@@ -1401,10 +1388,10 @@ fn a_ring_is_accepted_or_declined(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("ring-prompt").is_some());
     drain(&mut rx);
     click(cx, "ring-decline");
-    assert!(matches!(
+    assert_matches!(
         drain(&mut rx).as_slice(),
         [Cmd::Signal(ClientMsg::DeclineRing { room_id: 3 })]
-    ));
+    );
     apply(&view, cx, Event::Server(Box::new(ring(3))));
     click(cx, "ring-accept");
     let cmds = drain(&mut rx);
@@ -1434,7 +1421,7 @@ fn the_connection_banner_retries_now(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("connection-banner").is_some());
     click(cx, "retry-now");
-    assert!(matches!(drain(&mut rx).as_slice(), [Cmd::RetryNow]));
+    assert_matches!(drain(&mut rx).as_slice(), [Cmd::RetryNow]);
 }
 
 // Idle means no redraws: nothing the user can see moves, so no view or input asks to be drawn again. A caret blink
@@ -1515,7 +1502,7 @@ fn a_dialog_takes_enter_and_blocks_clicks(cx: &mut TestAppContext) {
     drain(&mut rx);
     cx.simulate_keystrokes("enter");
     let cmds = drain(&mut rx);
-    assert!(matches!(cmds.as_slice(), [Cmd::Delete(11)]), "{cmds:?}");
+    assert_matches!(cmds.as_slice(), [Cmd::Delete(11)], "{cmds:?}");
     assert_eq!(composer_text(&view, cx), "half typed");
     view.read_with(cx, |v, _| assert_eq!(v.model.confirm_delete, None));
     // The focus is back in the composer.
@@ -1560,10 +1547,10 @@ fn escape_closes_dialogs_cards_menus_and_declines_a_ring(cx: &mut TestAppContext
 
     drain(&mut rx);
     cx.simulate_keystrokes("escape");
-    assert!(matches!(
+    assert_matches!(
         drain(&mut rx).as_slice(),
         [Cmd::Signal(ClientMsg::DeclineRing { room_id: 3 })]
-    ));
+    );
 }
 
 /// Joins room 1's call with Bob sharing, watches him and takes a picture.
@@ -1900,9 +1887,9 @@ fn a_new_invite_link_shows_once(cx: &mut TestAppContext) {
     drain(&mut rx);
     click(cx, "invite-create");
     let sent = drain(&mut rx);
-    assert!(
-        matches!(sent.as_slice(), [Cmd::Http { path, body: Some(b), .. }]
-            if path == "/api/invites" && b.0 == json!({ "role": "member", "max_uses": 1, "expires_hours": 168 })),
+    assert_matches!(
+        sent.as_slice(), [Cmd::Http { path, body: Some(b), .. }]
+            if path == "/api/invites" && b.0 == json!({ "role": "member", "max_uses": 1, "expires_hours": 168 }),
         "{sent:?}"
     );
     let info = json!({ "id": 9, "role": "member", "uses": 0, "max_uses": 1, "expires_at": 4_000_000_000_000_i64,
@@ -1940,9 +1927,9 @@ fn the_account_form_starts_from_the_profile(cx: &mut TestAppContext) {
     click(cx, "swatch-3");
     click(cx, "account-save");
     let sent = drain(&mut rx);
-    assert!(
-        matches!(sent.as_slice(), [Cmd::Http { path, body: Some(b), .. }]
-            if path == "/api/me" && b.0 == json!({ "accent": "#99b860" })),
+    assert_matches!(
+        sent.as_slice(), [Cmd::Http { path, body: Some(b), .. }]
+            if path == "/api/me" && b.0 == json!({ "accent": "#99b860" }),
         "{sent:?}"
     );
 }
@@ -2390,10 +2377,7 @@ fn the_meter_and_the_mic_test(cx: &mut TestAppContext) {
     drain(&mut rx);
     click(cx, "settings-mic-test");
     let sent = drain(&mut rx);
-    assert!(
-        matches!(sent.as_slice(), [Cmd::MicTest(Some(_))]),
-        "{sent:?}"
-    );
+    assert_matches!(sent.as_slice(), [Cmd::MicTest(Some(_))], "{sent:?}");
     apply(&view, cx, Event::MicTest(VoiceEvent::Level(-25.0)));
     let track = cx.debug_bounds("settings-meter").unwrap();
     let bar = cx.debug_bounds("settings-meter-bar").unwrap();
@@ -2412,8 +2396,9 @@ fn the_meter_and_the_mic_test(cx: &mut TestAppContext) {
         assert!(!v.model.mic.testing && !v.model.mic.open);
     });
     let sent = drain(&mut rx);
-    assert!(
-        matches!(sent.as_slice(), [Cmd::MicTest(None)]),
+    assert_matches!(
+        sent.as_slice(),
+        [Cmd::MicTest(None)],
         "closing the page stops the test: {sent:?}"
     );
 }
@@ -2481,22 +2466,22 @@ fn the_call_bar_shares_my_screen(cx: &mut TestAppContext) {
         "nothing before the screen is open"
     );
     apply(&view, cx, voice(VoiceEvent::ShareOpen));
-    assert!(matches!(
+    assert_matches!(
         drain(&mut rx).as_slice(),
         [Cmd::Signal(ClientMsg::ShareStart {
             fps: 30,
             bitrate_kbps: 4_000
         })]
-    ));
+    );
     assert!(cx.debug_bounds("share-card").is_some());
     click(cx, "share-stop");
-    assert!(matches!(
+    assert_matches!(
         drain(&mut rx).as_slice(),
         [
             Cmd::Signal(ClientMsg::ShareStop),
             Cmd::Voice(VoiceCmd::Share(None))
         ]
-    ));
+    );
     view.read_with(cx, |v, _| assert!(v.model.call.mine.is_none()));
 }
 
@@ -3065,9 +3050,9 @@ fn admin_emoji_lists_and_deletes(cx: &mut TestAppContext) {
     assert!(drain(&mut rx).is_empty(), "asks first");
     click(cx, "ask-confirm");
     let sent = drain(&mut rx);
-    assert!(
-        matches!(sent.as_slice(), [Cmd::Http { tag, method, path, .. }]
-            if tag == "admin:emoji-delete:sambruh" && *method == reqwest::Method::DELETE && path == "/api/emoji/sambruh"),
+    assert_matches!(
+        sent.as_slice(), [Cmd::Http { tag, method, path, .. }]
+            if tag == "admin:emoji-delete:sambruh" && *method == reqwest::Method::DELETE && path == "/api/emoji/sambruh",
         "{sent:?}"
     );
     apply(
@@ -3128,16 +3113,16 @@ fn the_board_plays_a_clip_from_the_call_tray(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("board").is_some(), "the board opens");
     assert!(cx.debug_bounds("board-add").is_some(), "members may add");
     click(cx, "clip-7");
-    assert!(matches!(
+    assert_matches!(
         drain(&mut rx).as_slice(),
         [Cmd::Signal(ClientMsg::PlaySound { sound_id: 7 })]
-    ));
+    );
     view.read_with(cx, |v, _| assert!(v.model.sounds.to_play.is_empty()));
     cx.simulate_keystrokes("alt-1");
-    assert!(matches!(
+    assert_matches!(
         drain(&mut rx).as_slice(),
         [Cmd::Signal(ClientMsg::PlaySound { sound_id: 7 })]
-    ));
+    );
 }
 
 /// A poll (feature `polls`) is a card: its options are rows, a click votes; the composer's poll button opens New poll,

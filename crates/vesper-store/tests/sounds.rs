@@ -1,3 +1,4 @@
+use std::assert_matches;
 use tempfile::TempDir;
 use vesper_protocol::{Role, SOUND_MAX_COUNT};
 use vesper_store::{Conflict, NewAccount, NewSound, Store, StoreError};
@@ -37,10 +38,10 @@ async fn add_list_rename_delete() {
         ("bruh", 1200, id.as_str())
     );
     let b = s.add_sound(clip("nice", &id), 2).await.unwrap();
-    assert!(matches!(
+    assert_matches!(
         s.add_sound(clip("BRUH", &id), 3).await,
         Err(StoreError::Conflict(Conflict::SoundNameTaken))
-    ));
+    );
     assert_eq!(
         s.sounds()
             .await
@@ -50,10 +51,10 @@ async fn add_list_rename_delete() {
             .collect::<Vec<_>>(),
         [a.id, b.id]
     );
-    assert!(matches!(
+    assert_matches!(
         s.rename_sound(b.id, "Bruh").await,
         Err(StoreError::Conflict(Conflict::SoundNameTaken))
-    ));
+    );
     assert_eq!(s.rename_sound(b.id, "gg").await.unwrap().name, "gg");
     let (audio, v) = s.sound_audio(a.id).await.unwrap();
     assert_eq!(
@@ -61,19 +62,10 @@ async fn add_list_rename_delete() {
         (&b"OggS-test"[..], "0123456789abcdef")
     );
     s.delete_sound(a.id).await.unwrap();
-    assert!(matches!(
-        s.delete_sound(a.id).await,
-        Err(StoreError::NotFound)
-    ));
-    assert!(matches!(s.sound(a.id).await, Err(StoreError::NotFound)));
-    assert!(matches!(
-        s.sound_audio(a.id).await,
-        Err(StoreError::NotFound)
-    ));
-    assert!(matches!(
-        s.rename_sound(a.id, "x").await,
-        Err(StoreError::NotFound)
-    ));
+    assert_matches!(s.delete_sound(a.id).await, Err(StoreError::NotFound));
+    assert_matches!(s.sound(a.id).await, Err(StoreError::NotFound));
+    assert_matches!(s.sound_audio(a.id).await, Err(StoreError::NotFound));
+    assert_matches!(s.rename_sound(a.id, "x").await, Err(StoreError::NotFound));
 }
 
 #[tokio::test]
@@ -84,8 +76,8 @@ async fn the_board_has_a_cap() {
             .await
             .unwrap();
     }
-    assert!(matches!(
+    assert_matches!(
         s.add_sound(clip("one more", &id), 1).await,
         Err(StoreError::Conflict(Conflict::TooManySounds))
-    ));
+    );
 }

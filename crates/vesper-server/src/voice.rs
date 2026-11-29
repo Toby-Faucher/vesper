@@ -1061,6 +1061,7 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
     use vesper_sfu::{Sfu, SfuConfig};
 
     /// Polls the join once: `Some` if it got its locks at once, `None` if it waits.
@@ -1235,13 +1236,13 @@ mod tests {
         };
         assert_eq!(b_rx.try_next().unwrap(), gone);
         assert_eq!(a_rx.try_next().unwrap(), gone);
-        assert!(matches!(
+        assert_matches!(
             a_rx.try_next().unwrap(),
             ServerMsg::Error {
                 code: ErrorCode::RateLimited,
                 ..
             }
-        ));
+        );
     }
 
     #[test]

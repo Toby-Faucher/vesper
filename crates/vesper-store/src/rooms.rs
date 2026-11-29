@@ -276,12 +276,13 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn kind_round_trips_and_unknown_is_an_error() {
         for k in [RoomKind::Room, RoomKind::Dm] {
             assert_eq!(parse_kind(kind_sql(k)).unwrap(), k);
         }
-        assert!(matches!(parse_kind("channel"), Err(StoreError::Db(_))));
+        assert_matches!(parse_kind("channel"), Err(StoreError::Db(_)));
     }
 }

@@ -310,6 +310,7 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
     use vesper_protocol::Role;
 
     fn user(id: char, role: Role) -> UserInfo {
@@ -408,7 +409,7 @@ mod tests {
         });
         hub.broadcast(ServerMsg::Pong);
         assert_eq!(rx2.try_next(), Ok(ServerMsg::Pong));
-        assert!(matches!(rx3.try_next(), Ok(ServerMsg::Unsupported { .. })));
+        assert_matches!(rx3.try_next(), Ok(ServerMsg::Unsupported { .. }));
         assert_eq!(rx3.try_next(), Ok(ServerMsg::Pong));
     }
 
@@ -438,7 +439,7 @@ mod tests {
             role: Role::Moderator,
             ..member
         });
-        assert!(matches!(rx.try_next(), Ok(ServerMsg::UserUpdated { .. })));
+        assert_matches!(rx.try_next(), Ok(ServerMsg::UserUpdated { .. }));
         hub.broadcast_room(
             &room,
             ServerMsg::ForceMuted {

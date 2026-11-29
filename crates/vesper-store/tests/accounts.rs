@@ -1,3 +1,4 @@
+use std::assert_matches;
 use tempfile::TempDir;
 use vesper_protocol::Role;
 use vesper_store::{NewAccount, NewSession, SESSION_TTL_MS, Store, StoreError, now_ms, random_hex};
@@ -82,10 +83,10 @@ async fn create_account_rejects_duplicate_username() {
     let u = s.create_account(acct("toby")).await.unwrap();
     assert!(is_hex32(&u.user_id), "{}", u.user_id);
     assert_eq!(u.accent, "#7c8cff");
-    assert!(matches!(
+    assert_matches!(
         s.create_account(acct("toby")).await,
         Err(StoreError::Conflict(_))
-    ));
+    );
 }
 
 #[tokio::test]
@@ -131,10 +132,10 @@ async fn expired_and_revoked_invites_are_invalid() {
     for (n, h) in [[1u8; 32], [2; 32]].iter().enumerate() {
         assert_eq!(s.invite_role(h, now).await.unwrap(), None);
         let name = format!("user{n}");
-        assert!(matches!(
+        assert_matches!(
             s.signup(h, acct(&name), sess(10 + n as u8, now)).await,
             Err(StoreError::InviteInvalid)
-        ));
+        );
     }
     assert!(s.users().await.unwrap().is_empty());
 }
@@ -241,10 +242,10 @@ async fn delete_session_of_someone_else_is_not_found() {
     let a = s.create_account(acct("alice")).await.unwrap();
     let b = s.create_account(acct("bob")).await.unwrap();
     let sid = s.create_session(&a.user_id, sess(1, now)).await.unwrap();
-    assert!(matches!(
+    assert_matches!(
         s.delete_session(&b.user_id, sid).await,
         Err(StoreError::NotFound)
-    ));
+    );
     s.delete_session(&a.user_id, sid).await.unwrap();
     assert!(s.session_user(&[1; 32], now).await.unwrap().is_none());
 }
@@ -257,10 +258,10 @@ async fn signup_username_conflict_rolls_back_invite_use() {
     s.create_invite(&[1; 32], Role::Member, 2, now + 60 * MIN, None)
         .await
         .unwrap();
-    assert!(matches!(
+    assert_matches!(
         s.signup(&[1; 32], acct("toby"), sess(9, now)).await,
         Err(StoreError::Conflict(_))
-    ));
+    );
     assert_eq!(s.invites().await.unwrap()[0].uses, 0);
     assert_eq!(s.users().await.unwrap().len(), 1);
 }
@@ -322,10 +323,7 @@ async fn bio_and_avatar_round_trip_and_go_with_the_account() {
             .await
             .is_err()
     );
-    assert!(matches!(
-        s.avatar(&a.user_id).await,
-        Err(StoreError::NotFound)
-    ));
+    assert_matches!(s.avatar(&a.user_id).await, Err(StoreError::NotFound));
 
     let u = s
         .set_avatar(&a.user_id, "image/png", b"one", "v1")
@@ -354,17 +352,14 @@ async fn bio_and_avatar_round_trip_and_go_with_the_account() {
         s.user(&a.user_id).await.unwrap().avatar.as_deref(),
         Some("v2")
     );
-    assert!(matches!(
+    assert_matches!(
         s.set_avatar(&"0".repeat(32), "image/png", b"x", "v").await,
         Err(StoreError::NotFound)
-    ));
+    );
 
     let u = s.clear_avatar(&a.user_id).await.unwrap();
     assert_eq!(u.avatar, None);
-    assert!(matches!(
-        s.avatar(&a.user_id).await,
-        Err(StoreError::NotFound)
-    ));
+    assert_matches!(s.avatar(&a.user_id).await, Err(StoreError::NotFound));
 
     // A deleted account takes its picture with it.
     s.set_avatar(&a.user_id, "image/png", b"one", "v1")

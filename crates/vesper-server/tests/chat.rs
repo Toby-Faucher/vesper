@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::assert_matches;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -58,7 +59,7 @@ impl Sock {
             .await
             .unwrap()
             .unwrap();
-        assert!(matches!(hello, ServerMsg::Hello { .. }), "{hello:?}");
+        assert_matches!(hello, ServerMsg::Hello { .. }, "{hello:?}");
         Sock { hello, msgs, out }
     }
 

@@ -1,3 +1,4 @@
+use std::assert_matches;
 use tempfile::TempDir;
 use vesper_protocol::Role;
 use vesper_store::{Conflict, MAX_PASSKEYS, NewAccount, Store, StoreError};
@@ -25,10 +26,10 @@ async fn add_list_rename_delete_and_caps() {
         .add_passkey(&id, b"cred-1", "{}", "Laptop", 10)
         .await
         .unwrap();
-    assert!(matches!(
+    assert_matches!(
         s.add_passkey(&id, b"cred-1", "{}", "Again", 11).await,
         Err(StoreError::Conflict(Conflict::PasskeyExists))
-    ));
+    );
     let list = s.passkeys(&id).await.unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].name, "Laptop");
@@ -49,10 +50,10 @@ async fn add_list_rename_delete_and_caps() {
     assert_eq!(found.credential, "{\"n\":2}");
 
     // Another account cannot touch it.
-    assert!(matches!(
+    assert_matches!(
         s.delete_passkey("0".repeat(32).as_str(), pk).await,
         Err(StoreError::NotFound)
-    ));
+    );
     s.delete_passkey(&id, pk).await.unwrap();
     assert!(s.passkey_by_credential(b"cred-1").await.unwrap().is_none());
 
@@ -61,10 +62,10 @@ async fn add_list_rename_delete_and_caps() {
             .await
             .unwrap();
     }
-    assert!(matches!(
+    assert_matches!(
         s.add_passkey(&id, b"one-too-many", "{}", "k", 1).await,
         Err(StoreError::Conflict(Conflict::TooManyPasskeys))
-    ));
+    );
 }
 
 #[tokio::test]

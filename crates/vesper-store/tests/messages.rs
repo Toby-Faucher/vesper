@@ -1,3 +1,4 @@
+use std::assert_matches;
 use tempfile::TempDir;
 use vesper_protocol::{AttachmentKind, Message, Role};
 use vesper_store::{Cursor, NewAccount, NewMessage, Store, StoreError};
@@ -133,10 +134,10 @@ async fn around_centres_on_target() {
     assert!(!p.more_before && p.more_after);
     // A target in another room is NotFound.
     let other = s.rooms().await.unwrap()[1].id;
-    assert!(matches!(
+    assert_matches!(
         s.history(other, Cursor::Around(posted[2]), 10).await,
         Err(StoreError::NotFound)
-    ));
+    );
 }
 
 #[tokio::test]
@@ -146,10 +147,10 @@ async fn edit_only_by_author_and_not_after_delete() {
     let b = user(&s, "bob").await;
     let room = general(&s).await;
     let m = post(&s, room, &a, "first").await;
-    assert!(matches!(
+    assert_matches!(
         s.edit_message(m.id, &b, "hacked", &[], 2000).await,
         Err(StoreError::NotFound)
-    ));
+    );
     let e = s
         .edit_message(m.id, &a, "second", std::slice::from_ref(&b), 2000)
         .await
@@ -160,18 +161,18 @@ async fn edit_only_by_author_and_not_after_delete() {
     let e = s.edit_message(m.id, &a, "third", &[], 2500).await.unwrap();
     assert!(e.mentions.is_empty(), "edit replaces mentions");
     s.delete_message(m.id, 3000, &b).await.unwrap();
-    assert!(matches!(
+    assert_matches!(
         s.edit_message(m.id, &a, "again", &[], 4000).await,
         Err(StoreError::NotFound)
-    ));
-    assert!(matches!(
+    );
+    assert_matches!(
         s.delete_message(m.id, 4000, &a).await,
         Err(StoreError::NotFound)
-    ));
-    assert!(matches!(
+    );
+    assert_matches!(
         s.edit_message(9999, &a, "x", &[], 1).await,
         Err(StoreError::NotFound)
-    ));
+    );
 }
 
 #[tokio::test]
@@ -257,14 +258,14 @@ async fn reply_must_be_same_room() {
     let rooms = s.rooms().await.unwrap();
     let m = post(&s, rooms[0].id, &a, "here").await;
     for reply_to in [m.id, 9999] {
-        assert!(matches!(
+        assert_matches!(
             s.post_message(NewMessage {
                 reply_to: Some(reply_to),
                 ..msg(rooms[1].id, &a, "there")
             })
             .await,
             Err(StoreError::Conflict(_))
-        ));
+        );
     }
     assert!(
         s.history(rooms[1].id, Cursor::Latest, 10)
@@ -304,18 +305,18 @@ async fn reactions_toggle_and_cap() {
         let e = char::from_u32(0x1F600 + i).unwrap().to_string();
         s.set_reaction(m.id, &a, &e, true, 10).await.unwrap();
     }
-    assert!(matches!(
+    assert_matches!(
         s.set_reaction(m.id, &a, "🚀", true, 11).await,
         Err(StoreError::Conflict(_))
-    ));
+    );
     // An emoji already there can still gain users.
     let r = s.set_reaction(m.id, &a, "👍", true, 12).await.unwrap();
     assert_eq!(r.reactions.len(), 20);
     s.delete_message(m.id, 13, &a).await.unwrap();
-    assert!(matches!(
+    assert_matches!(
         s.set_reaction(m.id, &a, "👍", true, 14).await,
         Err(StoreError::NotFound)
-    ));
+    );
 }
 
 #[tokio::test]
@@ -333,10 +334,10 @@ async fn pins_cap_at_50() {
     }
     // Pinning a pinned one again is fine; the 51st is not.
     s.set_pinned(posted[0], &a, true, 100).await.unwrap();
-    assert!(matches!(
+    assert_matches!(
         s.set_pinned(posted[50], &a, true, 100).await,
         Err(StoreError::Conflict(_))
-    ));
+    );
     // Another room has its own 50.
     let other = post(&s, rooms[1].id, &a, "elsewhere").await;
     s.set_pinned(other.id, &a, true, 100).await.unwrap();
@@ -401,10 +402,7 @@ async fn unread_counts_and_mentions() {
     // The order follows the request.
     let u = s.unread(&b, &[other, room]).await.unwrap();
     assert_eq!((u[0].room_id, u[1].room_id), (other, room));
-    assert!(matches!(
-        s.mark_read(&b, 9999, 1).await,
-        Err(StoreError::NotFound)
-    ));
+    assert_matches!(s.mark_read(&b, 9999, 1).await, Err(StoreError::NotFound));
 }
 
 #[tokio::test]
@@ -472,14 +470,14 @@ async fn attachments_must_be_own_unattached_same_room() {
     upload(&s, &elsewhere, rooms[1].id, &a, "image/png").await;
     for bad in [&bobs, &elsewhere, &"e".repeat(32)] {
         let list = [img.clone(), bad.clone()];
-        assert!(matches!(
+        assert_matches!(
             s.post_message(NewMessage {
                 attachments: &list,
                 ..msg(room, &a, "files")
             })
             .await,
             Err(StoreError::Conflict(_))
-        ));
+        );
     }
     assert!(
         s.history(room, Cursor::Latest, 10)
@@ -511,14 +509,14 @@ async fn attachments_must_be_own_unattached_same_room() {
     );
     // Already attached.
     let again = [img.clone()];
-    assert!(matches!(
+    assert_matches!(
         s.post_message(NewMessage {
             attachments: &again,
             ..msg(room, &a, "again")
         })
         .await,
         Err(StoreError::Conflict(_))
-    ));
+    );
     let (d, mut removed) = s.delete_message(m.id, 9, &a).await.unwrap();
     removed.sort();
     assert_eq!(removed, [img, doc]);
@@ -544,16 +542,13 @@ async fn upload_rows_sum_sweep_and_skip_attached() {
     s.insert_upload(&row(&old, 10, 1)).await.unwrap();
     s.insert_upload(&row(&new, 20, 500)).await.unwrap();
     s.insert_upload(&row(&attached, 30, 1)).await.unwrap();
-    assert!(matches!(
+    assert_matches!(
         s.insert_upload(&row(&old, 1, 1)).await,
         Err(StoreError::Conflict(_))
-    ));
+    );
     assert_eq!(s.upload_bytes().await.unwrap(), 60);
     assert_eq!(s.upload(&new).await.unwrap(), row(&new, 20, 500));
-    assert!(matches!(
-        s.upload(&"d".repeat(32)).await,
-        Err(StoreError::NotFound)
-    ));
+    assert_matches!(s.upload(&"d".repeat(32)).await, Err(StoreError::NotFound));
     let stale = s.stale_uploads(100).await.unwrap();
     assert_eq!(stale, [old.clone(), attached.clone()]);
     // Attached between the listing and the delete: the row must stay.

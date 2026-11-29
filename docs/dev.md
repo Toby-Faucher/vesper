@@ -5,7 +5,7 @@ Deploying: [deploy.md](deploy.md). Last updated 2026-11-01.
 
 ## Prerequisites
 
-- Rust through rustup. `rust-toolchain.toml` pins an exact version (1.99.1) and adds `rustfmt`, `clippy` and the
+- Rust through rustup. `rust-toolchain.toml` pins an exact version (1.100.1) and adds `rustfmt`, `clippy` and the
   `wasm32-unknown-unknown` target. Move the pin on purpose, in its own commit.
 - Node and npm for `web/`. `.nvmrc` says 26. `web/package.json` allows Node 22.12 or newer, which is what the Docker web stage and CI use.
 - `cargo-nextest` (the test runner) and `cargo-deny` (the supply-chain check). `cargo install cargo-nextest cargo-deny --locked`.

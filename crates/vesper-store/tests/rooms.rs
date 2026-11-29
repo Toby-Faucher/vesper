@@ -1,3 +1,4 @@
+use std::assert_matches;
 use tempfile::TempDir;
 use vesper_protocol::Role;
 use vesper_store::{NewAccount, Store, StoreError};
@@ -39,26 +40,27 @@ async fn room_names_unique_ignoring_case() {
     let r = s.create_room("Games", 5).await.unwrap();
     assert_eq!(r.position, 2);
     for name in ["games", "GENERAL", "Hangout"] {
-        assert!(
-            matches!(s.create_room(name, 6).await, Err(StoreError::Conflict(_))),
+        assert_matches!(
+            s.create_room(name, 6).await,
+            Err(StoreError::Conflict(_)),
             "{name}"
         );
     }
     let general = s.rooms().await.unwrap()[0].id;
-    assert!(matches!(
+    assert_matches!(
         s.patch_room(general, Some("GAMES"), None, None, 0).await,
         Err(StoreError::Conflict(_))
-    ));
+    );
     // A case-only rename of the same room is fine.
     let g = s
         .patch_room(general, Some("General"), None, None, 0)
         .await
         .unwrap();
     assert_eq!(g.name, "General");
-    assert!(matches!(
+    assert_matches!(
         s.patch_room(999, Some("x"), None, None, 0).await,
         Err(StoreError::NotFound)
-    ));
+    );
 }
 
 #[tokio::test]
@@ -74,8 +76,9 @@ async fn reorder_requires_permutation() {
         vec![a, b, c, 999],
         vec![],
     ] {
-        assert!(
-            matches!(s.reorder_rooms(&bad).await, Err(StoreError::Conflict(_))),
+        assert_matches!(
+            s.reorder_rooms(&bad).await,
+            Err(StoreError::Conflict(_)),
             "{bad:?}"
         );
     }
@@ -116,16 +119,16 @@ async fn members_only_for_restricted() {
     assert!(s.rooms().await.unwrap()[0].members.is_empty());
 
     // An unknown account or room changes nothing.
-    assert!(matches!(
+    assert_matches!(
         s.set_room_members(id, &[alice.clone(), "f".repeat(32)])
             .await,
         Err(StoreError::NotFound)
-    ));
+    );
     assert_eq!(s.rooms().await.unwrap()[1].members, want);
-    assert!(matches!(
+    assert_matches!(
         s.set_room_members(999, std::slice::from_ref(&alice)).await,
         Err(StoreError::NotFound)
-    ));
+    );
 
     let r = s
         .set_room_members(id, std::slice::from_ref(&alice))
@@ -162,20 +165,20 @@ async fn archive_keeps_the_room_and_never_the_last_one() {
         .await
         .unwrap();
     assert!(r.archived);
-    assert!(matches!(
+    assert_matches!(
         s.patch_room(general, None, None, Some(true), 9).await,
         Err(StoreError::Conflict(_))
-    ));
+    );
     assert!(!s.rooms().await.unwrap()[0].archived);
     let r = s
         .patch_room(hangout, None, None, Some(false), 9)
         .await
         .unwrap();
     assert!(!r.archived);
-    assert!(matches!(
+    assert_matches!(
         s.patch_room(999, None, None, Some(true), 9).await,
         Err(StoreError::NotFound)
-    ));
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -214,10 +217,7 @@ async fn dm_with_says_whether_it_made_the_room() {
         assert!(!made);
         assert_eq!(again.id, first.id);
     }
-    assert!(matches!(
-        s.dm_with(&a, &a, 7).await,
-        Err(StoreError::Conflict(_))
-    ));
+    assert_matches!(s.dm_with(&a, &a, 7).await, Err(StoreError::Conflict(_)));
 }
 
 #[tokio::test]
@@ -238,34 +238,32 @@ async fn no_room_method_changes_a_dm() {
         (Some(false), Some(false)),
         (None, Some(true)),
     ] {
-        assert!(
-            matches!(
-                s.patch_room(dm.id, Some("renamed"), restricted, archived, 9)
-                    .await,
-                Err(StoreError::NotFound)
-            ),
+        assert_matches!(
+            s.patch_room(dm.id, Some("renamed"), restricted, archived, 9)
+                .await,
+            Err(StoreError::NotFound),
             "patch_room"
         );
     }
-    assert!(matches!(
+    assert_matches!(
         s.set_room_members(dm.id, std::slice::from_ref(&a)).await,
         Err(StoreError::NotFound)
-    ));
+    );
     // The order may not name the DM, and may not leave it to be reordered by omission either.
     let mut with_dm = room_ids.clone();
     with_dm.push(dm.id);
-    assert!(matches!(
+    assert_matches!(
         s.reorder_rooms(&with_dm).await,
         Err(StoreError::Conflict(_))
-    ));
+    );
     s.reorder_rooms(&room_ids.iter().rev().copied().collect::<Vec<_>>())
         .await
         .unwrap();
     // The DM's name is taken, and asking for the same pair again finds the same room.
-    assert!(matches!(
+    assert_matches!(
         s.create_room(&dm.name, 9).await,
         Err(StoreError::Conflict(_))
-    ));
+    );
     let (again, made) = s.dm_with(&b, &a, 9).await.unwrap();
     assert!(!made);
     assert_eq!(again, dm);
@@ -275,10 +273,10 @@ async fn no_room_method_changes_a_dm() {
             .await
             .is_ok()
     );
-    assert!(matches!(
+    assert_matches!(
         s.patch_room(room_ids[1], None, None, Some(true), 9).await,
         Err(StoreError::Conflict(_))
-    ));
+    );
 
     let after = s.rooms().await.unwrap();
     let find = |v: &[vesper_protocol::RoomInfo]| v.iter().find(|r| r.id == dm.id).cloned();
@@ -294,5 +292,5 @@ async fn room_loads_one_room_dm_included() {
     assert_eq!(s.room(general.id).await.unwrap(), general);
     let (dm, _) = s.dm_with(&a, &b, 5).await.unwrap();
     assert_eq!(s.room(dm.id).await.unwrap(), dm);
-    assert!(matches!(s.room(999).await, Err(StoreError::NotFound)));
+    assert_matches!(s.room(999).await, Err(StoreError::NotFound));
 }

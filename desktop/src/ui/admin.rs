@@ -1413,7 +1413,7 @@ impl Vesper {
                             })),
                     );
                 }
-                let old = r.name.clone();
+                let old = r.name;
                 actions = actions
                     .child(
                         Button::new(SharedString::from(format!("rename-{id}")), "Rename")

@@ -98,6 +98,7 @@ impl Reader {
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::io::ErrorKind;
     use std::time::Duration;
 
@@ -151,10 +152,7 @@ mod tests {
         let (rx, _tx) = pair();
         let mut reader = Reader::new();
         let e = reader.recv(&rx).unwrap_err();
-        assert!(
-            matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
-            "{e}"
-        );
+        assert_matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut, "{e}");
         assert_eq!(reader.packets().count(), 0);
     }
 

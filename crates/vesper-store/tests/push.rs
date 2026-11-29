@@ -1,3 +1,4 @@
+use std::assert_matches;
 use tempfile::TempDir;
 use vesper_protocol::Role;
 use vesper_store::{
@@ -94,17 +95,17 @@ async fn one_subscription_per_session_and_endpoint() {
         auth: &[9; 16],
         ..sub(&carol, sc, "https://a/2")
     };
-    assert!(matches!(
+    assert_matches!(
         s.put_push_subscription(other_keys).await,
         Err(StoreError::Conflict(vesper_store::Conflict::EndpointTaken))
-    ));
+    );
     assert_eq!(s.push_devices(&bob, sb).await.unwrap().len(), 1);
     // A session that is not the account's is refused.
-    assert!(matches!(
+    assert_matches!(
         s.put_push_subscription(sub(&alice, sb, "https://a/3"))
             .await,
         Err(StoreError::NotFound)
-    ));
+    );
 }
 
 #[tokio::test]
@@ -119,11 +120,11 @@ async fn devices_are_capped() {
             .unwrap();
     }
     let extra = session(&s, &alice, 99, now).await;
-    assert!(matches!(
+    assert_matches!(
         s.put_push_subscription(sub(&alice, extra, "https://a/x"))
             .await,
         Err(StoreError::Conflict(_))
-    ));
+    );
 }
 
 #[tokio::test]
@@ -204,10 +205,10 @@ async fn targets_follow_switches_bans_and_session_age() {
     assert_eq!((t.p256dh.len(), t.auth.len()), (65, 16));
     assert!(!format!("{t:?}").contains("https://a/a"));
     // Removal: only by the owner; 410 removal by id; delivery stamps last_ok_at.
-    assert!(matches!(
+    assert_matches!(
         s.delete_push_device(&bob, t.id).await,
         Err(StoreError::NotFound)
-    ));
+    );
     s.push_delivered(t.id, 42).await.unwrap();
     assert_eq!(
         s.push_devices(&alice, sa).await.unwrap()[0].last_ok_at,

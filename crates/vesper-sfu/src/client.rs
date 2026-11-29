@@ -641,6 +641,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     fn client() -> Client {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -706,6 +707,6 @@ mod tests {
         // A second window over in a row cuts the share.
         assert!(!c.share_within_ceiling(over, at(4)));
         assert!(!c.sharing);
-        assert!(matches!(rx.try_recv(), Ok(SfuEvent::ShareCut)));
+        assert_matches!(rx.try_recv(), Ok(SfuEvent::ShareCut));
     }
 }

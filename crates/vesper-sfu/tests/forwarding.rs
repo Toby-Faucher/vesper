@@ -1,5 +1,6 @@
 //! End-to-end SFU tests: real str0m clients (`vesper_sfu::testing::FakeClient`) over loopback UDP.
 
+use std::assert_matches;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -347,7 +348,7 @@ async fn bad_offer_is_rejected() {
         t.h.join("r".into(), "u".into(), "not sdp".into())
             .await
             .unwrap_err();
-    assert!(matches!(err, vesper_sfu::JoinError::BadOffer(_)), "{err:?}");
+    assert_matches!(err, vesper_sfu::JoinError::BadOffer(_), "{err:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -452,10 +453,7 @@ async fn hostile_offers_are_rejected() {
         ("audio + data channel", offer(&[audio], true)),
     ] {
         let err = t.h.join("r".into(), "evil".into(), sdp).await.unwrap_err();
-        assert!(
-            matches!(err, vesper_sfu::JoinError::BadOffer(_)),
-            "{name}: {err:?}"
-        );
+        assert_matches!(err, vesper_sfu::JoinError::BadOffer(_), "{name}: {err:?}");
     }
 }
 

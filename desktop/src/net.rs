@@ -1925,6 +1925,7 @@ async fn socket(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     #[test]
     fn uploads_try_again_only_when_it_can_help() {
@@ -1963,18 +1964,18 @@ mod tests {
             min_protocol: 4,
         };
         let told = vesper_protocol::compat::TooOld { asked: Some(3) }.frame(build.clone());
-        assert!(matches!(read_frame(&told), Some(Event::Incompatible)));
+        assert_matches!(read_frame(&told), Some(Event::Incompatible));
         // What a build from before 3.0 gets from a 4.0 server reads the same here.
         let legacy = vesper_protocol::compat::TooOld { asked: None }.frame(build);
-        assert!(matches!(read_frame(&legacy), Some(Event::Incompatible)));
+        assert_matches!(read_frame(&legacy), Some(Event::Incompatible));
         assert!(
             read_frame(r#"{"type":"poll_new"}"#).is_none(),
             "an unknown kind is skipped"
         );
-        assert!(matches!(
+        assert_matches!(
             read_frame(r#"{"type":"pong"}"#),
             Some(Event::Server(m)) if *m == ServerMsg::Pong
-        ));
+        );
     }
 
     #[test]
@@ -2104,13 +2105,13 @@ mod tests {
             std::future::pending::<()>().await;
         })
         .await;
-        assert!(matches!(first_event(upgraded).await, Event::Offline { .. }));
+        assert_matches!(first_event(upgraded).await, Event::Offline { .. });
         let hung = silent(|s| async move {
             let _s = s;
             std::future::pending::<()>().await;
         })
         .await;
-        assert!(matches!(first_event(hung).await, Event::Offline { .. }));
+        assert_matches!(first_event(hung).await, Event::Offline { .. });
     }
 
     /// The app pings, and a server that answers each ping keeps the socket up well past the read timeout; a server
@@ -2141,8 +2142,8 @@ mod tests {
         let until = tokio::time::Instant::now() + READ_TIMEOUT * 4;
         while let Ok(ev) = tokio::time::timeout_at(until, rx.recv()).await {
             let ev = ev.unwrap();
-            assert!(
-                matches!(&ev, Event::Server(m) if **m == ServerMsg::Pong),
+            assert_matches!(
+                &ev, Event::Server(m) if **m == ServerMsg::Pong,
                 "{ev:?}"
             );
         }
