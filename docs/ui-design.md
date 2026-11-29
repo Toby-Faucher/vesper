@@ -177,6 +177,12 @@ A message row's highlight (hover, keyboard focus, editing, a mention) is a CSS f
 (`slide`). The grid takes its final columns once at the start and only transforms move after that; the leaving sidebar is
 inert at once and hidden when the slide ends. The saved hidden state at load does not slide.
 
+**Buttons, switches and checks** (3.0): a primary, call or secondary button carries a soft light under the pointer while
+hovered (a radial gradient at the pointer, `--btn-light` on a fill, `--btn-light-line` on an outline, whose border also turns
+`--accent-line`); nothing runs at rest, and reduced motion shows none. A switch's knob lands with `--ease-pop` over
+`--dur-spring` (320 ms) and stretches toward its way while held (`--dur-stretch`). A checkbox fills with the accent and its
+check draws in from the left (`--dur-3` after `--dur-1`); it shrinks a little while pressed.
+
 Rules: under `prefers-reduced-motion` every preset and the number flip are an 80 ms opacity fade, and the glide, the slides,
 the theme reveal, the call bar's morph, the chevron, the jump flash, the row highlight, the intent fill and the sidebar are instant. Nothing
 animates on a speaking change; the ring toggles instantly (a fade once cost about 60 percent more CPU in a call). History, a room open and
