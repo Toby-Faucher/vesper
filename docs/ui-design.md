@@ -24,14 +24,16 @@ Anything that hides a failure. A spinner with no cause. Sound or visual effects 
 Written 2026-11-01, after the visual check of every screen.
 
 **The shell.** One left sidebar, the main pane, and nothing on the right. Since 3.0 (Horizon) both are inset panels with a
-14 px radius on a darker canvas, 8 px gutters around and between them, and a soft glow band along the foot of each. The
+14 px radius on a darker canvas, 8 px gutters around and between them, and a soft glow band along the foot of each while you are in a call. The
 sidebar is 264 px wide. Its header holds the
 logo and the switcher button (Ctrl+K). Under it is the Rooms list. Each row is 32 px and shows the room name,
 an unread count and an amber `@n` pill for mentions. People in voice are listed under their room, with avatar, name, a mute or
 deafen icon and the speaking cue. In your own call each row also ends in a connection icon: three green bars good, two fair, one in
 the warning colour poor, all faint while measuring. Its name says "Connection to alice: good"; the tooltip and the person card
 give the figures in words. Your own row with Settings sits at the bottom. The sidebar hides fully with `Ctrl+\`. It never
-shrinks to a row of icons. The main pane has a 48 px header with the room name, Pins, Search and Join voice. Join voice is the amber primary only when you are in no call. While you are in a
+shrinks to a row of icons. The main pane has a 48 px header with the room name, Pins, Search and Join voice. Join voice is the amber primary only when you are in no call. It is drawn as the accent in a gradient (`--accent-hover`
+to `--accent`) with a heavier headphone icon (stroke 2.25), and takes a soft glow on hover (the `call` variant of
+`Button.svelte`, `Variant::Call` on the desktop). While you are in a
 call, the call is a tray docked across the foot of the main pane, in the glow, so it covers nothing. Its row holds the
 room and timer, the controls, the people, the noise suppression mode, Call details and Leave; a notice or an error gets a
 second line. The tray can still fold to a small pill. Message text is 15/23 px, a step above the UI's 13/20.
@@ -110,7 +112,9 @@ Tailwind palette off, so a class like `bg-neutral-800` does not exist. `web/src/
 **3.0, Horizon.** The 3.0 look (direction B of the mockups in `docs/design/3.0-refresh-mockups.html` on the branch `design/3.0-refresh-mockups`) adds these roles: `--bg-canvas` (the
 darker ground the panels sit on), `--gutter`, `--sidebar-w`, `--row-h`, `--radius-bar`, `--text-chat` and `--lh-chat` (15/23
 message text), `--font-num`, and the glow: `--glow-rgb`, `--glow-peak`, `--glow-tail`, `--glow-edge`, `--glow-h` and
-`--glow-band`. The glow is a band of light along the foot of both panels, a bright edge over a long faint tail. Its colour
+`--glow-band`. The glow is a band of light along the foot of both panels, a bright edge over a long faint tail. It
+shows only in a call: it fades in over `--dur-glow` (600 ms) on joining and out over `--dur-glow-out` (400 ms) on leaving,
+through the registered number `--glow-on`. Under reduced motion it switches at once. Its colour
 follows the accent: `roles()` in `accent.ts` turns the fill's Oklab hue 25 degrees and darkens it 8 % (amber gives
 `243 138 44`). `--glow-peak` is the band's total alpha at the bottom edge: 0.12 in dark, 0.06 in light. `tokens.test.ts`
 checks that `--fg`, `--fg-2` and `--fg-3` keep 4.5:1 over the panels with the glow at its peak, and `accent.test.ts` checks

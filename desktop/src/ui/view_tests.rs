@@ -331,6 +331,9 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
     signed_in(&view, cx);
     drain(&mut rx);
     assert!(cx.debug_bounds("call-bar").is_none());
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.side.glow_target(), Some(0.), "no glow out of a call");
+    });
 
     click(cx, "join-voice");
     let cmds = drain(&mut rx);
@@ -407,6 +410,9 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds(s).is_some(), "{s} is drawn");
     }
     assert!(cx.debug_bounds("speaking-a").is_none());
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.side.glow_target(), Some(1.), "the glow fades in");
+    });
     // The room's name is drawn beside the timer, as wide as it needs (it was sized to nothing).
     let name = cx.debug_bounds("call-room").unwrap();
     let quality = cx.debug_bounds("call-quality").unwrap();
@@ -506,6 +512,10 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
     );
     // GPUI 0.2.2 never forgets a debug selector once drawn, so the bar's going is checked on the model.
     view.read_with(cx, |v, _| assert_eq!(v.model.call.phase, Phase::Idle));
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.side.glow_target(), Some(0.), "the glow fades out");
+    });
 
     // A device that does not open: the reason shows, and the app goes on.
     click(cx, "join-voice");

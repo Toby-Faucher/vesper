@@ -383,7 +383,7 @@ impl Vesper {
                     .variant(if elsewhere {
                         c::Variant::Secondary
                     } else {
-                        c::Variant::Primary
+                        c::Variant::Call
                     })
                     .loading(joining)
                     // As the web's: no join while offline.

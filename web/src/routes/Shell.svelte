@@ -151,6 +151,11 @@
     e.preventDefault();
   }
   let mainEl = $state<HTMLElement>();
+  // The panels' glow band shows only in a call (tokens.css fades it on data-call).
+  $effect(() => {
+    document.documentElement.toggleAttribute('data-call', voice.joined);
+    return () => document.documentElement.removeAttribute('data-call');
+  });
   const title = $derived(r.name === 'settings' ? 'Settings' : r.name === 'admin' ? 'Admin' : '');
 </script>
 

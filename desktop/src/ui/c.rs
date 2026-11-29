@@ -23,7 +23,7 @@ use gpui_component::StyledExt;
 use gpui_component::input::{Input, InputState};
 use gpui_component::slider::{Slider, SliderState};
 
-use super::icons::{icon, spinner};
+use super::icons::{icon, icon_bold, spinner};
 use super::motion;
 use super::theme::{TEXT_LG, TEXT_SM, TEXT_XS, TextStepExt, Tokens, tokens};
 
@@ -44,6 +44,9 @@ impl<T: Styled> Ellipsis for T {}
 pub enum Variant {
     /// The accent fill: at most one per view.
     Primary,
+    /// The primary for Join voice (`call` in `Button.svelte`): the accent as a gradient, a heavier icon, and a soft
+    /// glow on hover.
+    Call,
     #[default]
     Secondary,
     Ghost,
@@ -127,6 +130,11 @@ impl RenderOnce for Button {
                 (t.accent.into(), none, t.on_accent.into()),
                 (t.accent_hover.into(), none, t.on_accent.into()),
             ),
+            // The fill is the gradient below; this colour shows only while disabled.
+            Variant::Call => (
+                (t.accent.into(), none, t.on_accent.into()),
+                (t.accent.into(), none, t.on_accent.into()),
+            ),
             Variant::Secondary => (
                 (t.bg_element.into(), t.line.into(), t.fg.into()),
                 (t.bg_hover.into(), t.line_strong.into(), t.fg.into()),
@@ -175,6 +183,36 @@ impl RenderOnce for Button {
             mix(rest.2, hover.2, h),
         );
         let text = if self.loading { none } else { rest.2 };
+        let call = self.variant == Variant::Call && !disabled;
+        // `linear-gradient(135deg, --accent-hover, --accent)`; both ends pass the accent's text rule.
+        let fill: gpui::Background = if call {
+            gpui::linear_gradient(
+                135.,
+                gpui::linear_color_stop(t.accent_hover, 0.),
+                gpui::linear_color_stop(t.accent, 1.),
+            )
+        } else {
+            rest.0.into()
+        };
+        // The hover glow: a 1 px ring and a 16 px blur in the accent, eased with the hover.
+        let glow: Hsla = t.accent.into();
+        let shadow = (call && h > 0.).then(|| {
+            vec![
+                gpui::BoxShadow {
+                    color: glow.opacity(0.35 * h),
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(1.),
+                },
+                gpui::BoxShadow {
+                    color: glow.opacity(0.45 * h),
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(16.),
+                    spread_radius: px(2.),
+                },
+            ]
+        });
+        let bold = self.variant == Variant::Call;
         div()
             .id(self.id)
             .relative()
@@ -188,7 +226,8 @@ impl RenderOnce for Button {
             .border_1()
             .border_color(rest.1)
             .rounded(t.radius)
-            .bg(rest.0)
+            .bg(fill)
+            .when_some(shadow, |d, s| d.shadow(s))
             .text_color(text)
             .text_step(TEXT_SM)
             .font_weight(t.weight_ui)
@@ -196,7 +235,10 @@ impl RenderOnce for Button {
             .when(live, |d| d.on_hover(on_hover))
             .when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
             .refine_style(&self.style)
-            .when_some(self.icon, |d, name| d.child(icon(name).text_color(text)))
+            .when_some(self.icon, |d, name| {
+                let i = if bold { icon_bold(name) } else { icon(name) };
+                d.child(i.text_color(text))
+            })
             .child(self.label)
             .when(self.loading, |d| {
                 d.child(
@@ -1552,9 +1594,10 @@ pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
 /// The glow band along the foot of a panel (`--glow-band`): a long faint tail with a bright edge over it, two linear
 /// gradients from the glow colour to transparent, mixed in Oklab. Static: two quads, drawn when the window draws anyway.
 /// GPUI has no dithering, so a gradient this faint can band on an 8-bit screen; the tail spans `height` to keep each
-/// 8-bit step a few pixels wide.
-pub fn glow_band(t: &Tokens) -> Div {
+/// 8-bit step a few pixels wide. `on` (0 to 1) scales both layers: the band shows only in a call, and fades.
+pub fn glow_band(t: &Tokens, on: f32) -> Div {
     let g = t.glow;
+    let on = on.clamp(0., 1.);
     let c: Hsla = g.color.into();
     let band = |alpha: f32| {
         gpui::linear_gradient(
@@ -1570,7 +1613,7 @@ pub fn glow_band(t: &Tokens) -> Div {
         .right_0()
         .bottom_0()
         .h(g.height)
-        .bg(band(g.tail))
+        .bg(band(g.tail * on))
         .child(
             div()
                 .absolute()
@@ -1578,13 +1621,14 @@ pub fn glow_band(t: &Tokens) -> Div {
                 .right_0()
                 .bottom_0()
                 .h(g.height * g.edge)
-                .bg(band(g.edge_alpha())),
+                .bg(band(g.edge_alpha() * on)),
         )
 }
 
 /// An inset panel (Horizon, 3.0): the sidebar and the main pane on the canvas, rounded, with a line and the glow band
-/// at the foot, under everything added after it. A flex item: its slot is a row of one.
-pub fn panel(t: &Tokens, bg: gpui::Rgba) -> Div {
+/// at the foot, under everything added after it. A flex item: its slot is a row of one. `glow` is the band's strength
+/// (0 out of a call, 1 in one).
+pub fn panel(t: &Tokens, bg: gpui::Rgba, glow: f32) -> Div {
     div()
         .relative()
         .flex()
@@ -1597,7 +1641,7 @@ pub fn panel(t: &Tokens, bg: gpui::Rgba) -> Div {
         .border_1()
         .border_color(t.line_subtle)
         .bg(bg)
-        .child(glow_band(t))
+        .when(glow > 0., |d| d.child(glow_band(t, glow)))
 }
 
 #[cfg(test)]

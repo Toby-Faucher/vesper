@@ -51,7 +51,7 @@
     {#if !inCall}
       <!-- aria-disabled, not disabled: a dropped connection must not take focus away, and the reason stays reachable by Tab. -->
       <!-- Already in a call elsewhere: joining here leaves it, so it is not this view's primary action. -->
-      <Button variant={voice.joined ? 'secondary' : 'primary'} loading={joining} onclick={onjoin} onpointerenter={preloadCall} onfocus={preloadCall} onpointerdown={preloadCall}
+      <Button variant={voice.joined ? 'secondary' : 'call'} loading={joining} onclick={onjoin} onpointerenter={preloadCall} onfocus={preloadCall} onpointerdown={preloadCall}
         aria-disabled={!session.online || undefined}
         aria-describedby={session.online ? undefined : offlineId} data-tip={session.online ? undefined : UI_MESSAGES.offlineAction} data-tip-end><Icon d={I.headphones} />Join voice</Button>
       {#if !session.online}<span id={offlineId} class="sr-only">{UI_MESSAGES.offlineAction}</span>{/if}
