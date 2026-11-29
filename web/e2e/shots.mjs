@@ -543,6 +543,42 @@ scene('not-found', async ({ alice }) => {
 
 // The first Tab stop from the top of the page is the skip link, shown over the sidebar; Enter moves focus to the main pane.
 // A room open puts focus in the composer, so the scene moves the start of Tab to the body first.
+// 3.0 motion, ideas 4 and 15: the amber face on the empty states (the pointer to its left, so it looks that way) and the
+// drawn doorway for a bad link (the pointer to the right, so the sign swings).
+scene('empty-faces', async ({ alice, api, open }) => {
+  const page = alice.page;
+  const look = async (x, y) => { await page.mouse.move(x, y, { steps: 4 }); await sleep(900); };
+  const save = async (p, name) => { await p.screenshot({ path: `${out}${name}.png` }); console.log(`${out}${name}.png`); };
+  await page.goto(`${ORIGIN}/no/such/page`);
+  await page.getByText('There is no page at this address.').waitFor();
+  await sleep(500);
+  await look(1300, 300);
+  await save(page, 'gone-page');
+  await page.goto(`${ORIGIN}/r/99999`);
+  await page.getByText('This room is not here.').waitFor();
+  await sleep(500);
+  await look(500, 300);
+  await save(page, 'gone-room');
+  await api(page, 'POST', '/api/rooms', { name: 'empty' });
+  await page.goto(`${ORIGIN}/`);
+  await signedIn(page);
+  await openRoom(page, 'empty');
+  await page.getByText('No messages yet.').waitFor();
+  await look(900, 200);
+  await save(page, 'empty-room');
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await page.getByLabel('Search messages').fill('zebra crossing');
+  await page.getByText('No messages found.').waitFor({ timeout: 10000 });
+  await look(300, 700);
+  await save(page, 'empty-search');
+  await page.keyboard.press('Escape');
+  const inv = await open(`${ORIGIN}/invite#not-a-real-code`);
+  await inv.getByText('You cannot sign up with this link').waitFor();
+  await inv.mouse.move(1200, 150, { steps: 4 });
+  await sleep(900);
+  await save(inv, 'empty-invite');
+});
+
 scene('skip-link', async ({ alice, shot }) => {
   await home(alice.page);
   await alice.page.mouse.move(1439, 899);
@@ -1404,6 +1440,111 @@ scene('reconnecting', async ({ alice, server, shot }) => {
   await alice.page.getByText('Connection lost').waitFor({ state: 'detached', timeout: 30000 });
 });
 
+
+// Motion B (3.0): the call connecting, mute and deafen, talking while muted, and the speaking marks. Close-ups (clip) as
+// well as the whole page. `call-connect` needs alice out of any call, so it runs before the full house.
+const clipShot = async (page, name, clip) => {
+  const path = `${out}${name}.png`;
+  await page.screenshot({ path, clip });
+  console.log(path);
+};
+scene('call-connect', async ({ alice, seed, shot }) => {
+  await seed();
+  const page = alice.page;
+  await home(page);
+  // Joining takes 1.5 s (a slow microphone), and animations play at a quarter speed, so the frames are readable. The
+  // microphone is a steady tone, so talking while muted is heard for sure.
+  await page.evaluate(() => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!c?.audio) return real(c);
+      const ac = new AudioContext();
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      g.gain.value = 0.3;
+      const d = ac.createMediaStreamDestination();
+      o.connect(g).connect(d);
+      o.start();
+      return d.stream;
+    };
+  });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Animation.enable');
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.25 });
+  await page.getByRole('button', { name: 'Join' }).click();
+  await page.mouse.move(1439, 899);
+  await sleep(900);
+  await shot(page, 'call-connecting', { fullPage: false });
+  await page.getByRole('button', { name: 'Leave' }).waitFor();
+  await sleep(1700); // about the top of the rise (600 ms of 1200, at a quarter speed)
+  await shot(page, 'call-sunrise', { fullPage: false });
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 });
+  await sleep(2000);
+  await shot(page, 'call-connected', { fullPage: false });
+  // Mute, then deafen: the slash drawn over each icon. Then talking while muted (alice's fake mic plays speech).
+  const tray = async (name) => { await rest(page); const b = await bar(page).boundingBox(); await clipShot(page, name, { x: b.x, y: b.y - 40, width: 560, height: b.height + 40 }); };
+  await tray('tray-live');
+  await page.getByRole('button', { name: 'Mute', exact: true }).click();
+  await tray('tray-muted');
+  await page.getByRole('button', { name: 'Deafen', exact: true }).click();
+  await tray('tray-muted-deafened');
+  await page.getByRole('button', { name: 'Undeafen' }).click();
+  await page.locator('.bub.on, [role="status"]:has-text("You are muted")').first().waitFor({ timeout: 15000 }).catch(() => console.warn('call-connect: no muted hint'));
+  await sleep(400);
+  await tray('tray-muted-talking');
+  await page.getByRole('button', { name: 'Unmute' }).click();
+  await page.getByRole('button', { name: 'Leave' }).click();
+});
+scene('speaking-marks', async (ctx) => {
+  await fullHouse(ctx);
+  const page = ctx.alice.page;
+  // The sidebar: alice (her fake mic plays speech) speaking in music, the others quiet.
+  await page.locator('li[data-speaking="true"]').first().waitFor({ timeout: 10000 }).catch(() => console.warn('speaking-marks: nobody speaking'));
+  await rest(page);
+  const side = await page.locator('#sidebar').boundingBox();
+  await clipShot(page, 'speaking-sidebar', { x: side.x, y: side.y, width: side.width, height: 360 });
+  // The call grid: erin (a steady tone for a mic, so she speaks the whole time) shares a screen in music, and alice sees
+  // her tile.
+  const { url } = await ctx.api(page, 'POST', '/api/invites', { role: 'member', max_uses: 1, expires_hours: 1 });
+  const erin = await shotBrowser('erin', [], { viewport: VIEWPORT });
+  extra.push(erin);
+  const dp = erin.page;
+  await dp.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ac = new AudioContext();
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      g.gain.value = 0.3;
+      const d = ac.createMediaStreamDestination();
+      o.connect(g).connect(d);
+      o.start();
+      return d.stream;
+    };
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const c = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 });
+      const g = c.getContext('2d');
+      setInterval(() => { g.fillStyle = 'hsl(210 30% 22%)'; g.fillRect(0, 0, 1280, 720); g.fillStyle = 'hsl(40 80% 60%)'; g.font = '96px sans-serif'; g.fillText('set list', 420, 380); }, 100);
+      return c.captureStream(10);
+    };
+  });
+  await signup(dp, url, 'erin');
+  await openRoom(dp, 'music');
+  await joinVoice(dp);
+  await dp.getByRole('button', { name: 'Share screen' }).click();
+  await dp.getByRole('button', { name: 'Start sharing' }).click();
+  const bp = page;
+  await openRoom(bp, 'music');
+  const tile = bp.getByRole('group', { name: /erin/i }).first();
+  await tile.waitFor({ timeout: 15000 });
+  await bp.locator('.tile[data-speaking="true"]').waitFor({ timeout: 15000 }).catch(() => console.warn('speaking-marks: tile not speaking'));
+  await rest(bp);
+  await bp.locator('.tile[data-speaking="true"]').waitFor({ timeout: 15000 }).catch(() => {});
+  await tile.screenshot({ path: `${out}speaking-tile.png` });
+  console.log(`${out}speaking-tile.png`);
+  await dp.getByRole('button', { name: /Stop/ }).first().click().catch(() => {});
+  await openRoom(bp, 'general');
+});
 
 // The soundboard's pads (3.0 motion, idea 10): six clips of different lengths, one playing (its LED lit and its bar
 // part way), then one held down by the pointer.

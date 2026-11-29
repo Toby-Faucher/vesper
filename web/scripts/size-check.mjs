@@ -59,7 +59,11 @@ export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 220, cssFirst: 12, css
 // 2026-11-29: 64.3 to 64.5 for polls (3.0): `poll_updated` in the chat state, which the session applies to every socket
 // message; the poll card, the vote and the dialog stay in the chat chunk. Measured 64.06 on the dev machine on top of the
 // soundboard, and CI reads about 0.25 kB more, so 64.3 left no room.
-export const RATCHET_GZIP_KB = { first: 64.5 };
+// 2026-11-29: 64.5 to 65.0 for the 3.0 motion work (the master agent's limit for it). Main after #291 (voice rows that open
+// and close) measured 64.27 on the dev machine, about 64.45 in CI. On top: the call's sunrise mount and the speaking name
+// bar (#292, +0.08), the pointer light on buttons (#295, +0.06); the sun, the slash, the face, the doorway and the welcome
+// steps are lazy, and #297 moved the missing-page strings out (-0.01). Lower it again if a trim lands.
+export const RATCHET_GZIP_KB = { first: 65.0 };
 
 // Static imports and re-exports in a built chunk: `import{a as b}from"./x.js"`, `import"./x.js"`, `export*from"./x.js"`.
 // import("./x.js") is dynamic and left out: the `(` cannot follow `import` here.
