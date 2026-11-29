@@ -365,7 +365,7 @@ mod tests {
             for (i, b) in noise[10..].iter_mut().enumerate() {
                 *b = (i * 7919 % 251) as u8;
             }
-            assert!(d.decode(&noise).is_err(), "{backend:?}");
+            assert_eq!(e(&mut d, &noise), Error::Corrupt, "{backend:?}");
             assert_eq!(e(&mut d, &frames[2]), Error::NeedKeyframe, "{backend:?}");
             // A reset does the same; a keyframe starts again.
             d.decode(&frames[0]).unwrap().unwrap();

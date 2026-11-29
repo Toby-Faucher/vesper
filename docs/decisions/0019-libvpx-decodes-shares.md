@@ -29,7 +29,7 @@ Decision:
 
 Why:
 
-- `watch_bench` (`desktop/src/voice/share.rs`, release, a page of made-up text scrolling 8 px a frame at 30 fps, 4 Mbps, 120
+- `watch_bench` (the end of `share_bench` in `desktop/src/voice/share.rs`, `BENCH=watch`, release, a page of made-up text scrolling 8 px a frame at 30 fps, 4 Mbps, 120
   frames), CPU time per frame on the dev machine (bawn, pinned to cores 0 to 15, busy; the fastest of three rounds, the same in
   two runs within 0.5 ms):
 

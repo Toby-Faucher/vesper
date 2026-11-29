@@ -1169,13 +1169,17 @@ mod tests {
 
     /// Each preset on 1080p, 1440p and 4K screens: the size sent, the time a frame takes (convert and scale, then
     /// encode), the most frames a second one core keeps up with, the bitrate libvpx really sent at the preset's
-    /// frame rate, the quality, and a viewer's decode and BGRA per frame. The picture is
+    /// frame rate, the quality, and a viewer's decode and BGRA per frame; then [`watch_bench`]. The picture is
     /// web/e2e/parity/image-viewer-side.png (`desktop/scripts/parity.sh image-viewer`) when it is there, else a page
     /// of made-up text. Run:
     /// `cargo test --release --lib -- --ignored share_bench --nocapture --test-threads 1`.
     #[test]
     #[ignore = "a benchmark, run by hand in release"]
     fn share_bench() {
+        // `BENCH=watch` runs only the viewer's part.
+        if std::env::var("BENCH").as_deref() == Ok("watch") {
+            return watch_bench();
+        }
         let src = bench_picture();
         let (iw, ih) = (src.width() as usize, src.height() as usize);
         for (sw, sh) in [(1920u32, 1080u32), (2560, 1440), (3840, 2160)] {
@@ -1268,6 +1272,7 @@ mod tests {
                 }
             }
         }
+        watch_bench();
     }
 
     /// The benchmarks' picture: web/e2e/parity/image-viewer-side.png (`desktop/scripts/parity.sh image-viewer`) when
@@ -1360,10 +1365,8 @@ mod tests {
     /// What watching a share costs a viewer, libvpx against the pure Rust decoder, at 720p, 1080p and 1440p: 4 s of
     /// the bench picture scrolling 8 px a frame at 30 fps, sent at the preset's bitrate. Per frame, in CPU time (so a
     /// busy machine counts less): the decode alone, then all a viewer's thread does (decode and BGRA at the size
-    /// sent), and that as a share of one core at 30 fps. Checks both decoders give the same pictures. Run:
-    /// `cargo test --release --lib -- --ignored watch_bench --nocapture --test-threads 1`.
-    #[test]
-    #[ignore = "a benchmark, run by hand in release"]
+    /// sent), and that as a share of one core at 30 fps. Checks both decoders give the same pictures. The end of
+    /// share_bench (one ignored benchmark a file).
     fn watch_bench() {
         use vesper_vp8::{Backend, Decoder};
         let src = bench_picture();

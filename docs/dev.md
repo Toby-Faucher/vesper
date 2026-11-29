@@ -117,8 +117,8 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   the size sent, the milliseconds a frame takes to convert and to encode, the most frames a second that allows, the bitrate libvpx
   really sent at the preset's frame rate, the keyframe size and the luma PSNR after the viewers' decoder. Then what a viewer spends
   on each frame: the decode, and BGRA at the size sent and at a 1280x720 tile.
-- What watching a share costs, libvpx against the pure Rust decoder: `cd desktop && ../scripts/capped.sh cargo test --release
-  --lib -- --ignored watch_bench --nocapture --test-threads 1`. At 720p, 1080p and 1440p (the same picture, scrolling, at the
+- What watching a share costs, libvpx against the pure Rust decoder: the end of `share_bench`, alone with `BENCH=watch` before
+  the command above. At 720p, 1080p and 1440p (the same picture, scrolling, at the
   preset's bitrate) it prints each decoder's CPU time per frame for the decode alone and with BGRA, and fails if the two decoders
   give different pictures.
 - Fuzz the share decoder (`desktop/vp8/fuzz`, its own workspace; needs a nightly toolchain, `cargo-fuzz` and clang). Build an
