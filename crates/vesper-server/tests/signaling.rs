@@ -1881,6 +1881,28 @@ async fn health_returns_ok() {
     assert_eq!(v["build"], "test-build");
 }
 
+/// A panic while a task holds the hub or voice lock poisons it for good; `/health` says so with a
+/// 503 so the compose healthcheck shows it.
+#[tokio::test]
+async fn poisoned_hub_or_voice_lock_fails_health() {
+    for (which, why) in [
+        ("hub", "hub lock poisoned"),
+        ("voice", "voice lock poisoned"),
+    ] {
+        let server = TestServer::new().await;
+        assert!(health(server.addr).await.starts_with("HTTP/1.1 200"));
+        match which {
+            "hub" => server.state.hub.poison_for_test(),
+            _ => server.state.voice.poison_for_test(),
+        }
+        let resp = health(server.addr).await;
+        assert!(resp.starts_with("HTTP/1.1 503"), "{which}: {resp}");
+        let body = resp.split("\r\n\r\n").nth(1).unwrap();
+        let v: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(v["status"], why);
+    }
+}
+
 #[tokio::test]
 async fn dead_sfu_fails_health_and_joins_say_why() {
     let sfu = spawn_sfu();

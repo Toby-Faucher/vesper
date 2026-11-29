@@ -386,14 +386,29 @@ fn is_connection_error(e: &std::io::Error) -> bool {
     )
 }
 
-/// 503 once the SFU thread has died, for external monitors and load balancers. (Docker does not
-/// restart an unhealthy container; `start` also exits the process so restart policies recover.)
-/// The body is `{"status":"ok","version":..,"build":..}` (`"sfu down"` with the 503).
+/// 503 once the SFU thread has died or a task panicked while holding the hub or voice lock, for
+/// external monitors and load balancers. (Docker does not restart an unhealthy container; `start`
+/// also exits the process on a dead SFU so restart policies recover. A poisoned lock needs an
+/// operator restart.) The body is `{"status":"ok","version":..,"build":..}`; with the 503 the
+/// status is `"sfu down"`, `"hub lock poisoned"` or `"voice lock poisoned"`.
 async fn health(State(st): State<ws::WsState>) -> (StatusCode, axum::Json<serde_json::Value>) {
-    let (code, status) = if st.app.voice.sfu_alive() {
-        (StatusCode::OK, "ok")
+    let down = if !st.app.voice.sfu_alive() {
+        Some("sfu down")
+    } else if st.app.hub.poisoned() {
+        Some("hub lock poisoned")
+    } else if st.app.voice.poisoned() {
+        Some("voice lock poisoned")
     } else {
-        (StatusCode::SERVICE_UNAVAILABLE, "sfu down")
+        None
+    };
+    let (code, status) = match down {
+        None => (StatusCode::OK, "ok"),
+        Some(why) => {
+            if why != "sfu down" {
+                tracing::error!("/health: {why}; voice is broken until the server restarts");
+            }
+            (StatusCode::SERVICE_UNAVAILABLE, why)
+        }
     };
     let b = st.app.cfg.server_build();
     let body = serde_json::json!({ "status": status, "version": b.version, "build": b.build });
