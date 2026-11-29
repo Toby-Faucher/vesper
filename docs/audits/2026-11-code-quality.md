@@ -35,6 +35,7 @@ Everything else below is from reading code, and says so where a cost is estimate
 | 8 | Every voice join in every room waits on one global `join_lock`, held across a wait of up to 2 s for an old session to close | `crates/vesper-server/src/voice.rs:268,281,290` | S-M | Proposed |
 | 9 | `svelte-check` runs without `--fail-on-warnings`, and there is no `noUnusedLocals`/`noUnusedParameters`; no ESLint | `web/package.json` (`check`), `web/tsconfig.json` | S | Proposed |
 | 10 | `assert!(matches!(..))` in 136 places: on failure it prints `false`, not the value. `assert_matches!` (stable since 1.96, so on our 1.99.1) prints the value | tests across `crates/` and `desktop/` | S, mechanical | Proposed, after the deflake work lands |
+| 11 | Two PRs can each add the same migration number; each is green alone and `main` breaks after the second merge. CI does not re-run a PR when `main` moves | branch protection on `main` (`strict: false`), `crates/vesper-store/migrations/` | S | Proposed, **[Toby]** (added after the first draft, from the emoji and polls worker) |
 
 Details for each, and the rest of the findings, follow.
 
@@ -125,6 +126,25 @@ flags.
 136 `assert!(matches!(..))` in tests. `std::assert_matches::assert_matches!` (stable in 1.96, compiled and checked on 1.99.1)
 prints the actual value on failure, which matters most for the flaky tests where the failing value is the clue. Mechanical;
 best done after the deflake work lands, since most of these are in its test files.
+
+### 11. Process: a PR is not re-checked when `main` moves
+
+Reported by the emoji and polls worker on 2026-11-29: soundboard #248 merged `0017_sounds.sql` while polls #252 (open) also
+had `0017_polls.sql`. Git saw no conflict, since the file names differ. The master caught it by hand and polls moved to 0018.
+
+- What catches it today: only a test run on the merged tree. With both files in place, any store test that opens a fresh
+  database fails with `UNIQUE constraint failed: _sqlx_migrations.version` (the worker checked with
+  `cargo test -p vesper-store --test rooms fresh_db_has_general`). Each PR alone is green.
+- Why CI misses it: the branch protection on `main` requires the 9 checks but has `strict: false`, so a PR whose base moved
+  is not re-tested before merge. Checked with `gh api repos/Toby-Faucher/vesper/branches/main/protection`; the one ruleset
+  ("protect main") only blocks deletion and force pushes.
+- The same gap covers any two PRs that pass alone and fail together: two `ServerMsg` variants with the same tag, two routes
+  on one path, generated `gen/` files.
+- A unit test for unique, contiguous migration numbers adds nothing beyond the fresh-database tests above.
+
+What I would do: turn on "require branches to be up to date before merging" (cheapest; it costs a rebase and a CI run when
+`main` moved), or a merge queue (no manual rebases, but more CI minutes). Until then, rebase and re-run CI right before
+merging any PR that adds a migration. **[Toby]**: a repository setting, so your call.
 
 ## Section 1: newer Rust
 
@@ -415,3 +435,4 @@ two builds would settle it.
    gate (9) and `assert_matches!` (10).
 7. Size work as planned work, not cleanup: `model.rs` and `Vesper`, the server API helper modules, `push.rs`.
 8. **[Toby]** The toolchain bump to 1.100.1 (section 1).
+9. **[Toby]** Require branches to be up to date before merging, or a merge queue (finding 11).
