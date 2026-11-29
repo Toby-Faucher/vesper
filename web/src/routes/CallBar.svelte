@@ -28,7 +28,7 @@
   import Status from '../lib/ui/c/Status.svelte';
   import { MUTED_SPEECH } from '../lib/audio/muted-speech';
   import { forceMutedText } from '../lib/force-mute';
-  // The call, floating at the bottom of the main pane while you are in voice. Everything here is read from the voice
+  // The call, a tray docked across the foot of the main pane while you are in voice (Horizon, 3.0). Everything here is read from the voice
   // store; nothing animates while the call runs but the timer's digits, once a second (the speaking ring is an instant
   // toggle from the store's 100 ms poll).
   let { height = $bindable(0) }: { height?: number } = $props();
@@ -40,6 +40,7 @@
     return () => {
       const ghost = n.cloneNode(true) as HTMLElement;
       ghost.inert = true;
+      Object.assign(ghost.style, { position: 'absolute', left: '0', right: '0', bottom: '0' }); // out of the flow: the pane takes the room back at once
       ghost.setAttribute('aria-hidden', 'true');
       host?.append(ghost);
       void exit(ghost.firstElementChild!, 'rise').then(() => ghost.remove());
@@ -138,8 +139,8 @@
   });
 </script>
 
-<div class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-4" bind:clientHeight={barH} {@attach motion}>
-  <section aria-label="Call" bind:this={section} class="bar pointer-events-auto flex max-w-full min-w-0 flex-col border border-line bg-raised shadow-float {compact ? 'rounded-full' : 'rounded-lg'}"
+<div class="flex shrink-0 flex-col" bind:clientHeight={barH} {@attach motion}>
+  <section aria-label="Call" bind:this={section} class="bar flex max-w-full min-w-0 flex-col {compact ? 'small my-2 ml-3 self-start rounded-full border border-line bg-raised' : 'tray border-t border-subtle'}"
     onpointerenter={show} onpointerleave={hide} onfocusin={show} onfocusout={(e) => section?.contains(e.relatedTarget as Node) || hide()}>
     {#if compact}
     <button type="button" class="pill flex h-9 min-w-0 items-center gap-2 rounded-full pr-3.5 pl-3 text-sm" onclick={open}>
@@ -149,7 +150,7 @@
       <span class="sr-only">{time}{voice.muted ? ', muted' : ''}. Show the call controls</span>
     </button>
     {:else}
-    <div class="flex h-13 min-w-0 items-center gap-1 pr-2 pl-3">
+    <div class="flex h-16 min-w-0 items-center gap-1 pr-3 pl-4">
       <!-- A fixed width, so the bar does not move when the quality text changes. -->
       <div class="mr-2 flex w-48 min-w-0 flex-col">
         <span class="flex min-w-0 items-baseline gap-2">
@@ -201,6 +202,8 @@
       </ul>
       <span class="mx-2 h-6 w-px shrink-0 bg-subtle" aria-hidden="true"></span>
 
+      <!-- The mode, on the right of the tray; a notice gets a line of its own below. -->
+      <p class="noise ml-auto min-w-0 truncate px-2 text-xs text-fg-3" role="status" title={noise}>{noise}</p>
       {#if away}
         <a class="details flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-fg-2" href={href({ name: 'room', id: voice.joinedRoom ?? 0 })}><Icon d={I.monitor} />{M.sharing(away)}</a>
       {/if}
@@ -211,7 +214,8 @@
 
     <!-- One status line, always the same height, so the bar does not jump when a notice comes and goes. The noise
          suppression mode stays at its end, so a force-muted user still sees it. -->
-    <div class="line flex h-7 min-w-0 items-center gap-2 border-t border-subtle px-3 text-xs text-fg-3">
+    {#if voice.error || notice || voice.offered}
+    <div class="line flex h-7 min-w-0 items-center gap-2 px-4 text-xs text-fg-3">
       {#if voice.error}
         <p class="min-w-0 truncate text-danger" role="alert" title={voice.error}>{voice.error}</p>
       {:else if notice}
@@ -222,8 +226,8 @@
         <button type="button" class="link" onclick={useOfferedMic}>Use it</button>
         <button type="button" class="link" onclick={dismissOffered}>Dismiss</button>
       {/if}
-      <p class="noise min-w-0 truncate" role="status" title={noise}>{noise}</p>
     </div>
+    {/if}
     {/if}
   </section>
 </div>
@@ -231,8 +235,9 @@
 {#if sharing}<ShareDialog edit={!!shares.mine} onclose={() => (sharing = false)} />{/if}
 
 <style>
-  /* The speaking ring's gap is drawn in the sidebar colour; on the bar it takes the bar's own. */
-  .bar { --bg-sidebar: var(--bg-raised); }
+  /* The speaking ring's gap is drawn in the sidebar colour; in the tray it takes the pane's, on the pill its own. */
+  .tray { --bg-sidebar: var(--bg-app); }
+  .small { --bg-sidebar: var(--bg-raised); }
   .ptt { background: var(--bg-element); border: 1px solid var(--line-subtle); color: var(--fg-2); }
   .ptt.held { color: var(--fg); }
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
@@ -244,9 +249,8 @@
   .details:hover { color: var(--fg); }
   .line :global(.status.warn) { min-width: 0; margin: 0 -8px; padding: 2px 8px; font-size: 12px; line-height: 16px; }
   .line :global(.status .mark) { height: 16px; }
-  /* The mode always sits on the right, so it does not jump when a notice comes; next to one it gives up its width first. */
-  .noise { margin-left: auto; }
-  .noise:not(:first-child) { flex-shrink: 4; }
+  /* In a narrow pane the mode gives up its width first. */
+  .noise { flex-shrink: 4; }
   .link { flex-shrink: 0; color: var(--fg-2); text-decoration: underline; text-underline-offset: 2px; }
   .link:hover { color: var(--fg); }
 </style>

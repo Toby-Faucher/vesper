@@ -54,7 +54,7 @@
   let menuOpen = $state(false);
 </script>
 
-<aside class="flex h-screen w-62 flex-col border-r border-subtle bg-sidebar">
+<aside class="panel flex h-full w-full flex-col bg-sidebar">
   <div class="flex h-12 shrink-0 items-center gap-2 pr-2 pl-4">
     <Mark size={28} />
     <span class="ml-auto flex">

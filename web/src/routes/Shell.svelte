@@ -151,19 +151,18 @@
     e.preventDefault();
   }
   let mainEl = $state<HTMLElement>();
-  let barH = $state(0); // the pane keeps this much room below its content for the call bar
   const title = $derived(r.name === 'settings' ? 'Settings' : r.name === 'admin' ? 'Admin' : '');
 </script>
 
 <!-- The handler only catches clicks on links, and Enter on a link is a click. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="grid h-screen overflow-hidden {sidebar.collapsed ? 'grid-cols-[1fr]' : 'grid-cols-[248px_1fr]'}" {onclick}>
+<div class="shell grid h-screen overflow-hidden {sidebar.collapsed ? 'grid-cols-[1fr]' : 'grid-cols-[var(--sidebar-w)_1fr]'}" {onclick}>
   <!-- First Tab stop. It focuses main itself, so the address does not gain a #main. -->
   <a href="#main" class="skip" onclick={(e) => { e.preventDefault(); mainEl?.focus(); }}>Skip to main content</a>
   <!-- Hidden, not removed, while collapsed, so the toggles' aria-controls always points at it. Inert from the moment it
        is hidden: while it slides out it is still drawn, fixed over the left edge, out of the grid. -->
-  <div id="sidebar" class="min-w-0" class:leaving={sidebar.collapsed && sidebar.sliding} hidden={sidebar.collapsed && !sidebar.sliding} inert={sidebar.collapsed}><Sidebar current={room?.id ?? null} /></div>
-  <main id="main" tabindex="-1" bind:this={mainEl} class="relative flex h-screen min-w-0 flex-col" style:padding-bottom={voice.joined ? `${barH + 24}px` : null}>
+  <div id="sidebar" class="min-h-0 min-w-0" class:leaving={sidebar.collapsed && sidebar.sliding} hidden={sidebar.collapsed && !sidebar.sliding} inert={sidebar.collapsed}><Sidebar current={room?.id ?? null} /></div>
+  <main id="main" tabindex="-1" bind:this={mainEl} class="panel relative flex min-h-0 min-w-0 flex-col">
     <ConnectionBanner />
     {#if room}
       <RoomView {room} />
@@ -198,7 +197,8 @@
       </div>
     {/if}
     <!-- The call bar is in the call chunk, loaded before a join can finish. -->
-    {#if voice.joined}{#await loadCall() then m}<m.CallBar bind:height={barH} />{/await}{/if}
+    <!-- The call is a tray docked across the foot of the pane, in the flow, so it never covers the timeline. -->
+    {#if voice.joined}{#await loadCall() then m}<m.CallBar />{/await}{/if}
   </main>
 </div>
 
@@ -258,7 +258,9 @@
   .skip:focus { transform: none; }
   /* Over the main pane, which slides under its edge (slide() in motion.ts). */
   #sidebar { position: relative; z-index: 1; }
-  #sidebar.leaving { position: fixed; inset: 0 auto 0 0; width: 248px; }
+  #sidebar.leaving { position: fixed; inset: var(--gutter) auto var(--gutter) var(--gutter); width: var(--sidebar-w); }
+  /* The panels sit on the canvas with a gutter around and between them. */
+  .shell { padding: var(--gutter); gap: var(--gutter); }
   /* Empty states sit in the middle of the pane; the bottom padding offsets the 48 px header, so they centre on the screen. */
   .center { display: flex; flex: 1; flex-direction: column; justify-content: center; padding-bottom: 48px; }
   /* Search: wider and taller than the switcher, for snippets and the filter row. */

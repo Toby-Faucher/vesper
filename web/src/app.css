@@ -5,7 +5,7 @@
    --font-sans, --font-mono, --radius-sm, --radius-lg and --ease-out share Tailwind's names, so the tokens (unlayered) win. */
 @theme inline {
   --color-*: initial;
-  --color-app: var(--bg-app); --color-sidebar: var(--bg-sidebar); --color-raised: var(--bg-raised);
+  --color-canvas: var(--bg-canvas); --color-app: var(--bg-app); --color-sidebar: var(--bg-sidebar); --color-raised: var(--bg-raised);
   --color-element: var(--bg-element); --color-hover: var(--bg-hover); --color-selected: var(--bg-selected);
   --color-subtle: var(--line-subtle); --color-line: var(--line); --color-strong: var(--line-strong);
   --color-fg: var(--fg); --color-fg-2: var(--fg-2); --color-fg-3: var(--fg-3); --color-fg-disabled: var(--fg-disabled);
@@ -31,7 +31,7 @@
     accent-color: var(--accent); /* native checkboxes and ranges */
   }
   body {
-    @apply bg-app font-sans text-sm text-fg antialiased;
+    @apply bg-canvas font-sans text-sm text-fg antialiased;
   }
   ::selection {
     background: var(--selection);
@@ -40,6 +40,19 @@
 
 /* The text control look shared by TextInput and Select (lib/ui/c). */
 @layer components {
+  /* Horizon (3.0): the sidebar and the main pane are inset panels on the canvas, each with the glow band along its
+     foot. The band is a background, so it scrolls with nothing and costs no element: under the panel's content, over
+     its colour. */
+  .panel {
+    border: 1px solid var(--line-subtle);
+    border-radius: var(--radius-lg);
+    background-color: var(--bg-app);
+    background-image: var(--glow-band);
+    background-position: bottom;
+    background-size: 100% var(--glow-h);
+    background-repeat: no-repeat;
+    overflow: hidden;
+  }
   .control {
     border: 1px solid var(--line);
     border-radius: var(--radius);

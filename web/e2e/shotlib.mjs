@@ -21,9 +21,12 @@ const fixedTimes = () => {
   Fixed.supportedLocalesOf = Real.supportedLocalesOf;
   Intl.DateTimeFormat = Fixed;
 };
+// SHOTS_SCHEME=light shoots the light scheme (the app's own setting, per device); unset is the default, dark.
+export const SCHEME = process.env.SHOTS_SCHEME || '';
 export const shotBrowser = async (...args) => {
   const b = await browser(...args);
   await b.page.addInitScript(fixedTimes);
+  if (SCHEME) await b.page.addInitScript((s) => localStorage.setItem('vesper.scheme', s), SCHEME);
   return b;
 };
 

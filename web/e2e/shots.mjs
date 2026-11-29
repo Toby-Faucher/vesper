@@ -1,4 +1,5 @@
 // Screenshot scenes for review: node e2e/shots.mjs [names...] (npm run shots -- login room). All scenes when none are named.
+// SHOTS_SCHEME=light writes the light scheme's pictures to e2e/shots/light/ instead.
 // Starts the release server like the e2e tests (needs ../target/release/vesper-server and dist/), signs up the owner alice
 // and the member bob, then writes e2e/shots/<name>.png at 1440x900, full page. Scenes that need content call seed() (two more
 // rooms and 40 messages in general), so shell-empty runs before it; reconnecting restarts the server, so it runs last.
@@ -6,9 +7,9 @@
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { ORIGIN, devServer, inVoice, openRoom, signedIn, signup, sleep, startServer } from './lib.mjs';
-import { LINES, LONG_ROOM, VIEWPORT, api, backdate, cast, home, photosRoom, plans, png, rest, shotBrowser, speech } from './shotlib.mjs';
+import { LINES, LONG_ROOM, SCHEME, VIEWPORT, api, backdate, cast, home, photosRoom, plans, png, rest, shotBrowser, speech } from './shotlib.mjs';
 
-const out = fileURLToPath(new URL('shots/', import.meta.url));
+const out = fileURLToPath(new URL(SCHEME ? `shots/${SCHEME}/` : 'shots/', import.meta.url));
 
 const scenes = new Map();
 // fn({ alice, bob, api, open, shot, seed, server }) returns the page to shoot. alice and bob are signed-in { page, errors }; api(page, method,

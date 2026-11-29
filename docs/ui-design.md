@@ -23,14 +23,18 @@ Anything that hides a failure. A spinner with no cause. Sound or visual effects 
 
 Written 2026-11-01, after the visual check of every screen.
 
-**The shell.** One left sidebar, the main pane, and nothing on the right. The sidebar is 248 px wide. Its header holds the
-logo and the switcher button (Ctrl+K). Under it is the Rooms list. Each row is 28 px and shows the room name,
+**The shell.** One left sidebar, the main pane, and nothing on the right. Since 3.0 (Horizon) both are inset panels with a
+14 px radius on a darker canvas, 8 px gutters around and between them, and a soft glow band along the foot of each. The
+sidebar is 264 px wide. Its header holds the
+logo and the switcher button (Ctrl+K). Under it is the Rooms list. Each row is 32 px and shows the room name,
 an unread count and an amber `@n` pill for mentions. People in voice are listed under their room, with avatar, name, a mute or
 deafen icon and the speaking cue. In your own call each row also ends in a connection icon: three green bars good, two fair, one in
 the warning colour poor, all faint while measuring. Its name says "Connection to alice: good"; the tooltip and the person card
 give the figures in words. Your own row with Settings sits at the bottom. The sidebar hides fully with `Ctrl+\`. It never
 shrinks to a row of icons. The main pane has a 48 px header with the room name, Pins, Search and Join voice. Join voice is the amber primary only when you are in no call. While you are in a
-call, a small call bar floats at the bottom centre of the main pane. The pane leaves room for it, so it covers nothing.
+call, the call is a tray docked across the foot of the main pane, in the glow, so it covers nothing. Its row holds the
+room and timer, the controls, the people, the noise suppression mode, Call details and Leave; a notice or an error gets a
+second line. The tray can still fold to a small pill. Message text is 15/23 px, a step above the UI's 13/20.
 Settings and Admin use the same shell: a list of sections on the left of the pane and one page of controls. The page
 title is 20 px, a step above its 16 px sections. A list of choices (Colour scheme) is one bordered box with hairlines
 between the rows, not a stack of boxes. An empty room says "No messages yet." at the foot of the list, left aligned with the
@@ -41,7 +45,7 @@ message text, where the first message will land; only a missing room or page cen
 hex values live only in [`web/src/styles/tokens.css`](../web/src/styles/tokens.css). Sizes follow the 4 px scale. Text uses six
 sizes (12, 13, 14, 16, 20 and 24 px). Names, headings and unread rooms use the strong weight (600). Buttons, labels and
 table heads use 500, which Segoe UI and Liberation Sans draw as regular. The rest is 400. Counts, times and stats use
-tabular figures.
+tabular figures. Message text is the one exception to the six sizes: 15 px on a 23 px line (`--text-chat`).
 
 **The colour rules.**
 - The accent is amber (the logo colour) unless the person picks another in Settings > Appearance. Below, "amber" means
