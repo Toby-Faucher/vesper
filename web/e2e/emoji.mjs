@@ -1,9 +1,9 @@
 // Custom emoji in real Chromium: a member adds one from the composer's picker, another person picks it from the "Ours"
-// tab and sends it (the composer draws the picture over its `:name:` as it is typed), it shows inline as a picture, someone reacts with it, a moderator deletes it in Admin > Emoji, and
+// tab and sends it (the composer shows the picture as it is typed, and its undo, copy and paste keep the text), it shows inline as a picture, someone reacts with it, a moderator deletes it in Admin > Emoji, and
 // the message and the reaction then show the name. Needs ../target/release/vesper-server and dist/ (npm run build).
 // Run: node e2e/emoji.mjs
 import assert from 'node:assert/strict';
-import { ORIGIN, browser, cli, composer, cspViolations, openRoom, png1x1, signup, startServer } from './lib.mjs';
+import { boxText, ORIGIN, browser, cli, composer, cspViolations, openRoom, png1x1, signup, startServer } from './lib.mjs';
 
 const call = (page, method, path, body) =>
   page.evaluate(
@@ -49,16 +49,63 @@ try {
   await composer(a).fill('count me in');
   await a.getByRole('button', { name: 'Emoji', exact: true }).click();
   await a.getByRole('dialog', { name: 'Emoji' }).getByRole('button', { name: ':sambruh:' }).click();
-  assert.equal(await composer(a).inputValue(), 'count me in :sambruh:', 'picked into the composer');
-  // The text box keeps the name; its layer draws the picture over it, centred on the name, and an unknown name stays text.
-  const drawn = a.locator('[data-composer] .mirror img');
-  await drawn.waitFor();
-  await a.waitForFunction((el) => el.complete && el.naturalWidth > 0, await drawn.elementHandle());
-  const [pic, name] = await drawn.evaluate((el) => [el.getBoundingClientRect(), el.parentElement.getBoundingClientRect()].map((r) => r.left + r.width / 2));
-  assert.ok(Math.abs(pic - name) < 1, `picture on its name: ${pic} vs ${name}`);
-  await composer(a).pressSequentially(' :nope:');
-  assert.equal(await a.locator('[data-composer] .mirror img').count(), 1, 'an unknown name stays text');
-  await composer(a).fill('count me in :sambruh:');
+  assert.equal(await boxText(composer(a)), 'count me in :sambruh:', 'picked into the composer');
+  // The composer holds the picture, one emoji wide, and reads back as `:sambruh:`. The layer under it keeps its place.
+  const box = composer(a);
+  const pic = box.locator('img[alt=":sambruh:"]');
+  await pic.waitFor();
+  await a.waitForFunction((el) => el.complete && el.naturalWidth > 0, await pic.elementHandle());
+  const [w, gap] = await pic.evaluate((el) => {
+    const blank = el.closest('.field').querySelector('.mirror .pic').getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    return [r.width, Math.abs(r.left - blank.left) + Math.abs(r.top - blank.top)];
+  });
+  assert.ok(w === 20 && gap < 1, `picture ${w}px wide, ${gap}px from its blank in the layer`);
+  const pics = () => box.locator('img').count();
+  // Typed: the closing colon makes the picture and the caret stays after it. Undo gives the text back, redo the picture.
+  await box.fill('');
+  await box.pressSequentially('hi :sambruh:');
+  await pic.waitFor();
+  await box.pressSequentially(' x');
+  assert.equal(await boxText(box), 'hi :sambruh: x', 'typed after the picture');
+  for (const k of ['Backspace', 'Backspace']) await box.press(k);
+  await box.press('Control+z');
+  await box.press('Control+z');
+  await box.press('Control+z');
+  assert.equal(await boxText(box), 'hi :sambruh:');
+  assert.equal(await pics(), 0, 'undo did not give the text back');
+  await box.press('Control+Shift+z');
+  assert.equal(await pics(), 1, 'redo did not give the picture back');
+  // One Backspace takes the whole emoji. An unknown name stays text.
+  await box.press('End');
+  await box.press('Backspace');
+  assert.equal(await boxText(box), 'hi ');
+  await box.pressSequentially(':nope: and :sambruh:');
+  assert.equal(await pics(), 1, 'an unknown name became a picture');
+  // Copy gives the text; a paste takes plain text only and makes its pictures; Ctrl+B adds no markup.
+  const copied = await box.evaluate((el) => {
+    getSelection().selectAllChildren(el);
+    const dt = new DataTransfer();
+    el.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }));
+    return dt.getData('text/plain');
+  });
+  assert.equal(copied, 'hi :nope: and :sambruh:', 'copy');
+  await box.fill('');
+  await box.evaluate((el) => {
+    const dt = new DataTransfer();
+    dt.setData('text/html', '<b>bold</b><img src="/api/emoji/sambruh">');
+    dt.setData('text/plain', 'pasted :sambruh:\nline two');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  assert.equal(await boxText(box), 'pasted :sambruh:\nline two', 'paste');
+  assert.equal(await pics(), 1, 'the paste made no picture');
+  await box.press('Control+b');
+  await box.pressSequentially('B');
+  await box.press('Shift+Enter');
+  await box.pressSequentially('end');
+  assert.equal(await box.evaluate((el) => el.querySelectorAll(':not(img)').length), 0, 'markup in the box');
+  assert.equal(await boxText(box), 'pasted :sambruh:\nline twoB\nend');
+  await box.fill('count me in :sambruh:');
   console.log('the composer draws a known emoji as its picture: ok');
   await composer(a).press('Enter');
   const msg = b.locator('article', { hasText: 'count me in' });
@@ -95,8 +142,8 @@ try {
   await msg.getByText('count me in :sambruh:').waitFor();
   await msg.getByRole('button', { name: 'React :sambruh:, 1' }).getByText(':sambruh:').waitFor();
   await composer(b).fill(':sambruh:');
-  await b.locator('[data-composer] .mirror').getByText(':sambruh:').waitFor();
-  assert.equal(await b.locator('[data-composer] .mirror img').count(), 0, 'a deleted emoji is text in the composer');
+  assert.equal(await boxText(composer(b)), ':sambruh:');
+  assert.equal(await composer(b).locator('img').count(), 0, 'a deleted emoji is a picture in the composer');
   console.log('deleted in Admin > Emoji, the name stays: ok');
 
   assert.deepEqual([...(await cspViolations(a)), ...(await cspViolations(b))], [], 'CSP violations');

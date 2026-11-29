@@ -18,9 +18,6 @@ export function emojiToken(s: string): string | null {
   return m ? m[1] : null;
 }
 
-/** The name in a composer run of `decorate` (`pog` for `:pog:`, marked `emo`), or null for any other run. */
-export const emojiOf = (r: { v: string; k: string }): string | null => (/(^| )emo$/.test(r.k) ? r.v.slice(1, -1) : null);
-
 export const emojiUrl = (e: CustomEmoji) => `/api/emoji/${e.name}?v=${encodeURIComponent(e.version)}`;
 
 /** Loads the list when the socket's hello has the feature: the session clears `session.emoji` at each hello and sets it
