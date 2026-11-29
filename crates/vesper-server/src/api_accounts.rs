@@ -316,6 +316,10 @@ async fn login(
     let req = body(req)?;
     let wrong = || ApiError::new(ApiErrorCode::Unauthorized, WRONG_LOGIN);
     // Validated before it becomes part of a limiter key, so keys stay short.
+    if st.cfg.dev_autologin.is_some() {
+        drop_presented_session(&h, &st).await?;
+        return autologin(&st, &h).await;
+    }
     let username = valid_username(&req.username).ok_or_else(wrong)?;
     limit(&st, Kind::Login, &format!("{ip} {username}"))?;
     let row = st.store.login_row(&username).await?;
@@ -349,13 +353,41 @@ async fn logout(State(st): State<AppState>, a: Authed) -> Result<Response, ApiEr
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
 }
 
-async fn me(State(st): State<AppState>, a: Authed) -> Json<Me> {
-    Json(Me {
-        user: a.user,
-        session_id: a.session_id,
-        server: st.cfg.server_build(),
-        upload_max: st.cfg.upload_max_bytes as i64,
-    })
+async fn me(State(st): State<AppState>, h: HeaderMap) -> Result<Response, ApiError> {
+    match session_of(&h, &st).await? {
+        Some((session_id, user)) => Ok(Json(Me {
+            user,
+            session_id,
+            server: st.cfg.server_build(),
+            upload_max: st.cfg.upload_max_bytes as i64,
+        })
+        .into_response()),
+        None if st.cfg.dev_autologin.is_some() => autologin(&st, &h).await,
+        None => Err(unauthorized()),
+    }
+}
+
+/// Staging only (`VESPER_DEV_AUTOLOGIN`, which needs `VESPER_ENV=staging`): a new session for that account, with
+/// no password. Unauthorized while the account does not exist yet or is banned.
+async fn autologin(st: &AppState, h: &HeaderMap) -> Result<Response, ApiError> {
+    let name = st.cfg.dev_autologin.as_deref().ok_or_else(unauthorized)?;
+    let row = st.store.login_row(name).await?;
+    let Some(row) = row.filter(|r| !r.banned) else {
+        return Err(unauthorized());
+    };
+    let (session_id, cookie) = new_session(st, &row.user_id, h).await?;
+    tracing::warn!("STAGING: signed a visitor in as {name} with VESPER_DEV_AUTOLOGIN");
+    let user = st.store.user(&row.user_id).await?;
+    Ok((
+        [(header::SET_COOKIE, cookie)],
+        Json(Me {
+            user,
+            session_id,
+            server: st.cfg.server_build(),
+            upload_max: st.cfg.upload_max_bytes as i64,
+        }),
+    )
+        .into_response())
 }
 
 async fn patch_me(

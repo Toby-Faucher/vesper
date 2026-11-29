@@ -589,3 +589,54 @@ async fn invite_preview_and_signup_are_rate_limited() {
     // Another address is not held back.
     assert_eq!(t.call(signup("198.51.100.9")).await.0, StatusCode::CREATED);
 }
+
+/// Staging's `VESPER_DEV_AUTOLOGIN`: `/api/me` and `/api/login` without a session sign in as that account.
+#[tokio::test]
+async fn dev_autologin_signs_a_visitor_in_as_its_account() {
+    let t = TestServer::with(
+        |c| c.dev_autologin = Some("toby".into()),
+        common::spawn_sfu(),
+    )
+    .await;
+    let me = || request(Method::GET, "/api/me", None, None);
+    // No such account yet (the seed makes it): nobody is signed in.
+    assert_eq!(t.call(me()).await.0, StatusCode::UNAUTHORIZED);
+    let code = t.invite(&["create-owner"]).await;
+    t.signup(&code, "toby").await;
+    let (status, h, v) = t.call(me()).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["user"]["username"], "toby");
+    let cookie = set_cookie(&h);
+    let (status, _, v) = t
+        .call(request(Method::GET, "/api/me", None, Some(&cookie)))
+        .await;
+    assert_eq!(
+        (status, &v["user"]["username"]),
+        (StatusCode::OK, &json!("toby"))
+    );
+    // Any name and password sign in as the same account (the desktop app's sign in form).
+    let (status, _, v) = t
+        .call(request(
+            Method::POST,
+            "/api/login",
+            Some(&login_body("someone", "wrong-password-1")),
+            None,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["user"]["username"], "toby");
+}
+
+#[tokio::test]
+async fn without_dev_autologin_a_visitor_is_not_signed_in() {
+    let t = TestServer::new().await;
+    t.owner().await;
+    let (status, h, _) = t.call(request(Method::GET, "/api/me", None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(h.get(header::SET_COOKIE).is_none());
+    let wrong = login_body("owner", "wrong-password-1");
+    let (status, _, _) = t
+        .call(request(Method::POST, "/api/login", Some(&wrong), None))
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

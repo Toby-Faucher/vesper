@@ -77,6 +77,7 @@ impl Server {
             body_total: vesper_server::config::BODY_TOTAL,
             metrics_bind: None,
             sounds_add: vesper_protocol::Role::Member,
+            dev_autologin: None,
         };
         let sfu = vesper_sfu::Sfu::spawn(vesper_sfu::SfuConfig {
             bind: "127.0.0.1:0".parse().unwrap(),

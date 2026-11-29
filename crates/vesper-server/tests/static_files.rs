@@ -59,6 +59,7 @@ async fn start_at(web_dir: std::path::PathBuf, origin: &str) -> SocketAddr {
         body_total: vesper_server::config::BODY_TOTAL,
         metrics_bind: None,
         sounds_add: vesper_protocol::Role::Member,
+        dev_autologin: None,
     })
     .await
     .unwrap();
