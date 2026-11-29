@@ -54,8 +54,8 @@ pub struct ShareSetup {
 }
 
 /// What Sharp and Smooth mean, as the web's `web/src/lib/share/presets.ts` (ADR 0013): Sharp is text, code and
-/// slides, up to 1440p at 15 fps in 4 Mbps; Smooth is video and games, up to 1080p at 60 fps in 8 Mbps (5 Mbps at
-/// 30 fps or less). The frame rate, size and bitrate can each be changed in the share dialog.
+/// slides, up to 1440p at 15 fps; Smooth is video and games, up to 1080p at 60 fps; both in 4 Mbps. The frame rate,
+/// size and bitrate can each be changed in the share dialog.
 pub const FPS: [u8; 4] = [5, 15, 30, 60];
 
 /// The most a picture is sent at, in pixels of any shape: up to 1080p or 1440p, or the screen's own size. Saved by
@@ -93,15 +93,9 @@ pub fn preset(sharp: bool) -> (u8, Size) {
     }
 }
 
-/// The bitrate a preset starts at (kbps): Sharp about LiveKit's 1080p15 (2.5 Mbps) scaled to 1440p, Smooth LiveKit's
-/// 1080p30 (5 Mbps), 8 Mbps at 60 fps. The web's `presetKbps`.
-pub fn preset_kbps(sharp: bool, fps: u8) -> u32 {
-    match (sharp, fps) {
-        (true, _) => 4_000,
-        (false, f) if f > 30 => 8_000,
-        _ => 5_000,
-    }
-}
+/// The bitrate both presets start at (kbps): about LiveKit's 1080p15 (2.5 Mbps) scaled to 1440p. Smooth had 8 Mbps
+/// (5 Mbps at 30 fps) until 2026-11-29; see the web's `PRESET_KBPS`.
+pub const PRESET_KBPS: u32 = 4_000;
 
 /// The least a share sends on a slow link (kbps): less is a blur at any size. A share set lower keeps its own.
 pub const MIN_KBPS: u32 = 300;
@@ -707,12 +701,7 @@ mod tests {
             (preset(true), preset(false)),
             ((15, Size::P1440), (60, Size::P1080))
         );
-        assert_eq!(
-            (preset_kbps(true, 15), preset_kbps(true, 60)),
-            (4_000, 4_000)
-        );
-        let smooth: Vec<_> = [60, 30, 15].map(|f| preset_kbps(false, f)).into();
-        assert_eq!(smooth, [8_000, 5_000, 5_000]);
+        assert_eq!(PRESET_KBPS, 4_000);
         let names: Vec<_> = Size::ALL
             .iter()
             .map(|s| serde_json::to_string(s).unwrap())
@@ -1045,7 +1034,7 @@ mod tests {
                 ("smooth", false, 60),
                 ("smooth", false, 30),
             ] {
-                let (size, kbps) = (preset(sharp).1, preset_kbps(sharp, fps));
+                let (size, kbps) = (preset(sharp).1, PRESET_KBPS);
                 // Scrolling 8 px a frame, or still but for a blinking block.
                 for (motion, step) in [("scroll", 8usize), ("still", 0)] {
                     let (w, h) = fit(sw, sh, size);

@@ -664,14 +664,14 @@ describe('screen share', () => {
     expect(shares.mine).toMatchObject({ track, fps: 60, kbps: 8000, prefer: 'sharp', watchers: 0 });
   });
 
-  it('no bitrate set: the suggestion, capped by the browser ceiling for the captured size', async () => {
+  it('no bitrate set: the preset bitrate under the browser ceiling; a higher one is capped by the ceiling', async () => {
     const nav = navigator as unknown as { userAgent?: string };
     nav.userAgent = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0';
     try {
       await joined();
       send.capture.mockResolvedValue(screen(1280, 720));
       await v.startShare({ fps: 30, kbps: null, prefer: 'smooth', size: '1080' });
-      expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 30, bitrate_kbps: 5000 }]);
+      expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 30, bitrate_kbps: 4000 }]);
       await v.updateShare({ fps: 30, kbps: 9000, prefer: 'smooth', size: '1080' });
       expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 30, bitrate_kbps: 5000 });
     } finally {
@@ -679,7 +679,7 @@ describe('screen share', () => {
     }
   });
 
-  it('no bitrate set: the preset bitrate, and the ceiling of the size sent, not the size captured', async () => {
+  it('no bitrate set: the preset bitrate; any bitrate: the ceiling of the size sent, not the size captured', async () => {
     const nav = navigator as unknown as { userAgent?: string };
     nav.userAgent = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0';
     try {
@@ -687,13 +687,15 @@ describe('screen share', () => {
       send.capture.mockResolvedValue(screen(3840, 2160));
       await v.startShare({ fps: 15, kbps: null, prefer: 'sharp', size: '1440' });
       expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 15, bitrate_kbps: 4000 }]);
-      // Smooth at 60 fps wants 8 Mbps; Firefox sends a 1080p picture at most 5 Mbps.
       await v.updateShare({ fps: 60, kbps: null, prefer: 'smooth', size: '1080' });
+      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 4000 });
+      // Firefox sends a 1080p picture at most 5 Mbps.
+      await v.updateShare({ fps: 60, kbps: 9000, prefer: 'smooth', size: '1080' });
       expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 5000 });
       expect(shares.mine).toMatchObject({ prefer: 'smooth', size: '1080' });
       // The screen's own size: 4K, so Firefox's highest ceiling.
-      await v.updateShare({ fps: 60, kbps: null, prefer: 'smooth', size: 'full' });
-      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 8000 });
+      await v.updateShare({ fps: 60, kbps: 9000, prefer: 'smooth', size: 'full' });
+      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 9000 });
     } finally {
       delete nav.userAgent;
     }

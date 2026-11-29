@@ -2434,13 +2434,13 @@ fn the_call_bar_shares_my_screen(cx: &mut TestAppContext) {
         })
     };
     assert_eq!(chosen(cx), (15, true, Size::P1440, 4_000.));
-    // Smooth: 60 fps, up to 1080p, 8 Mbps; at 30 fps the bitrate follows, to 5 Mbps.
+    // Smooth: 60 fps, up to 1080p, 4 Mbps; 30 fps keeps the bitrate.
     click(cx, "share-prefer");
     click(cx, "share-prefer-1");
-    assert_eq!(chosen(cx), (60, false, Size::P1080, 8_000.));
+    assert_eq!(chosen(cx), (60, false, Size::P1080, 4_000.));
     click(cx, "share-fps");
     click(cx, "share-fps-2");
-    assert_eq!(chosen(cx), (30, false, Size::P1080, 5_000.));
+    assert_eq!(chosen(cx), (30, false, Size::P1080, 4_000.));
     click(cx, "share-size");
     click(cx, "share-size-2");
     click(cx, "share-go");
@@ -2450,7 +2450,7 @@ fn the_call_bar_shares_my_screen(cx: &mut TestAppContext) {
     assert!(
         cmds.iter().any(|c| matches!(
             c,
-            Cmd::Voice(VoiceCmd::Share(Some(s))) if s.fps == 30 && s.kbps == 5_000 && s.size == Size::Full && !s.active
+            Cmd::Voice(VoiceCmd::Share(Some(s))) if s.fps == 30 && s.kbps == 4_000 && s.size == Size::Full && !s.active
         )),
         "{cmds:?}"
     );
@@ -2471,7 +2471,7 @@ fn the_call_bar_shares_my_screen(cx: &mut TestAppContext) {
         drain(&mut rx).as_slice(),
         [Cmd::Signal(ClientMsg::ShareStart {
             fps: 30,
-            bitrate_kbps: 5_000
+            bitrate_kbps: 4_000
         })]
     ));
     assert!(cx.debug_bounds("share-card").is_some());

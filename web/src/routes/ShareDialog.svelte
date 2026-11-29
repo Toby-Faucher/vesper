@@ -3,7 +3,7 @@
   import { shares } from '../lib/share/state.svelte';
   import { engineOf, ceilingKbps, suggestKbps, MIN_KBPS } from '../lib/share/ceiling';
   import { loadShareSettings, saveShareSettings } from '../lib/share/prefs';
-  import { FPS, PRESETS, fitted, presetKbps, type Fps, type Prefer, type Size } from '../lib/share/presets';
+  import { FPS, PRESETS, PRESET_KBPS, fitted, type Fps, type Prefer, type Size } from '../lib/share/presets';
   import { uploadOnce } from '../lib/share/speedtest';
   import { startShare, updateShare } from '../lib/voice.svelte';
   import { UI_MESSAGES as M } from '../lib/ui/messages';
@@ -34,7 +34,7 @@
   const sent = $derived(fitted(screenSize.w, screenSize.h, size));
   const ceiling = $derived(ceilingKbps(engine, sent.w, sent.h));
   let upload = $state<number | null | undefined>(editing ? null : undefined); // undefined: measuring
-  const suggested = $derived(suggestKbps(upload ?? null, ceiling, presetKbps(prefer, fps)));
+  const suggested = $derived(suggestKbps(upload ?? null, ceiling, PRESET_KBPS));
   // The person's own bitrate (saved, or the slider moved) stays; otherwise it follows the suggestion.
   let own = saved.kbps !== null;
   let kbps = $state(untrack(() => Math.min(ceiling, mine?.kbps ?? saved.kbps ?? suggested)));

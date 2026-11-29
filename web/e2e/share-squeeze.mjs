@@ -4,7 +4,8 @@
 // encoder (target bitrate, what was sent, frames, size, what limits the quality, keyframes) and bob's decoder (frames,
 // freezes, keyframe requests, keyframes, QP as a measure of blockiness, size), then a summary of each stretch.
 // A measurement: it fails only if no video gets through at all. Needs ../target/release/vesper-server and dist/.
-// Run: node e2e/share-squeeze.mjs
+// Run: node e2e/share-squeeze.mjs. PRESETS=smooth runs only those presets (comma-separated); KBPS=4000 moves the bitrate
+// slider there instead of keeping the preset's bitrate.
 import assert from 'node:assert/strict';
 import { browser, cli, openRoom, signup, sleep, startServer, udpPort, until } from './lib.mjs';
 import { relay } from './relay.mjs';
@@ -18,27 +19,29 @@ const STRETCHES = process.env.QUICK
       ['free again', 15, 0],
     ];
 
-// A 1280x720 canvas that redraws every 33 ms, so the encoder always has new content (as share.mjs).
-const fakeScreen = () => {
+// A 1280x720 canvas that redraws 30 times a second, so the encoder always has new content (as share.mjs). SCREEN=1920x1080@60
+// draws another size and rate.
+const [, W, H, FPS] = (process.env.SCREEN ?? '1280x720@30').match(/^(\d+)x(\d+)@(\d+)$/).map(Number);
+const fakeScreen = ([w, h, fps]) => {
   navigator.mediaDevices.getDisplayMedia = async () => {
     const c = document.createElement('canvas');
-    c.width = 1280;
-    c.height = 720;
+    c.width = w;
+    c.height = h;
     const g = c.getContext('2d');
     let n = 0;
     setInterval(() => {
       n++;
       g.fillStyle = `hsl(${(n * 7) % 360} 60% 40%)`;
-      g.fillRect(0, 0, 1280, 720);
+      g.fillRect(0, 0, w, h);
       g.fillStyle = '#fff';
       g.font = '120px monospace';
       g.fillText(String(n), 100 + (n % 600), 300 + (n % 200));
       for (let i = 0; i < 200; i++) {
         g.fillStyle = `rgb(${(i * 37 + n * 11) % 256} ${(i * 91 + n * 5) % 256} ${(i * 53 + n * 3) % 256})`;
-        g.fillRect((i * 97 + n * 13) % 1240, (i * 53 + n * 7) % 680, 40, 40);
+        g.fillRect((i * 97 + n * 13) % (w - 40), (i * 53 + n * 7) % (h - 40), 40, 40);
       }
-    }, 33);
-    return c.captureStream(30);
+    }, 1000 / fps);
+    return c.captureStream(fps);
   };
 };
 
@@ -86,7 +89,7 @@ try {
   // SENDER=firefox: alice shares from Playwright's Firefox (CI installs only Chromium).
   const alice = await browser('alice', [], { firefox: process.env.SENDER === 'firefox' });
   const bob = await browser('bob');
-  await alice.page.addInitScript(fakeScreen);
+  await alice.page.addInitScript(fakeScreen, [W, H, FPS]);
   for (const p of [alice.page, bob.page]) await p.addInitScript(noCandidates);
   await signup(alice.page, ownerLink, 'alice');
   const invite = await alice.page.evaluate(async () => {
@@ -101,11 +104,12 @@ try {
   await join(alice.page);
   await join(bob.page);
 
-  for (const preset of ['sharp', 'smooth']) {
+  for (const preset of (process.env.PRESETS ?? 'sharp,smooth').split(',')) {
     await alice.page.getByRole('button', { name: 'Share screen' }).click();
     const dialog = alice.page.getByRole('dialog', { name: 'Share your screen' });
     await dialog.waitFor();
     await dialog.getByRole('combobox').first().selectOption(preset);
+    if (process.env.KBPS) await dialog.getByRole('slider').fill(process.env.KBPS);
     await dialog.getByRole('button', { name: 'Start sharing' }).click();
     await until('bob gets frames', 15000, async () => ((await video(bob.page)).in?.framesDecoded ?? 0) > 30);
     link.setUpKbps(0);
