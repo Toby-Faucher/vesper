@@ -14,6 +14,8 @@
   // The soundboard in the call tray (ADR 0018): a button and its board of clips. With "Alt+1 to 9 play clips" on (off at
   // first: Firefox on Linux picks tabs with them), Alt+1 to Alt+9 play the first nine
   // while the call runs, open or not. A clip plays for everyone in the call when the server says so, you too.
+  // The mockup's 372 px popover, as on desktop (desktop/src/ui/board.rs). The board is that less the frame (4 px padding, 1 px border).
+  const WIDTH = 372;
   let anchor = $state<HTMLButtonElement | null>(null);
   let open = $state(false);
   let query = $state('');
@@ -63,8 +65,8 @@
 
 <svelte:window onkeydown={onkey} />
 <IconButton bind:el={anchor} icon={I.sounds} label="Sounds" tip="up" pressed={open} onclick={() => (open = !open)} />
-<Popover {anchor} {open} onclose={() => (open = false)} label="Sounds" side="top">
-  <div class="board w-93">
+<Popover {anchor} {open} onclose={() => (open = false)} label="Sounds" side="top" width={WIDTH}>
+  <div class="board max-w-full" style:width="{WIDTH - 10}px">
     <p class="flex h-9 items-baseline gap-2 px-3 pt-2 font-medium text-fg">Sounds <span class="text-xs font-normal text-fg-3">Everyone in the call hears them</span></p>
     {#if sounds.list.length > 9 || query}
       <label class="mx-3 mb-2 flex items-center gap-2">
@@ -88,7 +90,7 @@
           {@const on = sounds.playing === s.id}
           <li>
             <button type="button" class="clip" class:on onclick={() => playSound(s.id)} title={s.name}>
-              <b class="truncate">{s.name}</b>
+              <b>{s.name}</b>
               <span class="flex justify-between text-xs"><span class="tabular-nums">{clipLength(s.duration_ms)}</span>{#if on}<span>Playing</span>{:else if n < 9 && sounds.keys}<span class="tabular-nums">Alt+{n + 1}</span>{/if}</span>
             </button>
           </li>
@@ -122,10 +124,10 @@
 </Popover>
 
 <style>
-  .clip { display: flex; width: 100%; height: 50px; flex-direction: column; justify-content: space-between; border: 1px solid var(--line-subtle);
+  .clip { display: flex; width: 100%; height: 100%; min-height: 50px; flex-direction: column; justify-content: space-between; gap: 2px; border: 1px solid var(--line-subtle);
     border-radius: var(--radius); background: var(--bg-element); padding: 6px 9px; text-align: left; color: var(--fg-3);
     transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out); }
-  .clip b { font-weight: 500; font-size: 12.5px; color: var(--fg); }
+  .clip b { overflow-wrap: anywhere; font-weight: 500; font-size: 12.5px; line-height: 17px; color: var(--fg); }
   .clip:hover { background: var(--bg-hover); }
   .clip.on { border-color: var(--accent-line); background: var(--accent-subtle); }
   .clip.on b { color: var(--accent-fg); }

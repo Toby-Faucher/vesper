@@ -10,12 +10,13 @@ Usage: vesper-server create-owner | scripts/seed-staging.py <base url> <origin> 
 stdin holds the owner invite link from `vesper-server create-owner`. The script makes the owner and four members
 (random passwords, never printed or kept: staging signs in with VESPER_DEV_AUTOLOGIN), two more rooms, chat
 history with replies and reactions, five custom emoji, an open poll with votes and four soundboard clips. Pictures
-and clips are drawn here (circles and tones), so it needs nothing but Python 3. Run it once, on an empty server.
+are drawn here (circles); the clips are real CC0 sounds in scripts/seed-assets/sounds/ (sources and licenses in
+SOUNDS-LICENSES.md there). It needs nothing but Python 3. Run it once, on an empty server.
 """
 
-import io
 import json
 import math
+import pathlib
 import secrets
 import struct
 import sys
@@ -23,7 +24,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import wave
 import zlib
 
 
@@ -83,23 +83,6 @@ def png(size, rgb, ring):
             + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b""))
 
 
-def tone(notes, ms=180):
-    """A 48 kHz mono WAV: each frequency in `notes` for `ms`, with a short fade so it does not click."""
-    rate, frames = 48000, bytearray()
-    n = rate * ms // 1000
-    for f in notes:
-        for i in range(n):
-            fade = min(1.0, i / 480, (n - i) / 480)
-            frames += struct.pack("<h", int(12000 * fade * math.sin(2 * math.pi * f * i / rate)))
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(rate)
-        w.writeframes(bytes(frames))
-    return buf.getvalue()
-
-
 MEMBERS = [
     ("mira", "Mira", "#e5737a", "Plays bass, badly."),
     ("jonas", "Jonas", "#5fb3a1", "Here for the polls."),
@@ -115,11 +98,12 @@ EMOJI = {
     "chill": ((70, 160, 220), (0.45, 0.6)),
 }
 
+CLIPS = pathlib.Path(__file__).resolve().parent / "seed-assets" / "sounds"
 SOUNDS = {
-    "Ta-da": [523, 659, 784, 1047],
-    "Sad trombone": [392, 370, 349, 330],
-    "Ding": [1319],
-    "Alarm": [880, 660, 880, 660, 880],
+    "Ta-da": "ta-da.mp3",
+    "Sad trombone": "sad-trombone.mp3",
+    "Ding": "ding.mp3",
+    "Alarm": "alarm.mp3",
 }
 
 
@@ -154,9 +138,9 @@ def main():
         owner.call("PUT", f"/api/emoji/{name}", raw=png(96, rgb, ring), ctype="image/png")
     print(f"custom emoji: {', '.join(EMOJI)}")
 
-    for name, notes in SOUNDS.items():
-        owner.call("POST", "/api/sounds?" + urllib.parse.urlencode({"name": name}), raw=tone(notes),
-                   ctype="audio/wav")
+    for name, clip in SOUNDS.items():
+        owner.call("POST", "/api/sounds?" + urllib.parse.urlencode({"name": name}), raw=(CLIPS / clip).read_bytes(),
+                   ctype="audio/mpeg")
     print(f"soundboard clips: {', '.join(SOUNDS)}")
 
     for name in ["games", "music"]:

@@ -15,3 +15,5 @@ web/public/dsp
 **/*.db-wal
 **/*.db-shm
 **/*.sqlite*
+# Staging seed data (scripts/seed-staging.py), not part of the server.
+scripts/seed-assets
