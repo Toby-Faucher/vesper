@@ -188,10 +188,14 @@ describe('upload', () => {
     onabort?: () => void;
     aborted = 0;
     sent: unknown = null;
+    headers: Record<string, string> = {};
     constructor() {
       FakeXhr.last = this;
     }
     open() {}
+    setRequestHeader(k: string, v: string) {
+      this.headers[k] = v;
+    }
     send(body: unknown) {
       this.sent = body;
     }
@@ -207,6 +211,7 @@ describe('upload', () => {
     const ctrl = new AbortController();
     const p = upload(1, file(), undefined, ctrl.signal);
     expect(FakeXhr.last.sent).not.toBeNull();
+    expect(FakeXhr.last.headers).toEqual({ 'vesper-protocol': '3' });
     ctrl.abort();
     await expect(p).rejects.toMatchObject({ name: 'AbortError' });
     expect(FakeXhr.last.aborted).toBe(1);

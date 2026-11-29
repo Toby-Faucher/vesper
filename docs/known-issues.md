@@ -218,7 +218,11 @@ Last updated 2026-11-26. Nothing here was run in a headed browser or a real depl
 - Not verified: real keys, a real tray, start with the computer, real audio through DeepFilterNet, and running on Windows.
 - A server newer than the app: the app cannot update itself the way the web reloads. On a newer server version it shows
   "This server runs a newer Vesper. Update the app..." in the banner and keeps working; a `hello` it cannot read shows that it
-  cannot talk to the server. A socket message of a kind it does not know is skipped.
+  cannot talk to the server. A socket message of a kind it does not know is skipped. From 3.0 the app says its protocol and
+  features when it opens the socket ([ADR 0017](decisions/0017-protocol-contract.md)): a server one major version ahead
+  still serves it, without the features the app does not have; a server further ahead sends `unsupported` (close 4005), and
+  the app says it cannot talk to the server and stops reconnecting until it is updated. A 2.x app on a 3.0 server works, with
+  no custom emoji, polls or soundboard. Not verified: a real 2.5 build against a 3.0 server (the server tests play one).
 - The call's UDP socket is IPv4 only, so an SFU reachable only over IPv6 does not connect.
 - Not verified on real devices or across a real network with NAT: the voice tests run on loopback with fake audio.
 - Screen share from the desktop app ([ADR 0011](decisions/0011-desktop-screen-share-send.md)): the pure Rust VP8 encoder is single

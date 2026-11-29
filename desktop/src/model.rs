@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use vesper_protocol::compat::Features;
 use vesper_protocol::{ClientMsg, ErrorCode, ForceMute, Message, Role, RoomKind, ServerMsg};
 
 use crate::net::{Cmd, Event};
@@ -390,6 +391,9 @@ pub struct Model {
     pub saved: Option<PathBuf>,
     /// When the socket tries again, while offline.
     pub retry_at: Option<Instant>,
+    /// The features the server picked for this socket (`hello.features`, ADR 0017). Show a feature only while it is
+    /// here: a server that does not serve it (an older one) leaves it out.
+    pub features: Features,
     /// Incoming DM calls (room, caller), oldest first: the first one shows.
     pub rings: Vec<(i64, String)>,
     /// A person card's request runs (`dm`, `force-mute`, ...), and why the last one failed.
@@ -534,6 +538,7 @@ impl Default for Model {
             jump: None,
             saved: None,
             retry_at: None,
+            features: Features::NONE,
             rings: vec![],
             person_busy: "",
             person_error: String::new(),
@@ -719,7 +724,10 @@ impl Model {
                     self.error = e;
                 }
             }
-            Event::Incompatible => self.notice = TOO_NEW.into(),
+            // The server does not serve this app's protocol; the socket does not come back until the app is updated.
+            Event::Incompatible => {
+                (self.online, self.notice, self.retry_at) = (false, TOO_NEW.into(), None);
+            }
             Event::Pins { room, pins } => match (&mut self.pins, pins) {
                 (Some((r, list)), Ok(p)) if *r == room => *list = Some(p),
                 (_, Ok(_)) => {}
@@ -814,8 +822,9 @@ impl Model {
             _ => {}
         }
         let shown = self.active.filter(|id| self.state.find_room(*id).is_some());
-        if let ServerMsg::Hello { .. } = m {
+        if let ServerMsg::Hello { features, .. } = &m {
             (self.online, self.notice, self.retry_at) = (true, String::new(), None);
+            self.features = features.iter().copied().collect();
             let theirs = self.state.me.as_ref().map(|m| m.server.version.as_str());
             if theirs.is_some_and(|v| newer(v, vesper_protocol::VERSION)) {
                 self.notice = UPDATE_APP.into();
@@ -3754,7 +3763,23 @@ mod tests {
             "the banner says the connection is lost"
         );
         m.apply(Event::Incompatible);
-        assert_eq!(m.notice, TOO_NEW);
+        assert_eq!((m.online, m.notice.as_str()), (false, TOO_NEW));
+    }
+
+    #[test]
+    fn hello_says_which_features_this_socket_has() {
+        use vesper_protocol::Feature;
+        let mut m = signed_in();
+        assert_eq!(m.features, Features::NONE, "from a server before 3.0");
+        let mut hi = hello();
+        if let ServerMsg::Hello { features, .. } = &mut hi {
+            *features = vec![Feature::Polls, Feature::Soundboard];
+        }
+        server(&mut m, hi);
+        assert!(m.features.has(Feature::Polls) && m.features.has(Feature::Soundboard));
+        assert!(!m.features.has(Feature::CustomEmoji));
+        server(&mut m, hello());
+        assert_eq!(m.features, Features::NONE, "a later hello replaces them");
     }
 
     #[test]

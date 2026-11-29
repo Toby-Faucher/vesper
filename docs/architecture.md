@@ -153,6 +153,10 @@ Error codes: `room_full`, `bad_message`, `forbidden`, `rate_limited`, `share_cap
    3.0 reads as "cannot talk to this server") and a 4005 close. The socket's `Outbox` keeps its `Wire`: every message to it goes
    through `Wire::adapt` (dropped when it needs a feature the socket lacks, converted when protocol 2 reads another shape), and a
    client message whose feature the socket lacks is `bad_message`. Nothing else in the server checks a version.
+   The web app (`web/src/lib/protocol.ts`, checked against the Rust constants by a `vesper-protocol` test) and the desktop app
+   (`desktop/src/net.rs` `ws_url`) ask for their protocol and every feature they have, keep `hello.features` (`session.features`,
+   `Model::features`) and show a feature only while it is there. Both send `Vesper-Protocol` on every `/api` request; the server
+   does not read it until a REST body changes shape. On 4005 neither reconnects.
 2. The server writes `hello` first: the user and session, every user, the rooms this user can see, and who is in voice in them.
    The socket joins the hub before `hello` is read, so no change in between is lost; changes queued meanwhile follow `hello`.
    Right after it joins the hub, the server checks the session again: a logout, ban or expiry that landed after the upgrade

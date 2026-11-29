@@ -9,6 +9,8 @@ import { STALLED, Signaling } from './signaling';
 import { applyServerMsg, emptyState, type AppState } from './state';
 import type { Me } from './gen/Me';
 import type { MessagePage } from './gen/MessagePage';
+import type { Feature } from './gen/Feature';
+import { CLOSE_UNSUPPORTED, wireQuery } from './protocol';
 
 /** The current path, without the query and the fragment. App.svelte renders from it. */
 export const route = $state({ path: location.pathname });
@@ -45,7 +47,7 @@ export function takeInvite(): string {
   return code;
 }
 
-export const wsUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+export const wsUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?${wireQuery()}`;
 
 // Retry n waits a random 50 to 100% of min(30 s, 2 s * 2^n), so tabs do not retry in step after a restart.
 export const backoffMs = (n: number) => Math.min(30000, 2000 * 2 ** n) * (0.5 + Math.random() / 2);
@@ -76,6 +78,8 @@ export const session = $state({
   /** The server now runs another build than the one this page started with: the socket is closed for good and the page
    * asks for a reload. Never reloads by itself, so a mismatch can not loop. */
   stale: false,
+  /** The features the server picked for this socket (`hello.features`). Show a feature only while it is here. */
+  features: [] as Feature[],
 
   /** Opens the one socket for this page. Reconnects after a drop, except on 4001 (go to sign in) and 4003. */
   connect(): void {
@@ -122,6 +126,7 @@ function open(): void {
       upAt = Date.now();
       session.online = true;
       uploadCap.max = m.me.upload_max;
+      session.features = m.features ?? [];
     }
     const prev = session.state;
     session.state = applyServerMsg(prev, m);
@@ -139,6 +144,7 @@ function open(): void {
     if (byClient) return;
     if (code === 4001) toLogin('Your session ended. Sign in again.');
     else if (code === 4003) session.notice = 'A moderator disconnected you.';
+    else if (code === CLOSE_UNSUPPORTED) session.notice = 'This server runs a newer Vesper. Reload the page.';
     else if (code === STALLED) retry(0); // the network was fine a moment ago: try at once, so a call can resume
     else retry();
   });
