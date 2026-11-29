@@ -713,12 +713,22 @@ server says so. Nothing goes through the mic path (mic, echo cancellation, gain,
   shows them; they match the key position (`KeyboardEvent.code`), so any layout works. Whether Firefox still switches the tab
   with the switch on is not verified. Admin > Sounds (`routes/admin/Sounds.svelte`, for
   moderators and the owner) adds, previews (here only), renames and removes clips.
+- The desktop app: `desktop/src/sounds.rs` holds the same state as the web store (the list, the files by URL, the play
+  budget, the 3 s error claim, the "Playing" mark) and is driven by `model.rs`: `hello` with `soundboard` sends `LoadSounds`,
+  `sounds_changed` replaces the list, `sound_play` queues the file while joined and not deafened. The view takes the queue after
+  each event and `ui/sound.rs` `play_clip` decodes it (`vesper-clip`'s Ogg reader, the call's own Opus decoder) and plays it on
+  the chosen speakers on a thread of its own, like the ring: apart from the call's mix, never through the mic path. The board
+  (`ui/board.rs`) is the web's: Sounds after Share screen, three columns, search past nine clips, Alt+1 to Alt+9 in a call, the
+  clip volume (Settings `clip_volume`, default 60) and Add clip (a file picker; the name is the file's). Admin > Sounds lists
+  the clips and lets moderators and the owner remove them; renaming is on the web only.
 
 Tests: `tests/sounds.rs` (REST, transcoding, roles, the setting, `sounds_changed` only to soundboard sockets), `tests/signaling.rs`
 (a play reaches the call and not a 2.x app in it, the rate limit, force-mute), `vesper-protocol` `compat.rs` (the guard test and
 `only_a_socket_with_the_soundboard_gets_its_messages`), `vesper-clip` (transcoding and the Ogg file), `vesper-store` `tests/sounds.rs`,
 web `sounds.test.ts` and `sounds-store.test.ts`, and the e2e `two-browser.mjs` "soundboard" step (bob plays a clip from the board and with
-Alt+1; both pages start it; Admin > Sounds lists it).
+Alt+1; both pages start it; Admin > Sounds lists it), and on the desktop `sounds.rs`, `model.rs`
+`the_soundboard_loads_on_hello_and_plays_only_in_a_call`, `ui/sound.rs` `a_clip_file_decodes_to_its_samples` and the view test
+`the_board_plays_a_clip_from_the_call_tray`.
 
 ## Performance
 

@@ -95,6 +95,8 @@ pub struct Settings {
     /// Settings > Notifications: the ring of a DM call, and its volume, 0 to 100 (the web's `vesper.notify`).
     pub ring: bool,
     pub volume: u32,
+    /// Soundboard clips, for you: 0 to 100 (the web's `vesper.clipVolume`).
+    pub clip_volume: u32,
     /// The share dialog's last choice, as the web's `vesper.share`: Sharp (else Smooth), the frame rate, the size and
     /// the bitrate (none: the preset's).
     pub share_fps: u32,
@@ -169,6 +171,7 @@ impl Default for Settings {
             scheme: "dark".into(),
             ring: true,
             volume: 50,
+            clip_volume: 60,
             share_fps: 15,
             share_kbps: None,
             share_sharp: true,
@@ -367,6 +370,7 @@ mod tests {
             scheme: "system".into(),
             ring: false,
             volume: 30,
+            clip_volume: 35,
             share_fps: 30,
             share_kbps: Some(4_000),
             share_sharp: false,

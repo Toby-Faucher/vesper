@@ -150,6 +150,15 @@ pub enum Cmd {
     DownloadUpdate(crate::update::Offer),
     /// Check the waiting build again and swap it in: `Event::UpdateInstalled` or `Event::UpdateFailed`.
     InstallUpdate(crate::update::Staged),
+    /// `GET /api/sounds`: `Event::SoundList`.
+    LoadSounds,
+    /// A clip's file (`sounds::url`), at most the server's 256 KiB: `Event::ClipFile`.
+    FetchClip(String),
+    /// `POST /api/sounds?name=` with the file at `path` as the body: `Event::SoundAdded`.
+    AddSound {
+        name: String,
+        path: PathBuf,
+    },
     /// Any other JSON route (the Settings and admin pages). The answer comes back as `Event::Http` with `tag`.
     Http {
         tag: String,
@@ -239,6 +248,14 @@ pub enum Event {
     EditFailed(String),
     /// A `hello` this build cannot read: the server runs a newer Vesper.
     Incompatible,
+    /// The soundboard's list (ADR 0018).
+    SoundList(Result<vesper_protocol::SoundList, String>),
+    ClipFile {
+        url: String,
+        file: Result<Vec<u8>, String>,
+    },
+    /// An Add clip: the clip, or the server's reason in plain words.
+    SoundAdded(Result<vesper_protocol::Sound, String>),
     Pins {
         room: i64,
         pins: Result<Vec<Message>, String>,
@@ -765,6 +782,71 @@ impl Api {
             return Err(Fail::Api { status, code });
         }
         Ok(res)
+    }
+
+    pub async fn sounds(&self) -> Result<vesper_protocol::SoundList, Fail> {
+        self.call(Method::GET, "/api/sounds", None).await
+    }
+
+    /// A soundboard clip's file. Only the server's own clip path; at most 256 KiB (the database's limit).
+    pub async fn clip(&self, url: &str) -> Result<Vec<u8>, Fail> {
+        let (path, v) = url.split_once("?v=").ok_or(Fail::NotVesper)?;
+        let ok = path
+            .strip_prefix("/api/sounds/")
+            .and_then(|p| p.strip_suffix("/audio"))
+            .is_some_and(|id| id.parse::<i64>().is_ok());
+        if !ok
+            || !v
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b.is_ascii_alphanumeric())
+        {
+            return Err(Fail::NotVesper);
+        }
+        let mut res = self.get_ok(path, &[("v", v)]).await?;
+        let mut bytes = vec![];
+        while let Some(chunk) = res.chunk().await.map_err(|_| Fail::Network)? {
+            if bytes.len() + chunk.len() > 256 * 1024 {
+                return Err(TOO_LARGE);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+
+    /// `POST /api/sounds?name=`: the file as the raw body. A refusal comes back in the server's words when it gave
+    /// a reason (a 400: not audio, silent, too long), else in the usual ones.
+    pub async fn add_sound(
+        &self,
+        name: &str,
+        path: &Path,
+    ) -> Result<vesper_protocol::Sound, String> {
+        let body = tokio::fs::read(path)
+            .await
+            .map_err(|_| "That file could not be read.".to_string())?;
+        if body.len() > vesper_protocol::SOUND_MAX_BYTES as usize {
+            return Err(crate::sounds::TOO_BIG.into());
+        }
+        let mut url = self
+            .base
+            .join("/api/sounds")
+            .map_err(|_| Fail::NotVesper.text().to_string())?;
+        url.query_pairs_mut().append_pair("name", name);
+        let res = self
+            .http
+            .post(url)
+            .body(body)
+            .send()
+            .await
+            .map_err(|_| Fail::Network.text().to_string())?;
+        let status = res.status().as_u16();
+        if res.status().is_success() {
+            return res.json().await.map_err(|_| Fail::NotVesper.text().into());
+        }
+        let e = res.json::<ApiError>().await.ok();
+        Err(crate::sounds::refusal(
+            status,
+            e.as_ref().map_or("", |e| e.message.as_str()),
+        ))
     }
 
     /// `PUT /api/me/avatar`: the raw picture; the answer is my `UserInfo`.
@@ -1539,6 +1621,26 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
                 }
                 Err(f) => (Err(f), Event::ChangeFailed(f.text().into())),
             }
+        }
+        Cmd::LoadSounds => {
+            let r = api.sounds().await;
+            (
+                r.as_ref().map(|_| ()).map_err(|f| *f),
+                Event::SoundList(r.map_err(|f| f.text().into())),
+            )
+        }
+        Cmd::FetchClip(url) => {
+            let r = api.clip(&url).await;
+            (
+                r.as_ref().map(|_| ()).map_err(|f| *f),
+                Event::ClipFile {
+                    url,
+                    file: r.map_err(|f| f.text().into()),
+                },
+            )
+        }
+        Cmd::AddSound { name, path } => {
+            (Ok(()), Event::SoundAdded(api.add_sound(&name, &path).await))
         }
         Cmd::LoadPins(room) => {
             let r = api.pins(room).await;

@@ -735,6 +735,10 @@ impl Vesper {
         if ptt || self.model.ptt_open {
             return;
         }
+        if self.clip_shortcut(&e.keystroke, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(s) = shortcut(&e.keystroke, self.typing(window, cx)) else {
             return;
         };

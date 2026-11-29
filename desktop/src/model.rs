@@ -423,6 +423,8 @@ pub struct Model {
     pub want_room: Option<i64>,
     /// A `vesper://invite` link's code: the sign in screen offers to create an account with it.
     pub invite: Option<vesper_protocol::Secret>,
+    /// The soundboard (ADR 0018), while the socket has the `soundboard` feature.
+    pub sounds: crate::sounds::Sounds,
 }
 
 /// Where an update is. Nothing shows until a build is downloaded and checked; `Failed` says why and offers it again.
@@ -563,6 +565,7 @@ impl Default for Model {
             update_checks: Default::default(),
             want_room: None,
             invite: None,
+            sounds: crate::sounds::Sounds::default(),
         }
     }
 }
@@ -743,6 +746,15 @@ impl Model {
             Event::Incompatible => {
                 (self.online, self.notice, self.retry_at) = (false, TOO_NEW.into(), None);
             }
+            Event::SoundList(Ok(l)) => return self.sounds.listed(l),
+            Event::SoundList(Err(e)) => self.sounds.say(&e, Instant::now()),
+            Event::ClipFile { url, file } => {
+                self.sounds.fetched(url, file, Instant::now());
+            }
+            Event::SoundAdded(r) => {
+                self.sounds.adding = false;
+                self.sounds.add_error = r.err().unwrap_or_default();
+            }
             Event::Pins { room, pins } => match (&mut self.pins, pins) {
                 (Some((r, list)), Ok(p)) if *r == room => *list = Some(p),
                 (_, Ok(_)) => {}
@@ -810,6 +822,18 @@ impl Model {
     }
 
     fn server_msg(&mut self, m: ServerMsg) -> Vec<Cmd> {
+        let now = Instant::now();
+        // The soundboard's own messages, and an error that answers a play: not the call's business.
+        match &m {
+            ServerMsg::SoundsChanged { sounds } => return self.sounds.changed(sounds.clone()),
+            ServerMsg::SoundPlay { sound_id, .. } => {
+                let c = &self.call;
+                let listening = c.phase == Phase::Joined && !c.deafened;
+                return self.sounds.heard(*sound_id, listening, now);
+            }
+            ServerMsg::Error { code, .. } if self.sounds.claim(*code, now) => return vec![],
+            _ => {}
+        }
         self.state.apply(&m);
         self.chat.apply(&m);
         let mut cmds = vec![];
@@ -851,6 +875,11 @@ impl Model {
                 });
             } else {
                 self.emoji.clear();
+            }
+            // The list again on every socket: clips may have changed while it was down.
+            self.sounds.clear();
+            if self.features.has(Feature::Soundboard) {
+                cmds.push(Cmd::LoadSounds);
             }
             let theirs = self.state.me.as_ref().map(|m| m.server.version.as_str());
             if theirs.is_some_and(|v| newer(v, vesper_protocol::VERSION)) {
@@ -1813,6 +1842,39 @@ impl Model {
     /// The custom emoji called `name`, when the server has it.
     pub fn find_emoji(&self, name: &str) -> Option<&CustomEmoji> {
         self.emoji.iter().find(|e| e.name == name)
+    }
+
+    /// The soundboard is on this socket: the board's button shows in a call.
+    pub fn has_sounds(&self) -> bool {
+        self.features.has(Feature::Soundboard)
+    }
+
+    /// Play a clip for the call (the board, or Alt+1 to Alt+9 with `id` from `sound_at`). Only in a call.
+    pub fn play_sound(&mut self, id: i64) -> Vec<Cmd> {
+        if !self.has_sounds() || self.call.phase != Phase::Joined {
+            return vec![];
+        }
+        self.sounds.play(id, Instant::now())
+    }
+
+    /// Alt+1 to Alt+9: the clip at `n` (0 to 8) in board order.
+    pub fn sound_at(&self, n: usize) -> Option<i64> {
+        (n < 9)
+            .then(|| self.sounds.list.get(n).map(|s| s.id))
+            .flatten()
+    }
+
+    /// Add clip: the file at `path`, named `name`. The server transcodes it; `sounds_changed` brings it to the board.
+    pub fn add_sound(&mut self, name: &str, path: std::path::PathBuf) -> Vec<Cmd> {
+        let Some(name) = vesper_protocol::sound_name(name) else {
+            self.sounds.add_error = "A name is 1 to 32 characters.".into();
+            return vec![];
+        };
+        if self.sounds.adding {
+            return vec![];
+        }
+        (self.sounds.adding, self.sounds.add_error) = (true, String::new());
+        vec![Cmd::AddSound { name, path }]
     }
 
     pub fn sign_out(&mut self) -> Vec<Cmd> {
@@ -3812,6 +3874,72 @@ mod tests {
         );
         m.apply(Event::Incompatible);
         assert_eq!((m.online, m.notice.as_str()), (false, TOO_NEW));
+    }
+
+    #[test]
+    fn the_soundboard_loads_on_hello_and_plays_only_in_a_call() {
+        use vesper_protocol::{Feature, Sound, SoundList};
+        let clip = Sound {
+            id: 7,
+            name: "bruh".into(),
+            duration_ms: 1000,
+            added_by: "b".repeat(32),
+            version: "abc".into(),
+        };
+        let mut m = in_call();
+        let mut hi = hello();
+        if let ServerMsg::Hello { features, .. } = &mut hi {
+            *features = vec![Feature::Soundboard];
+        }
+        let cmds = server(&mut m, hi);
+        assert!(
+            cmds.iter().any(|c| matches!(c, Cmd::LoadSounds)),
+            "{cmds:?}"
+        );
+        let cmds = m.apply(Event::SoundList(Ok(SoundList {
+            sounds: vec![clip.clone()],
+            can_add: true,
+            can_manage: false,
+            max_ms: 5000,
+            max_bytes: 1 << 19,
+        })));
+        assert!(matches!(cmds.as_slice(), [Cmd::FetchClip(u)] if u == "/api/sounds/7/audio?v=abc"));
+        m.apply(Event::ClipFile {
+            url: "/api/sounds/7/audio?v=abc".into(),
+            file: Ok(b"OggS".to_vec()),
+        });
+        assert_eq!(m.sound_at(0), Some(7));
+        assert_eq!(m.sound_at(1), None);
+        let cmds = m.play_sound(7);
+        assert!(matches!(
+            cmds.as_slice(),
+            [Cmd::Signal(ClientMsg::PlaySound { sound_id: 7 })]
+        ));
+        // The server's answer is the board's, not a call error.
+        server(
+            &mut m,
+            ServerMsg::Error {
+                code: ErrorCode::RateLimited,
+                message: "Too many clips.".into(),
+            },
+        );
+        assert!(m.call.error.is_empty(), "{}", m.call.error);
+        let play = ServerMsg::SoundPlay {
+            sound_id: 7,
+            user_id: "b".repeat(32),
+        };
+        server(&mut m, play.clone());
+        assert_eq!(m.sounds.to_play.len(), 1, "in the call: it plays");
+        m.sounds.to_play.clear();
+        m.call.deafened = true;
+        server(&mut m, play.clone());
+        assert!(m.sounds.to_play.is_empty(), "deafened: it does not");
+        // Out of a call nothing is sent or played.
+        let mut out = signed_in();
+        out.sounds = std::mem::take(&mut m.sounds);
+        assert!(out.play_sound(7).is_empty());
+        server(&mut out, play);
+        assert!(out.sounds.to_play.is_empty());
     }
 
     #[test]

@@ -339,6 +339,7 @@ impl Vesper {
             .collect();
         let (dh, details_hover) = motion::hover("call-details", window, cx);
         let share = self.share_control(cx);
+        let sounds = self.sounds_button(cx);
 
         let row = div()
             .flex()
@@ -444,6 +445,7 @@ impl Vesper {
                 ),
             )
             .children(share)
+            .children(sounds)
             .when_some(ptt, |d, (key, held)| d.child(ptt_pill(&key, held, &t)))
             .child(sep())
             .child(

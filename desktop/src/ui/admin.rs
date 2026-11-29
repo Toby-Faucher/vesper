@@ -34,6 +34,7 @@ pub enum Section {
     Invites,
     Members,
     Emoji,
+    Sounds,
     Rooms,
     Disk,
     Server,
@@ -45,6 +46,7 @@ impl Section {
             Section::Invites => "Invites",
             Section::Members => "Members",
             Section::Emoji => "Emoji",
+            Section::Sounds => "Sounds",
             Section::Rooms => "Rooms",
             Section::Disk => "Disk use",
             Section::Server => "Server",
@@ -60,6 +62,7 @@ impl Section {
             Section::Invites,
             Section::Members,
             Section::Emoji,
+            Section::Sounds,
             Section::Rooms,
             Section::Disk,
             Section::Server,
@@ -76,11 +79,17 @@ pub fn sections_for(role: Role) -> &'static [Section] {
             Section::Invites,
             Section::Members,
             Section::Emoji,
+            Section::Sounds,
             Section::Rooms,
             Section::Disk,
             Section::Server,
         ],
-        Role::Moderator => &[Section::Invites, Section::Members, Section::Emoji],
+        Role::Moderator => &[
+            Section::Invites,
+            Section::Members,
+            Section::Emoji,
+            Section::Sounds,
+        ],
         Role::Member => &[],
     }
 }
@@ -193,6 +202,8 @@ pub enum Ask {
     /// Delete a custom emoji, by name.
     DeleteEmoji(String),
     Members(RoomInfo, Vec<String>),
+    /// Remove a soundboard clip.
+    RemoveSound(vesper_protocol::Sound),
 }
 
 #[derive(Default)]
@@ -306,6 +317,12 @@ impl Vesper {
                 a.loading = true;
                 self.http("admin:server", Method::GET, "/api/admin/server", None);
             }
+            // The list is the soundboard's (`sounds.rs`), which `sounds_changed` keeps current.
+            Section::Sounds => {
+                if self.model.has_sounds() && !self.model.sounds.loaded {
+                    self.run(vec![crate::net::Cmd::LoadSounds]);
+                }
+            }
             Section::Emoji | Section::Rooms => {}
         }
     }
@@ -364,6 +381,13 @@ impl Vesper {
                         a.create_error = "The server sent an answer this app cannot read.".into()
                     }
                     Err(f) => a.create_error = fail_text(f),
+                }
+            }
+            "sound-remove" => {
+                a.ask_busy = false;
+                match r {
+                    Ok(_) => a.ask = None,
+                    Err(f) => a.ask_error = fail_text(f),
                 }
             }
             "revoke" => {
@@ -585,6 +609,7 @@ impl Vesper {
             Section::Rooms => self.render_rooms(window, cx),
             Section::Disk => self.render_disk(cx),
             Section::Server => self.render_server(cx),
+            Section::Sounds => self.render_sounds(cx),
         };
         (Some(s.name()), body)
     }
@@ -1546,6 +1571,108 @@ impl Vesper {
             .child(self.refresh_button("admin:disk", "/api/admin/disk", cx))
     }
 
+    /// Admin > Sounds (ADR 0018, `routes/admin/Sounds.svelte`): the clips, their length and who added them; moderators
+    /// and the owner remove them. Adding is on the board in a call; renaming is on the web.
+    fn render_sounds(&mut self, cx: &mut Context<Self>) -> Div {
+        let t = theme::tokens(cx).clone();
+        let m = &self.model;
+        if !m.has_sounds() {
+            return v_flex().child(text(
+                "This server has no soundboard. It runs a Vesper before 3.0.",
+                t.fg_2,
+                false,
+            ));
+        }
+        let s = &m.sounds;
+        let list = s.list.clone();
+        let manage = s.can_manage;
+        let names: Vec<String> = list
+            .iter()
+            .map(|x| {
+                m.state.users.get(&x.added_by).map_or_else(
+                    || "Someone who left".to_string(),
+                    |u| u.display_name.clone(),
+                )
+            })
+            .collect();
+        let count = format!("{} of {}", list.len(), vesper_protocol::SOUND_MAX_COUNT);
+        let body = if !s.loaded {
+            text("Loading...", t.fg_2, false)
+        } else if list.is_empty() {
+            text(
+                "No clips yet. People in a call add and play them from the Sounds button.",
+                t.fg_2,
+                false,
+            )
+        } else {
+            v_flex()
+                .debug_selector(|| "sounds-table".into())
+                .child(head(
+                    &[
+                        (None, "Name"),
+                        (Some(80.), "Length"),
+                        (Some(160.), "Added by"),
+                        (Some(112.), ""),
+                    ],
+                    cx,
+                ))
+                .children(list.into_iter().zip(names).map(|(x, who)| {
+                    let id = x.id;
+                    let remove = manage.then(|| {
+                        let s = x.clone();
+                        Button::new(SharedString::from(format!("sound-remove-{id}")), "Remove")
+                            .variant(Variant::DangerGhost)
+                            .small()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.page.admin.ask = Some(Ask::RemoveSound(s.clone()));
+                                this.page.admin.ask_error.clear();
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    });
+                    row(
+                        vec![
+                            (
+                                None,
+                                div()
+                                    .debug_selector(move || format!("sound-row-{id}"))
+                                    .min_w_0()
+                                    .ellipsis()
+                                    .child(x.name.clone())
+                                    .into_any_element(),
+                            ),
+                            (
+                                Some(80.),
+                                div()
+                                    .text_color(t.fg_2)
+                                    .child(crate::sounds::length(x.duration_ms))
+                                    .into_any_element(),
+                            ),
+                            (
+                                Some(160.),
+                                div()
+                                    .min_w_0()
+                                    .ellipsis()
+                                    .text_color(t.fg_2)
+                                    .child(who)
+                                    .into_any_element(),
+                            ),
+                            (
+                                Some(112.),
+                                remove.unwrap_or_else(|| div().into_any_element()),
+                            ),
+                        ],
+                        cx,
+                    )
+                }))
+        };
+        v_flex()
+            .max_w(px(720.))
+            .gap(px(16.))
+            .child(h3(format!("Clips {count}"), cx))
+            .child(body)
+    }
+
     fn render_server(&mut self, cx: &mut Context<Self>) -> Div {
         let t = theme::tokens(cx).clone();
         let body = match &self.page.admin.server {
@@ -1774,6 +1901,28 @@ impl Vesper {
                         )
                     }),
                 ))),
+            Ask::RemoveSound(s) => {
+                let id = s.id;
+                Dialog::new(format!("Remove {}?", s.name))
+                    .child(text(
+                        "It goes from everyone's board at once. This cannot be undone.",
+                        t.fg_2,
+                        false,
+                    ))
+                    .footer(h_flex().gap_2().child(cancel).child(go(
+                        "Remove",
+                        Variant::Danger,
+                        cx,
+                        Box::new(move |this, _, _| {
+                            this.http(
+                                "admin:sound-remove",
+                                Method::DELETE,
+                                format!("/api/sounds/{id}"),
+                                None,
+                            )
+                        }),
+                    )))
+            }
             Ask::Archive(r) => {
                 let id = r.id;
                 Dialog::new(format!("Archive {}?", r.name))
