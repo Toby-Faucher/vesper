@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
+use gpui::AppContext as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardEntry, ClipboardItem, Context, Corner, Div, ElementId,
@@ -25,7 +26,7 @@ use gpui::{
     StyledText, Window, anchored, deferred, div, img, linear_color_stop, linear_gradient, px,
     transparent_black,
 };
-use gpui_component::input::{Input, RopeExt};
+use gpui_component::input::{Input, InputState, RopeExt};
 use vesper_protocol::{Attachment, AttachmentKind, Message, UserInfo};
 
 use super::c::{self, Avatar, Ellipsis, MenuItem, mix, popover_frame};
@@ -810,6 +811,14 @@ impl Vesper {
                 .whitespace_nowrap()
                 .child(SelText::new((CHAT, id, P_NOTE), n))
         });
+        // A poll (feature `polls`) is its card in place of the text; its body is the question.
+        if let Some(poll) = msg.poll.as_ref().filter(|_| !msg.deleted) {
+            let card = self.poll_card(id, poll, t, cx);
+            return content
+                .child(card)
+                .children(note)
+                .children(self.reactions(msg, cx));
+        }
         let long = is_long(&msg.body);
         let open = self.tl.expanded.contains(&id);
         let mut text: Vec<AnyElement> = vec![];
@@ -911,6 +920,123 @@ impl Vesper {
             content = content.child(el);
         }
         content.children(self.reactions(msg, cx))
+    }
+
+    /// `PollCard.svelte`: 420 px at most, `--line` border, `--radius-lg`, `--bg-raised`, 12/14 px padding. The question
+    /// (14 px, strong) after the poll icon in `--fg-3`; per option a 32 px row with a `--line-subtle` border and a bar of
+    /// its share in `--bg-selected`. Mine has the `--accent-line` border, an `--accent-subtle` bar and a check in
+    /// `--accent-fg`. Then "n votes" and what a click does, 12 px `--fg-3`. A click votes, changes or takes mine back.
+    fn poll_card(
+        &mut self,
+        id: i64,
+        poll: &vesper_protocol::Poll,
+        t: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let me = self.model.state.my_id().to_string();
+        let total: usize = poll.options.iter().map(|o| o.voters.len()).sum();
+        let mine = poll.options.iter().position(|o| o.voters.contains(&me));
+        // Rounded, as the web's Math.round; 0 with no votes.
+        let pct = |n: usize| (n * 100 + total / 2).checked_div(total).unwrap_or(0);
+        let (line_strong, fg_2) = (t.line_strong, t.fg_2);
+        let rows = poll.options.iter().enumerate().map(|(i, o)| {
+            let n = o.voters.len();
+            let is_mine = mine == Some(i);
+            let share = pct(n);
+            let sel = format!("poll-{id}-{i}");
+            div()
+                .id(SharedString::from(sel.clone()))
+                .debug_selector(move || sel.clone())
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(32.))
+                .mt(px(8.))
+                .px(px(10.))
+                .overflow_hidden()
+                .border_1()
+                .border_color(if is_mine {
+                    t.accent_line
+                } else {
+                    t.line_subtle
+                })
+                .rounded(t.radius)
+                .text_size(px(13.))
+                .text_color(t.fg)
+                .cursor_pointer()
+                .when(!is_mine, |d| d.hover(move |s| s.border_color(line_strong)))
+                .on_click(cx.listener(move |this, _, _, cx| this.act(|m| m.vote(id, i), cx)))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(gpui::relative(share as f32 / 100.))
+                        .bg(if is_mine {
+                            t.accent_subtle
+                        } else {
+                            t.bg_selected
+                        }),
+                )
+                .when(is_mine, |d| d.child(icon("check").text_color(t.accent_fg)))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(o.text.clone()),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .text_color(fg_2)
+                        .child(format!("{n} · {share}%")),
+                )
+        });
+        div()
+            .debug_selector(move || format!("poll-{id}"))
+            .max_w(px(420.))
+            .w_full()
+            .mt(px(6.))
+            .px(px(14.))
+            .py(px(12.))
+            .border_1()
+            .border_color(t.line)
+            .rounded(t.radius_lg)
+            .bg(t.bg_raised)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(14.))
+                    .font_weight(t.weight_strong)
+                    .text_color(t.fg)
+                    .child(icon("poll").text_color(t.fg_3))
+                    .child(div().min_w_0().child(poll.question.clone())),
+            )
+            .children(rows)
+            .child(
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .mt(px(8.))
+                    .text_size(px(12.))
+                    .text_color(t.fg_3)
+                    .child(format!(
+                        "{total} {}",
+                        if total == 1 { "vote" } else { "votes" }
+                    ))
+                    .child(if mine.is_some() {
+                        "You voted. Click another to change."
+                    } else {
+                        "Click an option to vote."
+                    }),
+            )
     }
 
     /// What drawing a message's Markdown needs.
@@ -1144,7 +1270,7 @@ impl Vesper {
                 close(this);
                 cx.notify();
             }));
-        if m.mine(msg) {
+        if m.can_edit(msg) {
             let (sel, it) = item("edit", "Edit", "edit");
             list = list.child(tag((
                 sel,
@@ -1984,6 +2110,11 @@ impl Vesper {
                 ),
             )
             .children(emoji_pop);
+        // A poll button next to the help (feature `polls`), as the mockup puts it next to emoji.
+        let poll_button = self.model.polls().then(|| {
+            composer_icon("poll-button", "poll", t.fg_2.into(), true, window, cx)
+                .on_click(cx.listener(|this, _, window, cx| this.open_new_poll(window, cx)))
+        });
         let send = composer_icon("send", "send", send_fg, can_send, window, cx).on_click(
             cx.listener(|this, _, window, cx| this.send(&super::SendMessage, window, cx)),
         );
@@ -2025,6 +2156,7 @@ impl Vesper {
                             ),
                         )
                         .children(counter)
+                        .children(poll_button)
                         .child(emoji_button)
                         .child(help_button)
                         .child(send),
@@ -2982,6 +3114,157 @@ impl Vesper {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Opens New poll with an empty question and two empty options.
+    pub(super) fn open_new_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.show_new_poll(true);
+        if self.model.new_poll.is_none() {
+            return;
+        }
+        self.poll_inputs = (0..3)
+            .map(|_| cx.new(|cx| InputState::new(window, cx)))
+            .collect();
+        self.poll_inputs[0].update(cx, |i, cx| i.focus(window, cx));
+        cx.notify();
+    }
+
+    /// `NewPoll.svelte` in a dialog: Question, then Options (2 to 6; Add option under them, a remove button on each
+    /// past two), the error, Cancel and Post poll.
+    pub(super) fn poll_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let form = self.model.new_poll.clone()?;
+        if self.poll_inputs.len() < 3 {
+            return None;
+        }
+        let t = tokens(cx).clone();
+        let n = self.poll_inputs.len() - 1;
+        let options = self.poll_inputs[1..].iter().enumerate().map(|(i, input)| {
+            let sel = format!("poll-option-{i}");
+            div()
+                .debug_selector(move || sel.clone())
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(c::text_input(input, cx)))
+                .when(n > 2, |d| {
+                    let sel = format!("poll-remove-{i}");
+                    d.child(
+                        div().debug_selector(move || sel.clone()).child(
+                            c::IconButton::new(SharedString::from(format!("poll-remove-{i}")), "x")
+                                .tip("Remove option")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if this.poll_inputs.len() > 3 {
+                                        this.poll_inputs.remove(i + 1);
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                })
+        });
+        let add = (n < 6).then(|| {
+            div().debug_selector(|| "poll-add".into()).child(
+                c::Button::new("poll-add", "Add option")
+                    .small()
+                    .variant(c::Variant::Ghost)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.poll_inputs.len() < 7 {
+                            let i = cx.new(|cx| InputState::new(window, cx));
+                            i.update(cx, |i, cx| i.focus(window, cx));
+                            this.poll_inputs.push(i);
+                        }
+                        cx.notify();
+                    })),
+            )
+        });
+        let label = |s: &'static str| {
+            div()
+                .mb(px(6.))
+                .text_step(TEXT_SM)
+                .text_color(t.fg)
+                .child(s)
+        };
+        let body = div()
+            .flex()
+            .flex_col()
+            .w(px(400.))
+            .child(label("Question"))
+            .child(
+                div()
+                    .debug_selector(|| "poll-question".into())
+                    .child(c::text_input(&self.poll_inputs[0], cx)),
+            )
+            .child(div().mt(px(16.)).child(label("Options")))
+            .child(div().flex().flex_col().gap(px(8.)).children(options))
+            .children(add.map(|a| div().mt(px(8.)).child(a)))
+            .when(!form.error.is_empty(), |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "poll-error".into())
+                        .mt(px(12.))
+                        .text_step(TEXT_SM)
+                        .text_color(t.danger_fg)
+                        .child(form.error.clone()),
+                )
+            });
+        let _ = window;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .debug_selector(|| "new-poll".into())
+                .child(
+                    c::Dialog::new("New poll")
+                        .child(body)
+                        .footer(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(
+                                    div().debug_selector(|| "poll-cancel".into()).child(
+                                        c::Button::new("poll-cancel", "Cancel")
+                                            .variant(c::Variant::Ghost)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.model.show_new_poll(false);
+                                                cx.notify();
+                                            })),
+                                    ),
+                                )
+                                .child(
+                                    div().debug_selector(|| "poll-post".into()).child(
+                                        c::Button::new("poll-post", "Post poll")
+                                            .primary()
+                                            .loading(form.busy)
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.post_poll(cx)),
+                                            ),
+                                    ),
+                                ),
+                        )
+                        .on_close(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
+                            this.model.show_new_poll(false);
+                            cx.notify();
+                        })),
+                ),
+        )
+    }
+
+    fn post_poll(&mut self, cx: &mut Context<Self>) {
+        let texts: Vec<String> = self
+            .poll_inputs
+            .iter()
+            .map(|i| i.read(cx).value().to_string())
+            .collect();
+        let Some((q, options)) = texts.split_first() else {
+            return;
+        };
+        let q = q.clone();
+        let options = options.to_vec();
+        self.act(|m| m.post_poll(&q, &options), cx);
     }
 
     /// The delete dialog (`Dialog.svelte`), over the whole window.

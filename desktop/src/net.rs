@@ -72,6 +72,17 @@ pub enum Cmd {
         id: i64,
         body: String,
     },
+    /// `PUT /api/messages/{id}/vote` (feature `polls`): an option's index, or `None` to take my vote back. The answer
+    /// is `Event::Changed`.
+    Vote {
+        id: i64,
+        option: Option<u8>,
+    },
+    /// `POST /api/rooms/{room}/messages` with a poll and no body: `Event::Sent`, or `Event::PollFailed`.
+    SendPoll {
+        room: i64,
+        poll: vesper_protocol::NewPoll,
+    },
     Delete(i64),
     React {
         id: i64,
@@ -303,6 +314,8 @@ pub enum Event {
         open: bool,
     },
     DownloadFailed(String),
+    /// A new poll was not posted: why, in words.
+    PollFailed(String),
     /// A moderator action's answer: the error in words when it failed.
     Moderated(Result<(), String>),
     DmOpened(Box<vesper_protocol::RoomInfo>),
@@ -1593,6 +1606,29 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
                     };
                     (Err(f), ev)
                 }
+            }
+        }
+        Cmd::Vote { id, option } => {
+            let b = serde_json::to_value(vesper_protocol::PollVote { option }).expect("json");
+            let r = api.change(Method::PUT, id, "/vote", Some(b)).await;
+            changed(r, |m| Event::Changed(Box::new(m)))
+        }
+        Cmd::SendPoll { room, poll } => {
+            let msg = SendMessage {
+                body: String::new(),
+                reply_to: None,
+                attachments: vec![],
+                poll: Some(poll),
+            };
+            match api.send(room, msg).await {
+                Ok(m) => (
+                    Ok(()),
+                    Event::Sent {
+                        message: Box::new(m),
+                        keys: vec![],
+                    },
+                ),
+                Err(f) => (Err(f), Event::PollFailed(f.text().into())),
             }
         }
         Cmd::Edit { id, body } => {
