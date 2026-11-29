@@ -423,6 +423,28 @@ mod tests {
         assert!(w2.accept(&ClientMsg::Ping));
     }
 
+    /// The web app keeps its own copy of the protocol and feature list (`web/src/lib/protocol.ts`); they must agree.
+    #[test]
+    fn the_web_app_speaks_this_protocol_with_every_feature() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/src/lib/protocol.ts");
+        let ts = std::fs::read_to_string(path).expect("web/src/lib/protocol.ts");
+        assert!(
+            ts.contains(&format!("export const PROTOCOL = {PROTOCOL};")),
+            "PROTOCOL in protocol.ts"
+        );
+        let names: Vec<_> = Feature::ALL
+            .iter()
+            .map(|f| format!("'{}'", f.name()))
+            .collect();
+        assert!(
+            ts.contains(&format!(
+                "FEATURES: readonly Feature[] = [{}];",
+                names.join(", ")
+            )),
+            "FEATURES in protocol.ts"
+        );
+    }
+
     #[test]
     fn features_round_trip_through_the_query() {
         let all = Features::all();

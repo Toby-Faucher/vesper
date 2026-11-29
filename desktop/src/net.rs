@@ -19,9 +19,9 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::{self, Message as WsMsg, client::IntoClientRequest};
 use url::Url;
 use vesper_protocol::{
-    ApiError, ApiErrorCode, Attachment, CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, ClientMsg,
-    EditMessage, LoginReq, Me, Message, MessagePage, PinReq, ReactionReq, ReadReq, Secret,
-    SendMessage, ServerMsg, UploadDone,
+    ApiError, ApiErrorCode, Attachment, CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, CLOSE_UNSUPPORTED,
+    ClientMsg, EditMessage, LoginReq, Me, Message, MessagePage, PinReq, ReactionReq, ReadReq,
+    Secret, SendMessage, ServerMsg, UploadDone,
 };
 
 use crate::files::{self, IMAGE_MAX, Picture};
@@ -445,6 +445,11 @@ impl Api {
             ORIGIN,
             HeaderValue::from_str(&origin).expect("an origin is ASCII"),
         );
+        // So a later server can answer `/api` in shapes this build reads (ADR 0017).
+        headers.insert(
+            PROTOCOL_HEADER,
+            HeaderValue::from(vesper_protocol::PROTOCOL),
+        );
         let http = reqwest::Client::builder()
             .cookie_provider(jar.clone())
             .default_headers(headers)
@@ -841,10 +846,7 @@ impl Api {
         >,
         Fail,
     > {
-        let url = format!(
-            "ws{}/ws",
-            self.origin.strip_prefix("http").unwrap_or(&self.origin)
-        );
+        let url = ws_url(&self.origin);
         let mut req = url.into_client_request().map_err(|_| Fail::NotVesper)?;
         let h = req.headers_mut();
         h.insert(
@@ -1597,6 +1599,33 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
     let _ = tx.send(ev);
 }
 
+/// The header that says this build's protocol on every `/api` request.
+const PROTOCOL_HEADER: &str = "vesper-protocol";
+
+/// The socket's address: `/ws` with this build's protocol and every feature it has, so the server sends only what it
+/// reads (ADR 0017).
+fn ws_url(origin: &str) -> String {
+    format!(
+        "ws{}/ws?protocol={}&features={}",
+        origin.strip_prefix("http").unwrap_or(origin),
+        vesper_protocol::PROTOCOL,
+        vesper_protocol::compat::Features::all().query()
+    )
+}
+
+/// What one text frame means to the app: a message, a server that does not serve this build, or nothing (a kind this
+/// build does not know is skipped).
+fn read_frame(t: &str) -> Option<Event> {
+    match serde_json::from_str::<ServerMsg>(t) {
+        Ok(ServerMsg::Unsupported { .. }) => Some(Event::Incompatible),
+        Ok(m) => Some(Event::Server(Box::new(m))),
+        // A hello it cannot read means a newer server: the app would wait for it forever, so it says so instead.
+        Err(_) => serde_json::from_str::<Value>(t)
+            .is_ok_and(|v| v["type"] == "hello")
+            .then_some(Event::Incompatible),
+    }
+}
+
 /// Keeps one socket open while signed in, reconnecting with backoff, like `session.svelte.ts`. Sends what comes on `out`.
 async fn socket(
     api: Api,
@@ -1641,15 +1670,7 @@ async fn socket(
                     let Some(frame) = frame else { break };
                     match frame {
                         Ok(WsMsg::Text(t)) => {
-                            // A message kind this build does not know is skipped. A hello it cannot read means a
-                            // newer server: the app would wait for it forever, so it says so instead.
-                            let ev = match serde_json::from_str::<ServerMsg>(&t) {
-                                Ok(m) => Some(Event::Server(Box::new(m))),
-                                Err(_) => serde_json::from_str::<Value>(&t)
-                                    .is_ok_and(|v| v["type"] == "hello")
-                                    .then_some(Event::Incompatible),
-                            };
-                            if let Some(ev) = ev
+                            if let Some(ev) = read_frame(&t)
                                 && tx.send(ev).is_err()
                             {
                                 return;
@@ -1671,6 +1692,8 @@ async fn socket(
         match code {
             Some(CLOSE_SESSION_ENDED) => return drop(tx.send(Event::SessionEnded)),
             Some(CLOSE_DISCONNECTED) => return drop(tx.send(Event::Disconnected)),
+            // Trying again would get the same answer until the app is updated.
+            Some(CLOSE_UNSUPPORTED) => return drop(tx.send(Event::Incompatible)),
             _ => {}
         }
         if up.elapsed() >= STABLE {
@@ -1710,6 +1733,41 @@ mod tests {
         assert!(!Fail::NotVesper.worth_retrying());
         let waits: Vec<_> = (1..=UPLOAD_RETRIES).map(retry_wait).collect();
         assert_eq!(waits, [1, 2, 4].map(Duration::from_secs));
+    }
+
+    #[test]
+    fn the_socket_says_this_builds_protocol_and_features() {
+        assert_eq!(
+            ws_url("https://vesper.example.com"),
+            "wss://vesper.example.com/ws?protocol=3&features=custom_emoji,polls,soundboard"
+        );
+        assert_eq!(
+            ws_url("http://10.0.0.5:8080"),
+            "ws://10.0.0.5:8080/ws?protocol=3&features=custom_emoji,polls,soundboard"
+        );
+    }
+
+    #[test]
+    fn a_server_that_does_not_serve_this_build_is_named() {
+        let build = vesper_protocol::ServerBuild {
+            version: "4.0.0".into(),
+            build: "b".into(),
+            protocol: 4,
+            min_protocol: 4,
+        };
+        let told = vesper_protocol::compat::TooOld { asked: Some(3) }.frame(build.clone());
+        assert!(matches!(read_frame(&told), Some(Event::Incompatible)));
+        // What a build from before 3.0 gets from a 4.0 server reads the same here.
+        let legacy = vesper_protocol::compat::TooOld { asked: None }.frame(build);
+        assert!(matches!(read_frame(&legacy), Some(Event::Incompatible)));
+        assert!(
+            read_frame(r#"{"type":"poll_new"}"#).is_none(),
+            "an unknown kind is skipped"
+        );
+        assert!(matches!(
+            read_frame(r#"{"type":"pong"}"#),
+            Some(Event::Server(m)) if *m == ServerMsg::Pong
+        ));
     }
 
     #[test]

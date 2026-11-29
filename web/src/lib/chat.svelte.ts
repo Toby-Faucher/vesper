@@ -7,6 +7,7 @@ import type { SearchPage } from './gen/SearchPage';
 import type { SearchQuery } from './gen/SearchQuery';
 import type { ServerMsg } from './gen/ServerMsg';
 import type { UploadDone } from './gen/UploadDone';
+import { PROTOCOL, PROTOCOL_HEADER } from './protocol';
 
 /** The loaded slice of one room's history, oldest first. `moreAfter` is set after a jump into the past. */
 export type RoomLog = { messages: Message[]; moreBefore: boolean; moreAfter: boolean };
@@ -236,6 +237,7 @@ export function upload(roomId: number, file: File, onProgress?: (done: number) =
     signal?.addEventListener('abort', stop, { once: true });
     const done = () => signal?.removeEventListener('abort', stop);
     x.open('POST', `/api/rooms/${roomId}/uploads?name=${encodeURIComponent(file.name || 'file')}`);
+    x.setRequestHeader(PROTOCOL_HEADER, `${PROTOCOL}`);
     x.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
     x.onload = () => {
       done();

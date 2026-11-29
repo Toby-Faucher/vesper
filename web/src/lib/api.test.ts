@@ -20,7 +20,7 @@ describe('api', () => {
     const [path, init] = f.mock.calls[0];
     expect(path).toBe('/api/me');
     expect(init).toMatchObject({ method: 'PATCH', credentials: 'same-origin', body: '{"display_name":"A"}' });
-    expect(init.headers).toEqual({ 'content-type': 'application/json' });
+    expect(init.headers).toEqual({ 'vesper-protocol': '3', 'content-type': 'application/json' });
   });
   it('a Blob goes as the raw body with its own type', async () => {
     const f = respond(200, { ok: 1 });
@@ -29,7 +29,7 @@ describe('api', () => {
     await api('PUT', '/api/me/avatar', pic);
     const [, init] = f.mock.calls[0];
     expect(init.body).toBe(pic);
-    expect(init.headers).toEqual({ 'content-type': 'image/webp' });
+    expect(init.headers).toEqual({ 'vesper-protocol': '3', 'content-type': 'image/webp' });
   });
   it('204 resolves undefined; a body that is not JSON is internal', async () => {
     vi.stubGlobal('fetch', respond(204));

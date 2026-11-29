@@ -10,9 +10,9 @@ class FakeWS {
   send() {}
   close() { this.onclose?.({ code: 1000 }); }
   drop(code: number) { this.onclose?.({ code }); }
-  hello(build = 'b1') {
+  hello(build = 'b1', features: string[] = []) {
     const me = { user: { user_id: 'a', username: 'a', display_name: 'A', accent: '#888888', role: 'member', banned: false }, session_id: 1, server: { version: '1.4.0', build }, upload_max: 1 << 20 };
-    this.onmessage?.({ data: JSON.stringify({ type: 'hello', me, users: [me.user], rooms: [], voice: [], unread: [] }) });
+    this.onmessage?.({ data: JSON.stringify({ type: 'hello', me, users: [me.user], rooms: [], voice: [], unread: [], protocol: 3, features }) });
   }
 }
 
@@ -54,7 +54,7 @@ describe('session', () => {
     session.connect();
     session.connect();
     expect(FakeWS.all).toHaveLength(1);
-    expect(FakeWS.all[0].url).toBe('ws://x/ws');
+    expect(FakeWS.all[0].url).toBe('ws://x/ws?protocol=3&features=custom_emoji,polls,soundboard');
     FakeWS.all[0].hello();
     expect(session.online).toBe(true);
     expect(session.state.me?.user.display_name).toBe('A');
@@ -77,6 +77,20 @@ describe('session', () => {
     FakeWS.all[0].drop(4001);
     expect(route.path).toBe('/login');
     expect(calls.at(-1)).toBe('replace /login?next=%2Fr%2F12');
+  });
+  it('keeps the features the server picked in hello', async () => {
+    const { session } = await load();
+    session.connect();
+    FakeWS.all[0].hello('b1', ['polls']);
+    expect(session.features).toEqual(['polls']);
+  });
+  it('4005 says the server is newer and does not reconnect', async () => {
+    const { session } = await load();
+    session.connect();
+    FakeWS.all[0].drop(4005);
+    expect(session.notice).toBe('This server runs a newer Vesper. Reload the page.');
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(FakeWS.all).toHaveLength(1);
   });
   it('4003 says a moderator disconnected you and does not reconnect', async () => {
     const { session, route } = await load();
