@@ -174,6 +174,12 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   over the pane, so only its own box lays out again. Popovers and menus scale from the middle of their anchor's facing
   edge (`transform-origin`); dialogs stay centred. The desktop's popovers fade only (GPUI has no element scale).
 
+**The room list's spotlight** (`spotlight`, in `motion-late.ts`): a soft warm light (140 px, `--spot-fill`) follows the pointer
+over the room list, and the rows near it catch it on their edge (a 1 px ring, `--spot-line`). It is a fixed background,
+moved at most once a frame, and only while the pointer is over the list. It is off while you are in a call (a repaint per
+move is not worth it there), under reduced motion and for touch. Web only: GPUI has no radial gradient or mask, so the desktop keeps
+its plain hover fill.
+
 **The typing dots**: the three dots before "alice is typing" are in the typer's colour (their avatar slot; `--fg-3` for
 several typers) and hop once per typing event, 3 px up and back over `--dur-3`, each 50 ms after the one before. Typing
 goes out once per keystroke, at most every 250 ms, so a fast typer looks fast and a pause looks like a pause. Nothing

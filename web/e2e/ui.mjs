@@ -372,6 +372,14 @@ try {
   assert.equal(await roomLink(a, 'hangout').evaluate((e) => !!e.parentElement.querySelector(':scope > .mark')), true, 'the selected room has no marker');
   console.log('selection pill: ok');
 
+  // The room list's spotlight: a light under the pointer out of a call (off in a call: checked on bob's page below).
+  const roomsNav = a.getByRole('navigation', { name: 'Rooms' });
+  const navBox = await roomsNav.boundingBox();
+  await a.mouse.move(navBox.x + 60, navBox.y + 60, { steps: 4 });
+  await a.waitForFunction(() => /radial-gradient/.test(getComputedStyle(document.querySelector('nav[aria-label="Rooms"]')).backgroundImage));
+  await a.mouse.move(5, 5);
+  console.log('room list spotlight: ok');
+
   // Layout shift on bob's page, from after his join: opening a room, a message arriving, an image loading, hovering the
   // messages and the typing line. Every shift counts, also those right after his click (CLS drops those, but a room open
   // is a click and the brief measures it).
@@ -384,6 +392,12 @@ try {
   await b.getByRole('button', { name: 'Leave' }).waitFor();
   await opens;
   console.log('a voice row opens: ok');
+  const bNav = await b.getByRole('navigation', { name: 'Rooms' }).boundingBox();
+  await b.mouse.move(bNav.x + 60, bNav.y + 60, { steps: 4 });
+  await sleep(100);
+  assert.equal(await b.evaluate(() => getComputedStyle(document.querySelector('nav[aria-label="Rooms"]')).backgroundImage), 'none', 'the spotlight is on in a call');
+  await b.mouse.move(5, 5);
+  console.log('no spotlight in a call: ok');
   // The sleeps in this block are the windows the layout shifts are counted over; no event ends them.
   await sleep(500);
   await b.evaluate(() => {
