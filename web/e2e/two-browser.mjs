@@ -226,7 +226,7 @@ try {
   await board.getByRole('button', { name: /beep/ }).click(); // arrives by sounds_changed: the board was loaded before the clip
   await until('alice plays bob\'s clip', 10000, () => alice.page.evaluate(() => window.__clips === 1));
   await until('bob hears his own clip', 10000, () => bob.page.evaluate(() => window.__clips === 1));
-  await board.getByText('Playing').waitFor({ timeout: 5000 });
+  await board.getByRole('button', { name: /beep, playing/ }).waitFor({ timeout: 5000 }); // the LED, and these words for screen readers
   // Alt+1 is off at first (Firefox on Linux picks tabs with it), so no Alt+N on the board; turn it on there.
   assert.equal(await board.getByText('Alt+1', { exact: true }).count(), 0, 'Alt+1 shows before it is turned on');
   await board.getByRole('switch', { name: 'Alt+1 to 9 play clips' }).check();

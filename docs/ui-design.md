@@ -177,6 +177,12 @@ A message row's highlight (hover, keyboard focus, editing, a mention) is a CSS f
 (`slide`). The grid takes its final columns once at the start and only transforms move after that; the leaving sidebar is
 inert at once and hidden when the slide ends. The saved hidden state at load does not slide.
 
+**Soundboard pads** (`Soundboard.svelte`, the `--pad-*`, `--led-off` and `--dur-press` tokens) press like the keys of an
+old radio: each sits on a 5 px floor that a click or its Alt+n key takes down to 1 px, moving the pad 4 px (70 ms). While
+a clip plays, for everyone in the call, its pad's LED is lit in the accent and a 2 px bar fills once along its foot over the
+clip's real length; a replay starts the bar again. Screen readers hear "playing" in the pad's name. Reduced motion keeps
+the LED and the press position, with no bar.
+
 Rules: under `prefers-reduced-motion` every preset and the number flip are an 80 ms opacity fade, and the glide, the slides,
 the theme reveal, the call bar's morph, the chevron, the jump flash, the row highlight, the intent fill and the sidebar are instant. Nothing
 animates on a speaking change; the ring toggles instantly (a fade once cost about 60 percent more CPU in a call). History, a room open and
