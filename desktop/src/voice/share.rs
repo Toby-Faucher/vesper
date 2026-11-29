@@ -1176,17 +1176,7 @@ mod tests {
     #[test]
     #[ignore = "a benchmark, run by hand in release"]
     fn share_bench() {
-        let png = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../web/e2e/parity/image-viewer-side.png"
-        );
-        let src = match image::open(png) {
-            Ok(i) => i.to_rgba8(),
-            Err(_) => {
-                println!("BENCH no {png}: a page of made-up text");
-                text_page(1920, 2400)
-            }
-        };
+        let src = bench_picture();
         let (iw, ih) = (src.width() as usize, src.height() as usize);
         for (sw, sh) in [(1920u32, 1080u32), (2560, 1440), (3840, 2160)] {
             for (name, sharp, fps) in [
@@ -1199,7 +1189,7 @@ mod tests {
                 for (motion, step) in [("scroll", 8usize), ("still", 0)] {
                     let (w, h) = fit(sw, sh, size);
                     let mut enc = Vp8::new(w, h, kbps, threads(w, h, u32::from(fps))).unwrap();
-                    let mut dec = vp8_decoder::Decoder::new();
+                    let mut dec = vesper_vp8::Decoder::new(vesper_vp8::Backend::from_env());
                     let ticks = 90_000 / u64::from(fps);
                     let frames = usize::from(fps) * 4; // 4 s of the share
                     let mut pictures = I420::default();
@@ -1277,6 +1267,149 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The benchmarks' picture: web/e2e/parity/image-viewer-side.png (`desktop/scripts/parity.sh image-viewer`) when
+    /// it is there, else a page of made-up text.
+    fn bench_picture() -> image::RgbaImage {
+        let png = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../web/e2e/parity/image-viewer-side.png"
+        );
+        match image::open(png) {
+            Ok(i) => i.to_rgba8(),
+            Err(_) => {
+                println!("BENCH no {png}: a page of made-up text");
+                text_page(1920, 2400)
+            }
+        }
+    }
+
+    /// `n` frames of `src` scrolling `step` px a frame at `w` x `h`, from the share's own encoder (libvpx, realtime,
+    /// `kbps`, 30 fps): a keyframe, then interframes.
+    fn scrolled(
+        src: &image::RgbaImage,
+        w: u32,
+        h: u32,
+        kbps: u32,
+        n: usize,
+        step: usize,
+    ) -> Vec<Vec<u8>> {
+        let (iw, ih) = (src.width() as usize, src.height() as usize);
+        let mut enc = Vp8::new(w, h, kbps, threads(w, h, 30)).unwrap();
+        let mut pictures = I420::default();
+        let ticks = 90_000 / 30;
+        (0..n)
+            .filter_map(|f| {
+                let mut data = vec![0u8; w as usize * h as usize * 4];
+                for (y, row) in data.chunks_exact_mut(w as usize * 4).enumerate() {
+                    let sy = (y + f * step) % ih;
+                    for (x, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        *p = src.get_pixel((x % iw) as u32, sy as u32).0;
+                    }
+                }
+                let s = Shot {
+                    width: w,
+                    height: h,
+                    stride: w as usize * 4,
+                    bpp: 4,
+                    rgb: [0, 1, 2],
+                    data,
+                };
+                let i420 = pictures.convert(&s, w, h);
+                enc.encode(i420, f as u64 * ticks, ticks, f == 0)
+                    .map(|(out, _)| out)
+            })
+            .collect()
+    }
+
+    /// Each shown picture of `frames`, as a hash of its I420.
+    fn pictures(backend: vesper_vp8::Backend, frames: &[Vec<u8>]) -> Vec<u64> {
+        use std::hash::{Hash, Hasher};
+        let mut d = vesper_vp8::Decoder::new(backend);
+        let mut out = Vec::new();
+        for f in frames {
+            if let Some(p) = d.decode(f).unwrap() {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                p.to_i420().hash(&mut h);
+                out.push(h.finish());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn both_decoders_give_the_same_picture_of_a_share() {
+        // What the share really sends (libvpx, realtime, text scrolling), at an odd size, through both decoders.
+        let src = text_page(400, 600);
+        let frames = scrolled(&src, 362, 202, 1_000, 15, 8);
+        let ours = pictures(vesper_vp8::Backend::Libvpx, &frames);
+        assert_eq!(ours.len(), frames.len());
+        assert_eq!(ours, pictures(vesper_vp8::Backend::Rust, &frames));
+    }
+
+    /// The CPU time this thread has had: from Linux's schedstat, else (elsewhere) the wall clock.
+    fn cpu_now(start: Instant) -> Duration {
+        std::fs::read_to_string("/proc/thread-self/schedstat")
+            .ok()
+            .and_then(|s| s.split_whitespace().next()?.parse().ok())
+            .map_or_else(|| start.elapsed(), Duration::from_nanos)
+    }
+
+    /// What watching a share costs a viewer, libvpx against the pure Rust decoder, at 720p, 1080p and 1440p: 4 s of
+    /// the bench picture scrolling 8 px a frame at 30 fps, sent at the preset's bitrate. Per frame, in CPU time (so a
+    /// busy machine counts less): the decode alone, then all a viewer's thread does (decode and BGRA at the size
+    /// sent), and that as a share of one core at 30 fps. Checks both decoders give the same pictures. Run:
+    /// `cargo test --release --lib -- --ignored watch_bench --nocapture --test-threads 1`.
+    #[test]
+    #[ignore = "a benchmark, run by hand in release"]
+    fn watch_bench() {
+        use vesper_vp8::{Backend, Decoder};
+        let src = bench_picture();
+        let t0 = Instant::now();
+        for (w, h) in [(1280u32, 720u32), (1920, 1080), (2560, 1440)] {
+            let frames = scrolled(&src, w, h, PRESET_KBPS, 120, 8);
+            assert_eq!(
+                pictures(Backend::Libvpx, &frames),
+                pictures(Backend::Rust, &frames),
+                "{w}x{h}: the decoders disagree"
+            );
+            let n = (frames.len() - 1) as f64; // the keyframe is left out
+            let mut decode = [0.; 2];
+            for (i, backend) in [Backend::Rust, Backend::Libvpx].into_iter().enumerate() {
+                // Three rounds, the fastest counts (the least disturbed by the rest of the machine).
+                let (mut dec_best, mut all_best) = (f64::MAX, f64::MAX);
+                for _ in 0..3 {
+                    let mut d = Decoder::new(backend);
+                    d.decode(&frames[0]).unwrap();
+                    let c = cpu_now(t0);
+                    for f in &frames[1..] {
+                        std::hint::black_box(d.decode(f).unwrap());
+                    }
+                    dec_best = dec_best.min((cpu_now(t0) - c).as_secs_f64() * 1000. / n);
+                    let mut d = Decoder::new(backend);
+                    d.decode(&frames[0]).unwrap();
+                    let c = cpu_now(t0);
+                    for f in &frames[1..] {
+                        let p = d.decode(f).unwrap().unwrap();
+                        std::hint::black_box(super::super::video::bgra(&p, p.width, p.height));
+                    }
+                    all_best = all_best.min((cpu_now(t0) - c).as_secs_f64() * 1000. / n);
+                }
+                decode[i] = dec_best;
+                println!(
+                    "BENCH watch {w}x{h} {backend:6?} decode {dec_best:5.2} ms  decode+BGRA {all_best:5.2} ms  \
+                     viewer at 30 fps {:4.1}% of a core",
+                    all_best * 30. / 10.
+                );
+            }
+            println!(
+                "BENCH watch {w}x{h} libvpx decodes {:.1}x as fast, {} frames, {:.0} KB a frame",
+                decode[0] / decode[1],
+                frames.len(),
+                frames[1..].iter().map(Vec::len).sum::<usize>() as f64 / n / 1024.
+            );
         }
     }
 }

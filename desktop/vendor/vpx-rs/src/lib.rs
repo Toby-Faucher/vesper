@@ -49,7 +49,9 @@ pub mod enc;
 pub mod image;
 
 pub use crate::common::StreamInfo;
-pub use crate::dec::{DecodedImage, DecodedImageData, Decoder, DecoderConfig};
+pub use crate::dec::{
+    libvpx_version, DecodedImage, DecodedImageData, Decoder, DecoderConfig,
+}; // vesper patch: libvpx_version
 pub use crate::enc::{
     CompressedFrame, Encoder, EncoderConfig, EncoderFlags, EncoderFrameFlags,
     EncodingDeadline, Packet, RateControl, Timebase,

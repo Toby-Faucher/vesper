@@ -245,10 +245,11 @@ jobs:
       - if: github.event_name != 'pull_request'
         run: cargo build --locked
         working-directory: desktop
-      - run: cargo clippy --all-targets --locked -- -D warnings
+      # --workspace: the app and desktop/vp8 (the share decoder, which checks the libvpx linked is the one pinned).
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
         working-directory: desktop
       # nextest runs the test binaries side by side; there are no doc tests.
-      - run: cargo nextest run --locked
+      - run: cargo nextest run --workspace --locked
         working-directory: desktop
 
   supply-chain:

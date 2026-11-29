@@ -7,6 +7,7 @@
  */
 
 use bitflags::bitflags;
+use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 
@@ -240,30 +241,37 @@ pub struct DecodedImageIterator<'a> {
 unsafe impl Send for DecodedImageIterator<'_> {}
 unsafe impl Sync for DecodedImageIterator<'_> {}
 
-impl Iterator for DecodedImageIterator<'_> {
-    type Item = DecodedImage;
+impl<'a> Iterator for DecodedImageIterator<'a> {
+    type Item = DecodedImage<'a>;
     fn next(&mut self) -> Option<Self::Item> {
         unsafe {
             let img = vpx_sys::vpx_codec_get_frame(self.ctx, &mut self.iter);
             Some(DecodedImage {
                 img: NonNull::new(img)?,
+                decoder: PhantomData,
             })
         }
     }
 }
 
-/// Data structure owning a decoded image from a VPx video stream.
+/// A decoded image from a VPx video stream, which the decoder owns.
 /// Call [`DecodedImage::data()`] to access the image data.
+///
+/// vesper patch: 0.2.1's image had no lifetime and freed itself on drop. libvpx's decoders own the images
+/// vpx_codec_get_frame returns and reuse their memory on the next decode, so an image kept past it read freed or
+/// rewritten memory (and vpx_img_free did nothing for them: neither img_data_owner nor self_allocd is set). Now it
+/// borrows the decoder (through the iterator), so the next decode cannot start while it is alive, and dropping it
+/// does nothing.
 #[derive(Debug, PartialEq, Eq, Hash)]
-pub struct DecodedImage {
-    // We own the vpx_image, so during drop, we free the image.
+pub struct DecodedImage<'a> {
     img: NonNull<vpx_sys::vpx_image>,
+    decoder: PhantomData<&'a mut vpx_sys::vpx_codec_ctx>,
 }
 
-// A decoded image is both send and sync safe, because it is completely
-// owned by us and holds no mutexes for access.
-unsafe impl Send for DecodedImage {}
-unsafe impl Sync for DecodedImage {}
+// A decoded image is both send and sync safe: it holds no mutexes, and
+// the decoder it borrows is not touched while it is alive.
+unsafe impl Send for DecodedImage<'_> {}
+unsafe impl Sync for DecodedImage<'_> {}
 
 /// Encapsulates the specific pixel type returned in the decoded image.
 /// libvpx will return [`u16`] pixel data from high-bit-depth (10-bit
@@ -278,7 +286,7 @@ pub enum DecodedImageData<'a> {
     Data16b(YUVImageData<'a, u16>),
 }
 
-impl DecodedImage {
+impl<'a> DecodedImage<'a> {
     /// Returns the color space of the decoded image.
     pub fn color_space(&self) -> vpx_sys::vpx_color_space {
         unsafe { self.img.as_ref().cs }
@@ -292,7 +300,7 @@ impl DecodedImage {
         unsafe { self.img.as_ref().d_h }
     }
     /// Allows access to the decoded image data.
-    pub fn data(&self) -> DecodedImageData {
+    pub fn data(&self) -> DecodedImageData<'a> {
         unsafe {
             use vpx_sys::vpx_img_fmt::*;
             let img = self.img.as_ref();
@@ -318,10 +326,11 @@ impl DecodedImage {
     }
 }
 
-impl Drop for DecodedImage {
-    fn drop(&mut self) {
-        unsafe { vpx_sys::vpx_img_free(self.img.as_ptr()) }
-    }
+/// vesper patch: the version of the libvpx linked, as (major, minor,
+/// patch), from `vpx_codec_version()`.
+pub fn libvpx_version() -> (u32, u32, u32) {
+    let v = unsafe { vpx_sys::vpx_codec_version() } as u32;
+    ((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff)
 }
 
 #[cfg(test)]

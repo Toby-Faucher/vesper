@@ -95,16 +95,18 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
 `desktop/` is the GPUI desktop client, a Cargo workspace of its own with its own `Cargo.lock`
 ([ADR 0010](decisions/0010-gpui-desktop-client.md), [design](superpowers/specs/2026-11-14-desktop-client-design.md)).
 
-- Once per checkout, before the first build: `scripts/build-libvpx.sh`. It builds libvpx 1.17.0 (the screen share encoder) as a
+- Once per checkout, before the first build: `scripts/build-libvpx.sh`. It builds libvpx 1.17.0 (the screen share encoder and decoder) as a
   static library into `desktop/.libvpx/`, where `desktop/.cargo/config.toml` points the build. On Linux it needs a C compiler,
   `make`, `curl` and nasm or yasm; with neither it builds a pinned nasm there too, so no root is needed. It takes about 20 s on
   the dev machine. On Windows (Git Bash) it installs libvpx with vcpkg (`VCPKG_ROOT`, or `VCPKG_INSTALLATION_ROOT` on the
-  GitHub runners). `scripts/check-desktop.sh` and `desktop/scripts/parity.sh` run it first. Without it a plain `cargo build`
+  GitHub runners), pinned to the same release with an overlay of vcpkg's port. `scripts/check-desktop.sh` and `desktop/scripts/parity.sh` run it first. Without it a plain `cargo build`
   fails (libvpx headers, or `-lvpx` at the link, not found).
 - Build: `cd desktop && ../scripts/capped.sh cargo build`. Run: `cargo run` there, on a machine with a display.
 - Linux needs the X11, Wayland, Vulkan, fontconfig, ALSA and Opus development headers (the package list is in the `desktop` CI
   job). Arch: `opus` and `alsa-lib`; Debian and Ubuntu: `libopus-dev` and `libasound2-dev`. The `opus` crate links the system
-  libopus through pkg-config. Watching a screen share needs nothing more: the VP8 decoder (`vp8-decoder`) is pure Rust.
+  libopus through pkg-config. Watching a screen share needs nothing more: its VP8 decoder is the same static libvpx, behind checks in
+  `desktop/vp8` ([ADR 0019](decisions/0019-libvpx-decodes-shares.md)). `VESPER_VP8_DECODER=rust` picks the pure Rust decoder
+  (`vp8-decoder`) instead ([env.md](env.md)).
 - Sending a screen share on Linux needs the PipeWire headers and libclang (the `pipewire` crate generates its bindings with
   bindgen). Arch: `pipewire` and `clang`; Debian and Ubuntu: `libpipewire-0.3-dev` and `libclang-dev`. Under Wayland it needs
   xdg-desktop-portal with a backend that has ScreenCast (GNOME, KDE or wlr). The encoder is libvpx, linked statically (above), so
@@ -115,13 +117,26 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   the size sent, the milliseconds a frame takes to convert and to encode, the most frames a second that allows, the bitrate libvpx
   really sent at the preset's frame rate, the keyframe size and the luma PSNR after the viewers' decoder. Then what a viewer spends
   on each frame: the decode, and BGRA at the size sent and at a 1280x720 tile.
+- What watching a share costs, libvpx against the pure Rust decoder: `cd desktop && ../scripts/capped.sh cargo test --release
+  --lib -- --ignored watch_bench --nocapture --test-threads 1`. At 720p, 1080p and 1440p (the same picture, scrolling, at the
+  preset's bitrate) it prints each decoder's CPU time per frame for the decode alone and with BGRA, and fails if the two decoders
+  give different pictures.
+- Fuzz the share decoder (`desktop/vp8/fuzz`, its own workspace; needs a nightly toolchain, `cargo-fuzz` and clang). Build an
+  instrumented libvpx once, from the same tarball as `scripts/build-libvpx.sh`: `CC=clang CXX=clang++
+  LDFLAGS="-fsanitize=address,fuzzer-no-link" ./configure --prefix=<dir> --enable-static --disable-shared --enable-pic
+  --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-debug
+  --extra-cflags="-fsanitize=address,fuzzer-no-link -fno-omit-frame-pointer" && make install`, then copy `desktop/.libvpx/include`
+  to `<dir>/include`. In `desktop/vp8/fuzz`: `VPX_LIB_DIR=<dir>/lib VPX_INCLUDE_DIR=<dir>/include cargo +nightly fuzz build -O`,
+  seed the corpus with `target/x86_64-unknown-linux-gnu/release/seed corpus/decode`, and run
+  `nice target/x86_64-unknown-linux-gnu/release/decode -fork=6 -max_total_time=3600 -max_len=262144 corpus/decode`. Without
+  the instrumented libvpx it still runs, but libFuzzer sees no coverage inside libvpx and AddressSanitizer checks only the Rust side.
 - `VESPER_DEV_SHARE=1280x720` (debug builds, with `VESPER_DEV_VOICE`) shares moving colour bars in place of the screen through the
   real encoder and sender. `desktop/src/ui/dev.rs` lists the `VESPER_DEV_*` variables.
 - Check: `scripts/check-desktop.sh` (fmt, clippy `-D warnings`, tests). It is not part of `scripts/check.sh`; CI runs it as its own job.
 - Emoji pictures: run `scripts/fetch-twemoji.sh --desktop` once; the next build bundles them (CI's desktop jobs fetch them, cached).
 - `desktop/vendor/` holds patched copies of `gpui` 0.2.2, `gpui-component` 0.5.1, `vpx-rs` 0.2.1, `env-libvpx-sys` 5.1.3 and
   `wasapi` 0.27.0 (`[patch.crates-io]` in `desktop/Cargo.toml`). Each `PATCHED.txt` says what changed and when to drop it. `vpx-rs` passed the
-  encoder's speed to libvpx as a pointer, so it was never set; `env-libvpx-sys` needs a newer bindgen for libclang 23; `wasapi`
+  encoder's speed to libvpx as a pointer, so it was never set, and its decoded images could outlive the decoder's buffers; `env-libvpx-sys` needs a newer bindgen for libclang 23; `wasapi`
   gains a wrapper of a session's volume, so the desktop crate itself stays free of unsafe code. The GPUI
   patches stop redraws in an idle
   window: GPUI's Wayland frame loop committed about 60 times a second, and an input that was not focused redrew the
