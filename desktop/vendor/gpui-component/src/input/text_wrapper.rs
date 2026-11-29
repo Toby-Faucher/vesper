@@ -1,4 +1,7 @@
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{App, Font, LineFragment, Pixels, Point, ShapedLine, Size, Window, point, px, size};
 use ropey::Rope;
@@ -59,8 +62,22 @@ pub(super) struct TextWrapper {
     pub(super) longest_row: LongestRow,
     /// The lines by split \n
     pub(super) lines: Vec<LineItem>,
+    /// vesper patch: the inline picture chars (InputState::set_pictures), wrapped as the em space they are drawn as.
+    pictures: Rc<HashSet<char>>,
 
     _initialized: bool,
+}
+
+/// vesper patch: `s` with each picture char as an em space. Both are 3 bytes in UTF-8, so every byte offset holds.
+pub(crate) fn picture_text<'a>(s: &'a str, pictures: &HashSet<char>) -> Cow<'a, str> {
+    if pictures.is_empty() || !s.chars().any(|c| pictures.contains(&c)) {
+        return Cow::Borrowed(s);
+    }
+    Cow::Owned(
+        s.chars()
+            .map(|c| if pictures.contains(&c) { '\u{2003}' } else { c })
+            .collect(),
+    )
 }
 
 #[allow(unused)]
@@ -74,6 +91,7 @@ impl TextWrapper {
             soft_lines: 0,
             longest_row: LongestRow::default(),
             lines: Vec::new(),
+            pictures: Rc::default(),
             _initialized: false,
         }
     }
@@ -114,6 +132,15 @@ impl TextWrapper {
         self.update_all(&self.text.clone(), cx);
     }
 
+    /// vesper patch: wraps again when the picture chars change.
+    pub(super) fn set_pictures(&mut self, pictures: Rc<HashSet<char>>, cx: &mut App) {
+        if self.pictures == pictures {
+            return;
+        }
+        self.pictures = pictures;
+        self.update_all(&self.text.clone(), cx);
+    }
+
     pub(super) fn prepare_if_need(&mut self, text: &Rope, cx: &mut App) {
         if self._initialized {
             return;
@@ -141,13 +168,15 @@ impl TextWrapper {
         let mut line_wrapper = cx
             .text_system()
             .line_wrapper(self.font.clone(), self.font_size);
+        let pictures = self.pictures.clone(); // vesper patch
         self._update(
             changed_text,
             range,
             new_text,
             &mut |line_str, wrap_width| {
+                let line_str = picture_text(line_str, &pictures); // vesper patch
                 line_wrapper
-                    .wrap_line(&[LineFragment::text(line_str)], wrap_width)
+                    .wrap_line(&[LineFragment::text(&line_str)], wrap_width)
                     .collect()
             },
         );
