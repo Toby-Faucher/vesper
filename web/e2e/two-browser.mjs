@@ -97,6 +97,27 @@ const meter = () => {
   };
 };
 
+// Counts soundboard clips the app starts (an AudioBufferSourceNode: nothing else in a call uses one), in window.__clips.
+const clipSpy = () => {
+  window.__clips = 0;
+  const start = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function (...a) {
+    window.__clips++;
+    return start.apply(this, a);
+  };
+};
+
+// A 16-bit mono wav of a 440 Hz tone, as bytes.
+function toneWav(secs, rate = 16000) {
+  const n = Math.round(secs * rate);
+  const b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(8000 * Math.sin((i * 440 * 2 * Math.PI) / rate)), 44 + i * 2);
+  return [...b];
+}
+
 const stop = await startServer();
 try {
   const ownerLink = await cli(['create-owner']);
@@ -104,6 +125,7 @@ try {
 
   const alice = await browser('alice', [`--use-file-for-fake-audio-capture=${speech}`]);
   await alice.page.addInitScript(meter);
+  await alice.page.addInitScript(clipSpy);
   await signup(alice.page, ownerLink, 'alice');
   // The page's fetch sends the session cookie and the Origin header, as the app does.
   const bobLink = await alice.page.evaluate(async () => {
@@ -122,6 +144,7 @@ try {
   await alice.page.locator('tr[data-user="alice"]').waitFor();
   const bob = await browser('bob', []);
   await bob.page.addInitScript(meter);
+  await bob.page.addInitScript(clipSpy);
   await signup(bob.page, bobLink, 'bob');
   await alice.page.locator('tr[data-user="bob"]', { hasText: 'bob' }).waitFor({ timeout: 5000 });
   console.log('signup_shows_live: ok');
@@ -189,6 +212,31 @@ try {
   }
   await alice.page.getByRole('img', { name: /^Your connection: (good|fair|poor)$/ }).waitFor({ timeout: 5000 });
   console.log('connection_quality_per_person: ok');
+
+  // soundboard (ADR 0018): alice adds a clip through the API, bob plays it from the call tray and with Alt+1, and both
+  // pages play it from their own copy. The clip never goes near the mic path, so this counts buffer sources, not packets.
+  const added = await alice.page.evaluate(async (bytes) => {
+    const r = await fetch('/api/sounds?name=beep', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: new Uint8Array(bytes) });
+    if (!r.ok) throw new Error(`POST /api/sounds: ${r.status} ${await r.text()}`);
+    return r.json();
+  }, toneWav(0.6));
+  assert.ok(added.duration_ms >= 590 && added.duration_ms <= 620, `clip length ${added.duration_ms}`);
+  await bob.page.getByRole('button', { name: 'Sounds' }).click();
+  const board = bob.page.getByRole('dialog', { name: 'Sounds' });
+  await board.getByRole('button', { name: /beep/ }).click(); // arrives by sounds_changed: the board was loaded before the clip
+  await until('alice plays bob\'s clip', 10000, () => alice.page.evaluate(() => window.__clips === 1));
+  await until('bob hears his own clip', 10000, () => bob.page.evaluate(() => window.__clips === 1));
+  await board.getByText('Playing').waitFor({ timeout: 5000 });
+  await bob.page.keyboard.press('Escape');
+  await bob.page.keyboard.press('Alt+1');
+  await until('Alt+1 plays it for alice', 10000, () => alice.page.evaluate(() => window.__clips === 2));
+  // Admin > Sounds lists it, opened inside the app so alice's call stays up.
+  await alice.page.getByRole('button', { name: /^Account, / }).click();
+  await alice.page.getByRole('menuitem', { name: 'Admin' }).click();
+  await alice.page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: 'Sounds' }).click();
+  await alice.page.locator('tr[data-sound]', { hasText: 'beep' }).waitFor({ timeout: 5000 });
+  await openRoom(alice.page, 'general');
+  console.log('soundboard: ok');
 
   // rejoin_audio (#45): bob leaves and joins again (after a pause, within a second, and after a reload) while alice stays.
   // Each time both directions must flow again: packets and bytes rise, and each page rings the other's row (it is heard).

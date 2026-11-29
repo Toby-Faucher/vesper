@@ -17,6 +17,7 @@ export class Playback {
   private levelling = false;
   private lv?: typeof import('./level'); // the levelling math, loaded when it is first turned on
   private lastTick = 0;
+  private clips = new WeakMap<ArrayBuffer, Promise<AudioBuffer>>(); // decoded soundboard clips, per file
 
   constructor(volumes: Map<string, number>, ctx: AudioContext = new AudioContext()) {
     this.volumes = volumes;
@@ -84,6 +85,24 @@ export class Playback {
   setVolume(id: string, v: number) {
     this.volumes.set(id, v);
     this.apply(id);
+  }
+  /**
+   * A soundboard clip (ADR 0018): straight to the output at `gain`, apart from every voice, so the voices' volume and levelling
+   * never touch it. Resolves with its length in seconds once it starts.
+   */
+  async clip(data: ArrayBuffer, gain: number): Promise<number> {
+    let p = this.clips.get(data);
+    if (!p) this.clips.set(data, (p = this.ctx.decodeAudioData(data.slice(0)))); // decodeAudioData takes the buffer it is given
+    const buf = await p;
+    const src = this.ctx.createBufferSource();
+    const g = this.ctx.createGain();
+    src.buffer = buf;
+    g.gain.value = gain;
+    src.connect(g).connect(this.ctx.destination);
+    src.onended = () => g.disconnect();
+    void this.ctx.resume().catch(() => {});
+    src.start();
+    return buf.duration;
   }
   /** AudioContext.setSinkId is Chrome only; elsewhere the OS default output is used. */
   async setSink(id: string | null): Promise<boolean> {

@@ -688,10 +688,24 @@ server says so. Nothing goes through the mic path (mic, echo cancellation, gain,
   (`Voice::play_sound`). A socket without the feature cannot send `play_sound` (`bad_message`) and never gets `sound_play`.
 - Each client fetches `GET /api/sounds/{id}/audio?v=` once (immutable) and plays it on `sound_play` at its own clip volume,
   apart from the call's audio. A deafened client does not play it.
+- The web app: `web/src/lib/sounds.svelte.ts` holds the list (GET /api/sounds once the socket has `soundboard`, then
+  `sounds_changed`), fetches every clip's file when a call starts, and sends `play_sound`. `voice.svelte.ts` hands `sound_play` to
+  it while joined and not deafened, and `Playback.clip` (`playback.ts`) plays the decoded clip in the call's AudioContext, so it
+  goes to the chosen speakers, straight to the output and apart from every voice's gain, levelling and limiter. Clip volume, for
+  you: 0 to 100, default 60, saved in `vesper.clipVolume`, squared into a gain. The client keeps the server's 3-then-one-every-4-s
+  count (`PlayBudget` in `sounds.ts`), so a press past it says how long to wait without sending. The server's `error` names no
+  request, so an error within 3 s of a play with `rate_limited`, `bad_message` or `forbidden` is shown on the board instead of as
+  a call error (`sound-claim.ts`, small enough for the first load; the rest of the soundboard loads when first needed). The board (`Soundboard.svelte`, in the call chunk) is a button in the call tray after Share
+  screen: a grid of three columns with the name, the length and Alt+1 to Alt+9 (or "Playing"), a search field once there are
+  more than 9 clips, the clip volume and Add clip. Alt+1 to Alt+9 play the first nine while the call runs, the board open or not;
+  they match the key position (`KeyboardEvent.code`), so any layout works. Admin > Sounds (`routes/admin/Sounds.svelte`, for
+  moderators and the owner) adds, previews (here only), renames and removes clips.
 
 Tests: `tests/sounds.rs` (REST, transcoding, roles, the setting, `sounds_changed` only to soundboard sockets), `tests/signaling.rs`
 (a play reaches the call and not a 2.x app in it, the rate limit, force-mute), `vesper-protocol` `compat.rs` (the guard test and
-`only_a_socket_with_the_soundboard_gets_its_messages`), `vesper-clip` (transcoding and the Ogg file), `vesper-store` `tests/sounds.rs`.
+`only_a_socket_with_the_soundboard_gets_its_messages`), `vesper-clip` (transcoding and the Ogg file), `vesper-store` `tests/sounds.rs`,
+web `sounds.test.ts` and `sounds-store.test.ts`, and the e2e `two-browser.mjs` "soundboard" step (bob plays a clip from the board and with
+Alt+1; both pages start it; Admin > Sounds lists it).
 
 ## Performance
 
