@@ -21,10 +21,10 @@ use gpui::AppContext as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardEntry, ClipboardItem, Context, Corner, Div, ElementId,
-    Focusable, Hsla, ImageFormat, ImageSource, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, RenderImage, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    StyledText, Window, anchored, deferred, div, img, linear_color_stop, linear_gradient, px,
-    transparent_black,
+    Entity, Focusable, Hsla, ImageFormat, ImageSource, InteractiveElement, IntoElement,
+    ParentElement, PathPromptOptions, RenderImage, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, Window, anchored, deferred, div, img,
+    linear_color_stop, linear_gradient, px, transparent_black,
 };
 use gpui_component::input::{Input, InputState, RopeExt};
 use vesper_protocol::{Attachment, AttachmentKind, Message, UserInfo};
@@ -153,10 +153,12 @@ pub struct Tl {
     copied: Option<(i64, usize, Instant)>,
     /// The formatting help is open.
     pub help: bool,
-    /// The composer's emoji picker is open, its tab, and the emoji under the pointer (its foot names it).
+    /// The composer's emoji picker is open, its tab, the emoji under the pointer (its foot names it) and its search
+    /// field (new each time it opens).
     pub emoji: bool,
     emoji_tab: usize,
     emoji_hover: String,
+    pub emoji_query: Option<Entity<InputState>>,
     /// When each popup (menu, picker, @ list, typing mark) showed, by name: this frame's and the last frame's.
     pops: HashMap<String, Instant>,
     pops_last: HashMap<String, Instant>,
@@ -2123,8 +2125,11 @@ impl Vesper {
             .relative()
             .child(
                 composer_icon("emoji-button", "smile", t.fg_2.into(), true, window, cx).on_click(
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, _, window, cx| {
                         this.tl.emoji = !this.tl.emoji;
+                        this.tl.emoji_query = this.tl.emoji.then(|| {
+                            cx.new(|cx| InputState::new(window, cx).placeholder("Search emoji"))
+                        });
                         cx.notify();
                     }),
                 ),
@@ -2702,8 +2707,8 @@ impl Vesper {
         )
     }
 
-    /// The composer's emoji picker over its button (`EmojiPicker.svelte`): tabs (Ours first, with the feature), an 8
-    /// column grid of 34 px cells, and a foot that names the emoji under the pointer and offers Add emoji to whoever
+    /// The composer's emoji picker over its button (`EmojiPicker.svelte`): a search field, tabs (Ours first, with the
+    /// feature), an 8 column grid of 34 px cells, and a foot that names the emoji under the pointer and offers Add emoji to whoever
     /// may add one. A pick goes into the composer at the caret.
     fn emoji_picker(&mut self, t: &Tokens, now: Instant, cx: &mut Context<Self>) -> AnyElement {
         let at = self.tl.shown_since("emoji".into(), now);
@@ -2720,23 +2725,31 @@ impl Vesper {
         let tab = self.tl.emoji_tab.min(tabs.len() - 1);
         let hover = t.bg_hover;
         let pics = emoji_pictures(cx);
+        let search = self.tl.emoji_query.clone();
+        // As on the web: a search matches the group's own emoji by name, and hides the tabs.
+        let query = search
+            .as_ref()
+            .map(|q| emoji_query(&q.read(cx).value()))
+            .unwrap_or_default();
         // (text put in the composer, its picture or its glyph)
-        let cells: Vec<(String, Result<Arc<RenderImage>, &'static str>)> = if tabs[tab] == "Ours" {
-            self.model
-                .emoji
-                .iter()
-                .filter_map(|e| {
-                    pics.get(&e.name)
-                        .map(|i| (format!(":{}:", e.name), Ok(i.clone())))
-                })
-                .collect()
-        } else {
-            let set = EMOJI_SETS
-                .iter()
-                .find(|(n, _)| *n == tabs[tab])
-                .map_or("", |s| s.1);
-            set.split(' ').map(|e| (e.to_string(), Err(e))).collect()
-        };
+        let cells: Vec<(String, Result<Arc<RenderImage>, &'static str>)> =
+            if !query.is_empty() || tabs[tab] == "Ours" {
+                self.model
+                    .emoji
+                    .iter()
+                    .filter(|e| ours && e.name.contains(&query))
+                    .filter_map(|e| {
+                        pics.get(&e.name)
+                            .map(|i| (format!(":{}:", e.name), Ok(i.clone())))
+                    })
+                    .collect()
+            } else {
+                let set = EMOJI_SETS
+                    .iter()
+                    .find(|(n, _)| *n == tabs[tab])
+                    .map_or("", |s| s.1);
+                set.split(' ').map(|e| (e.to_string(), Err(e))).collect()
+            };
         let empty = cells.is_empty();
         let tab_row = div()
             .flex()
@@ -2777,7 +2790,11 @@ impl Vesper {
                     div()
                         .p(px(8.))
                         .text_color(t.fg_3)
-                        .child("No emoji of your own yet."),
+                        .child(if query.is_empty() {
+                            "No emoji of your own yet."
+                        } else {
+                            "No emoji with that name."
+                        }),
                 )
             })
             .children(cells.into_iter().enumerate().map(|(i, (text, look))| {
@@ -2867,7 +2884,14 @@ impl Vesper {
                                         .p(px(8.))
                                         .flex()
                                         .flex_col()
-                                        .child(tab_row)
+                                        .when_some(search, |d, q| {
+                                            d.child(
+                                                div()
+                                                    .debug_selector(|| "emoji-search".into())
+                                                    .child(c::text_input(&q, cx)),
+                                            )
+                                        })
+                                        .when(query.is_empty(), |d| d.child(tab_row.mt(px(8.))))
                                         .child(grid)
                                         .child(foot),
                                 ),
@@ -3150,7 +3174,8 @@ impl Vesper {
     }
 
     /// `NewPoll.svelte` in a dialog: Question, then Options (2 to 6; Add option under them, a remove button on each
-    /// past two), the error, Cancel and Post poll.
+    /// past two), the error, Cancel and Post poll. Enter in a field posts it, as in the web's form. (No Shift+Enter: each
+    /// field is one line.)
     pub(super) fn poll_dialog(
         &mut self,
         window: &mut Window,
@@ -3237,6 +3262,12 @@ impl Vesper {
                 .absolute()
                 .inset_0()
                 .debug_selector(|| "new-poll".into())
+                // A one-line field passes Enter up; taking it here also keeps it from being typed as a newline.
+                .on_action(
+                    cx.listener(|this, _: &gpui_component::input::Enter, _, cx| {
+                        this.post_poll(cx);
+                    }),
+                )
                 .child(
                     c::Dialog::new("New poll")
                         .child(body)
@@ -3443,6 +3474,14 @@ fn pin_time(ms: i64, loc: Locale) -> String {
         "{day}, {}",
         crate::timeline::hm(d.hour(), d.minute(), loc, false)
     )
+}
+
+/// What the emoji picker's search field matches names with, as `EmojiPicker.svelte` does: trimmed, lower case, without
+/// a `:` at either end.
+fn emoji_query(v: &str) -> String {
+    let q = v.trim().to_lowercase();
+    let q = q.strip_prefix(':').unwrap_or(&q);
+    q.strip_suffix(':').unwrap_or(q).to_string()
 }
 
 #[cfg(test)]

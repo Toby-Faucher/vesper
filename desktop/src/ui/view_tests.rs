@@ -2986,6 +2986,34 @@ fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContex
         assert!(!v.tl.emoji, "a pick closes it");
     });
 
+    // A search finds ours by name from any tab, as on the web (case and colons do not matter).
+    click(cx, "emoji-button");
+    assert!(cx.debug_bounds("emoji-search").is_some());
+    click(cx, "emoji-tab-People");
+    view.update_in(cx, |v, window, cx| {
+        let q = v.tl.emoji_query.clone().expect("a search field");
+        q.update(cx, |q, cx| q.set_value(":SAM", window, cx));
+    });
+    cx.run_until_parked();
+    click(cx, "emoji-cell-0");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(
+            v.composer.read(cx).value().matches(":sambruh:").count(),
+            2,
+            "the result is ours, not the People tab's first"
+        );
+    });
+    // Open again: the search starts empty.
+    click(cx, "emoji-button");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.tl.emoji_query.as_ref().unwrap().read(cx).value(), "");
+    });
+    view.update_in(cx, |v, _, cx| {
+        v.tl.emoji = false;
+        cx.notify();
+    });
+    cx.run_until_parked();
+
     // Deleted: the name shows as text again.
     apply(
         &view,
@@ -3189,6 +3217,46 @@ fn a_poll_card_votes_and_new_poll_posts(cx: &mut TestAppContext) {
         "{cmds:?}"
     );
     view.read_with(cx, |v, _| assert!(v.model.new_poll.as_ref().unwrap().busy));
+}
+
+/// Enter in a New poll field posts the poll, as the web's form does; with the question empty it shows the error.
+#[gpui::test]
+fn new_poll_posts_on_enter(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    signed_in(&view, cx);
+    let hello: ServerMsg = serde_json::from_value(json!({ "type": "hello", "me": me(),
+        "users": [user("a", "Ann"), user("b", "Bob")],
+        "rooms": [{ "kind": "room", "id": 1, "name": "general", "position": 1, "restricted": false, "members": [],
+                    "archived": false }],
+        "voice": [], "unread": [], "protocol": 3, "features": ["polls"] }))
+    .unwrap();
+    apply(&view, cx, Event::Server(Box::new(hello)));
+    drain(&mut rx);
+    click(cx, "poll-button");
+    // The question has focus: Enter with nothing filled in says what is missing and sends nothing.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("poll-error").is_some());
+    assert!(
+        !drain(&mut rx)
+            .iter()
+            .any(|c| matches!(c, Cmd::SendPoll { .. }))
+    );
+    view.update_in(cx, |v, window, cx| {
+        for (i, text) in ["Lunch?", "Pizza", "Tacos"].iter().enumerate() {
+            v.poll_inputs[i].update(cx, |s, cx| s.set_value(*text, window, cx));
+        }
+        v.poll_inputs[2].update(cx, |i, cx| i.focus(window, cx));
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let cmds = drain(&mut rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, Cmd::SendPoll { room: 1, poll }
+            if poll.question == "Lunch?" && poll.options == ["Pizza", "Tacos"])),
+        "{cmds:?}"
+    );
 }
 
 /// Standard emoji are Twemoji pictures (when this build bundles them): in a message's text, where the selection still
