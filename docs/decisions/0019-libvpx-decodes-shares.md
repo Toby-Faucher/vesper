@@ -47,7 +47,8 @@ Why:
   odd and even (`both_decoders_give_the_same_picture`), and 120 frames each at 720p, 1080p and 1440p in `watch_bench`, which
   fails if any differs.
 - **Fuzzed.** `desktop/vp8/fuzz` (cargo-fuzz) feeds streams of frames through the libvpx path, with libvpx itself built with
-  AddressSanitizer and coverage ([dev.md](../dev.md)). FUZZ
+  AddressSanitizer and coverage ([dev.md](../dev.md)). On bawn, 2026-11-29: about 62 minutes in two runs, 6 workers at nice 15, 561,000 streams, 0
+  crashes, out-of-memory errors or timeouts; 1,902 coverage edges, a corpus of 1,074 streams grown from 15 seeds.
 - libvpx's own VP8 decoder is fuzzed continuously by OSS-Fuzz and ships in every browser; the Rust decoder has neither.
 
 Risks left:
