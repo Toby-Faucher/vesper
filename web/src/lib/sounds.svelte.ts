@@ -2,7 +2,7 @@ import { api, errorText } from './api';
 import type { ServerMsg } from './gen/ServerMsg';
 import type { Sound } from './gen/Sound';
 import type { SoundList } from './gen/SoundList';
-import { CLIP_VOLUME_KEY, clipGain, clipUrl, loadClipVolume, PlayBudget } from './sounds';
+import { CLIP_KEYS_KEY, CLIP_VOLUME_KEY, clipGain, clipUrl, loadClipKeys, loadClipVolume, PlayBudget } from './sounds';
 import { session } from './session.svelte';
 import { asked } from './sound-claim';
 
@@ -25,6 +25,8 @@ class Sounds {
   playing = $state<number | null>(null);
   /** Clip volume, for you: 0 to 100. */
   volume = $state(loadClipVolume(storage));
+  /** Alt+1 to Alt+9 play clips (off unless turned on: Firefox on Linux uses them for tabs). */
+  keys = $state(loadClipKeys(storage));
   /** A short line on the board: a refused play or a clip that could not be fetched. */
   notice = $state('');
 }
@@ -70,6 +72,11 @@ function audio(s: Sound): Promise<ArrayBuffer> {
     files.set(url, p);
   }
   return p;
+}
+
+export function setClipKeys(on: boolean): void {
+  sounds.keys = on;
+  try { storage?.setItem(CLIP_KEYS_KEY, on ? 'on' : 'off'); } catch { /* storage blocked: the setting lasts this page */ }
 }
 
 export function setClipVolume(v: number): void {

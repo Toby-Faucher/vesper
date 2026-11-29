@@ -3,14 +3,16 @@
   import { ApiFailure, api } from '../lib/api';
   import type { Sound } from '../lib/gen/Sound';
   import { clipKey, clipLength, findClips, uploadError } from '../lib/sounds';
-  import { loadSounds, playSound, setClipVolume, sounds } from '../lib/sounds.svelte';
+  import { loadSounds, playSound, setClipKeys, setClipVolume, sounds } from '../lib/sounds.svelte';
   import Button from '../lib/ui/c/Button.svelte';
   import IconButton from '../lib/ui/c/IconButton.svelte';
   import Popover from '../lib/ui/c/Popover.svelte';
   import Range from '../lib/ui/c/Range.svelte';
+  import Switch from '../lib/ui/c/Switch.svelte';
   import TextInput from '../lib/ui/c/TextInput.svelte';
   import Icon from '../lib/ui/c/Icon.svelte';
-  // The soundboard in the call tray (ADR 0018): a button and its board of clips. Alt+1 to Alt+9 play the first nine
+  // The soundboard in the call tray (ADR 0018): a button and its board of clips. With "Alt+1 to 9 play clips" on (off at
+  // first: Firefox on Linux picks tabs with them), Alt+1 to Alt+9 play the first nine
   // while the call runs, open or not. A clip plays for everyone in the call when the server says so, you too.
   let anchor = $state<HTMLButtonElement | null>(null);
   let open = $state(false);
@@ -20,6 +22,7 @@
   const place = (s: Sound) => sounds.list.indexOf(s);
 
   function onkey(e: KeyboardEvent) {
+    if (!sounds.keys) return;
     const i = clipKey(e);
     const s = i === null ? undefined : sounds.list[i];
     if (!s) return;
@@ -86,7 +89,7 @@
           <li>
             <button type="button" class="clip" class:on onclick={() => playSound(s.id)} title={s.name}>
               <b class="truncate">{s.name}</b>
-              <span class="flex justify-between text-xs"><span class="tabular-nums">{clipLength(s.duration_ms)}</span>{#if on}<span>Playing</span>{:else if n < 9}<span class="tabular-nums">Alt+{n + 1}</span>{/if}</span>
+              <span class="flex justify-between text-xs"><span class="tabular-nums">{clipLength(s.duration_ms)}</span>{#if on}<span>Playing</span>{:else if n < 9 && sounds.keys}<span class="tabular-nums">Alt+{n + 1}</span>{/if}</span>
             </button>
           </li>
         {/each}
@@ -101,6 +104,9 @@
       </form>
     {/if}
     {#if error}<p class="px-3 pb-2 text-xs text-danger" role="alert">{error}</p>{/if}
+    <div class="border-t border-subtle px-3 pt-1">
+      <Switch checked={sounds.keys} onchange={(e) => setClipKeys(e.currentTarget.checked)} label="Alt+1 to 9 play clips" help="Off at first: in Firefox on Linux these keys pick a tab." />
+    </div>
     <div class="flex items-center justify-between gap-3 border-t border-subtle px-3 py-2 text-xs text-fg-3">
       <label class="flex min-w-0 flex-1 items-center gap-2">
         <span class="shrink-0">Clip volume, for you: <span class="tabular-nums">{sounds.volume}%</span></span>

@@ -698,8 +698,11 @@ server says so. Nothing goes through the mic path (mic, echo cancellation, gain,
   request, so an error within 3 s of a play with `rate_limited`, `bad_message` or `forbidden` is shown on the board instead of as
   a call error (`sound-claim.ts`, small enough for the first load; the rest of the soundboard loads when first needed). The board (`Soundboard.svelte`, in the call chunk) is a button in the call tray after Share
   screen: a grid of three columns with the name, the length and Alt+1 to Alt+9 (or "Playing"), a search field once there are
-  more than 9 clips, the clip volume and Add clip. Alt+1 to Alt+9 play the first nine while the call runs, the board open or not;
-  they match the key position (`KeyboardEvent.code`), so any layout works. Admin > Sounds (`routes/admin/Sounds.svelte`, for
+  more than 9 clips, the clip volume, "Alt+1 to 9 play clips" and Add clip. That switch is off until turned on (saved in
+  `vesper.clipKeys`), because Firefox on Linux picks a tab with Alt+1 to Alt+9 (`browser-sets.inc`, the `XP_GNOME` branch;
+  Chrome uses Ctrl there). On, Alt+1 to Alt+9 play the first nine while the call runs, the board open or not, and the board
+  shows them; they match the key position (`KeyboardEvent.code`), so any layout works. Whether Firefox still switches the tab
+  with the switch on is not verified. Admin > Sounds (`routes/admin/Sounds.svelte`, for
   moderators and the owner) adds, previews (here only), renames and removes clips.
 
 Tests: `tests/sounds.rs` (REST, transcoding, roles, the setting, `sounds_changed` only to soundboard sockets), `tests/signaling.rs`
