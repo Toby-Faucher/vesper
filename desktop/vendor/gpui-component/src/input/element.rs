@@ -963,6 +963,15 @@ impl Element for TextElement {
                 &Rope::from("*".repeat(text.chars().count())),
                 cx.theme().foreground,
             )
+        } else if !state.picture_chars.is_empty() {
+            // vesper patch: picture chars are shaped as em spaces (the same bytes), and painted over in paint().
+            let plain = text.to_string();
+            (
+                &Rope::from(
+                    super::text_wrapper::picture_text(&plain, &state.picture_chars).as_ref(),
+                ),
+                cx.theme().foreground,
+            )
         } else {
             (&text, cx.theme().foreground)
         };
@@ -1364,6 +1373,12 @@ impl Element for TextElement {
         let mut offset_y = mask_offset_y + invisible_top_padding;
         let ghost_lines = &prepaint.ghost_lines;
         let has_ghost_lines = !ghost_lines.is_empty();
+        // vesper patch: the value and where the first visible line starts in it, for the inline pictures.
+        let (pictures, value) = {
+            let state = self.state.read(cx);
+            (state.pictures.clone(), state.text.clone())
+        };
+        let mut line_start = prepaint.last_layout.visible_range_offset.start;
 
         for (ix, line) in prepaint.last_layout.lines.iter().enumerate() {
             let row = visible_range.start + ix;
@@ -1374,6 +1389,10 @@ impl Element for TextElement {
 
             // Paint the actual line
             _ = line.paint(p, line_height, window, cx);
+            if !pictures.is_empty() && value.len() > 0 {
+                paint_pictures(&pictures, &value, line_start, line, p, line_height, window);
+                line_start += line.len() + 1;
+            }
             offset_y += line.size(line_height).height;
 
             // After the cursor row, paint ghost lines (which shifts subsequent content down)
@@ -1692,5 +1711,52 @@ mod tests {
         assert_eq!(result[3].color, gpui::black());
         assert_eq!(result[4].color, gpui::black());
         assert_eq!(result[5].color, gpui::blue());
+    }
+}
+
+/// vesper patch: paints each inline picture of one line over its em space, at most 16 px a side (the line's height
+/// less 4 px when that is smaller), centred and with its aspect kept. `start` is the line's byte offset in `value`.
+fn paint_pictures(
+    pictures: &std::collections::HashMap<char, super::InlinePicture>,
+    value: &Rope,
+    start: usize,
+    line: &super::text_wrapper::LineLayout,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    window: &mut Window,
+) {
+    let mut sub_start = start;
+    for (k, sub) in line.wrapped_lines.iter().enumerate() {
+        let end = (sub_start + sub.len()).min(value.len());
+        let text = value.slice(sub_start..end).to_string();
+        let y = origin.y + line_height * k as f32;
+        for (i, c) in text.char_indices() {
+            let Some(image) = pictures.get(&c).and_then(|p| p.image.clone()) else {
+                continue;
+            };
+            let (x0, x1) = (sub.x_for_index(i), sub.x_for_index(i + c.len_utf8()));
+            let side = px(16.).min(line_height - px(4.));
+            let px_size = image.size(0);
+            let (w, h) = (px_size.width.0 as f32, px_size.height.0 as f32);
+            let (w, h) = if w <= 0. || h <= 0. {
+                (side, side)
+            } else if w >= h {
+                (side, side * (h / w))
+            } else {
+                (side * (w / h), side)
+            };
+            let at = point(
+                origin.x + (x0 + x1) / 2. - w / 2.,
+                y + (line_height - h) / 2.,
+            );
+            _ = window.paint_image(
+                Bounds::new(at, size(w, h)),
+                gpui::Corners::default(),
+                image,
+                0,
+                false,
+            );
+        }
+        sub_start = end;
     }
 }

@@ -28,6 +28,8 @@ let revealAt = [0, 0];
 // Pauses every animation of the page at t ms (view transitions too) for a frame.
 const pauseAt = (page, t) => page.evaluate((t) => document.getAnimations().forEach((a) => { a.pause(); a.currentTime = t; }), t);
 const OFFLINE_DRAFT = 'is the server down again?';
+const EMOJI_DRAFT = 'this is :fire: and **:partyblob:** but :unknown: stays text';
+let ownEmoji; // the group's emoji of composer-emoji, added once
 
 // The upload tray's rows: name, size, MIME type, and the state the fake upload holds it in (dev.rs reads the same).
 const TRAY = [
@@ -136,6 +138,26 @@ const SCENES = {
     },
     desktop: { user: 'alice', scene: 'room:general', env: { VESPER_DEV_DRAFT: DRAFT } },
     focus: true, // the box keeps focus, as after typing
+    after: ({ alice }) => alice.page.getByRole('textbox', { name: 'Message', exact: true }).fill(''),
+  },
+  // The composer with two of the group's own emoji, each drawn as its picture one emoji wide, and an unknown name.
+  'composer-emoji': {
+    web: async ({ alice, seed }) => {
+      await seed();
+      await home(alice.page);
+      ownEmoji ??= Promise.all([['fire', [244, 122, 32]], ['partyblob', [124, 92, 255]]].map(([name, rgb]) =>
+        alice.page.evaluate(async ([name, b64]) => {
+          const r = await fetch(`/api/emoji/${name}`, { method: 'PUT', headers: { 'content-type': 'image/png' }, body: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) });
+          if (!r.ok) throw new Error(`emoji ${name}: ${r.status}`);
+        }, [name, pngDisc(64, rgb).toString('base64')])));
+      await ownEmoji;
+      await openRoom(alice.page, 'general');
+      const box = alice.page.getByRole('textbox', { name: 'Message', exact: true });
+      await box.fill(EMOJI_DRAFT);
+      return alice.page;
+    },
+    desktop: { user: 'alice', scene: 'room:general', env: { VESPER_DEV_DRAFT: EMOJI_DRAFT } },
+    focus: true,
     after: ({ alice }) => alice.page.getByRole('textbox', { name: 'Message', exact: true }).fill(''),
   },
   // The @ list with three people (carol, dave and Bartholomew from the full house).
