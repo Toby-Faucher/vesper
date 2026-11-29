@@ -177,6 +177,22 @@ A message row's highlight (hover, keyboard focus, editing, a mention) is a CSS f
 (`slide`). The grid takes its final columns once at the start and only transforms move after that; the leaving sidebar is
 inert at once and hidden when the slide ends. The saved hidden state at load does not slide.
 
+**3.0 motion, the call screen** (`Sun.svelte`, `CallBar.svelte`, the `--sun-*`, `--dur-slash` and `--dur-shake` tokens):
+
+- **Connecting.** While you join, or a dropped call reconnects, the band at the foot of the main pane breathes (opacity
+  0.45 to 1, `--dur-breathe` each way). When the call is up a soft sun rises once from the foot (`--dur-sunrise`, 1.2 s:
+  up in the first half, then it fades into the static band). One layer under the pane's content, opacity and transform
+  only, and then nothing while the call runs. Reduced motion: a still band while connecting and no rise.
+- **Mute and deafen** keep their icon and draw a slash over it in `--dur-slash` (180 ms), and take it back the same way.
+  Deafen does not mute you in vesper, so the mic's slash does not follow it.
+- **Talking while muted** (the level `muted-speech.ts` already reads, at most once a minute): the mic button shakes once
+  (`--dur-shake`) and "You're muted" shows over it while the notice lasts. Screen readers hear "You are muted. Unmute to be
+  heard." A folded call bar opens for it.
+- **Speaking marks** are state, never motion. The avatar ring stays in the sidebar and the call tray (small avatars, where a
+  ring reads best). Every name shown for a speaker gets a 2 px accent bar under it and the accent text colour (the sidebar
+  list, a share tile's label), so the mark is a shape and not only a colour. A share tile whose owner speaks gets an accent
+  edge (its border plus a 1 px outline inside, drawn over the picture).
+
 Rules: under `prefers-reduced-motion` every preset and the number flip are an 80 ms opacity fade, and the glide, the slides,
 the theme reveal, the call bar's morph, the chevron, the jump flash, the row highlight, the intent fill and the sidebar are instant. Nothing
 animates on a speaking change; the ring toggles instantly (a fade once cost about 60 percent more CPU in a call). History, a room open and

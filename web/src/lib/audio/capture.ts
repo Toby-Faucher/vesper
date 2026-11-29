@@ -383,6 +383,7 @@ export async function createCapture(s: AudioSettings, deps: Partial<CaptureDeps>
       const a = ctx.createAnalyser();
       a.fftSize = 4096;
       const clone = pipe.tap ? undefined : pipe.raw.clone();
+      if (clone) clone.enabled = true; // a clone copies `enabled`, and the mute gate has turned the raw track off
       const src = clone ? ctx.createMediaStreamSource(new MediaStream([clone])) : undefined;
       (src ?? pipe.tap)!.connect(a);
       ear = { pipe, src, clone, a, buf: new Float32Array(a.fftSize) };

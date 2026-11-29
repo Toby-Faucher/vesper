@@ -75,6 +75,17 @@
   /* the glow band fading in on joining a call and out on leaving (theme.rs Motion::dur_glow, dur_glow_out) */
   --dur-glow: 600ms; --dur-glow-out: 400ms;
   --ease-in: cubic-bezier(0.4, 0, 1, 1); --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* The call connecting (Shell.svelte): while you join or reconnect the band breathes (--sun-band, its opacity between
+     0.45 and 1 over --dur-breathe each way); on connect a soft sun rises once from the foot of the main pane
+     (--sun-rise, --dur-sunrise: up in the first half, then it fades into the static band). One layer, opacity and
+     transform only, then nothing while the call runs. */
+  --sun-band: linear-gradient(to top in oklab, rgb(var(--glow-rgb) / var(--glow-peak)), transparent var(--glow-edge)),
+    linear-gradient(to top in oklab, rgb(var(--glow-rgb) / var(--glow-tail)), transparent);
+  --sun-rise: radial-gradient(70% 55% at 50% 100%, rgb(var(--glow-rgb) / calc(var(--glow-peak) * 2.5)), rgb(var(--glow-rgb) / calc(var(--glow-peak) * 0.7)) 55%, transparent);
+  --dur-breathe: 1200ms; --dur-sunrise: 1200ms;
+  /* Mute and deafen draw their slash over --dur-slash; talking while muted shakes the mic once (--dur-shake). */
+  --dur-slash: 180ms; --dur-shake: 320ms;
+  --danger-line: #5a2420;
 }
 
 /* Light scheme (Vesper only; a style that is dark or light by nature sets its own and the scheme choice does not apply).
@@ -94,6 +105,7 @@ html[data-scheme='light'] {
   --warn-fg: #a14a00; --warn-subtle: #fdebd9;
   --ok-fg: #1a7a3a; --ok-subtle: #e1f4e6;
   --info-fg: #1f6aae;
+  --danger-line: #f0b3ad;
   /* avatar slots: the dark scheme's hues, darkened until white text on them is 4.5:1 (and the disc 3:1 on the sidebar) */
   --avatar-1: #a66357; --avatar-2: #a06841; --avatar-3: #677b40; --avatar-4: #497f56;
   --avatar-5: #208177; --avatar-6: #2c7e9b; --avatar-7: #4a78a6; --avatar-8: #a1617a;
