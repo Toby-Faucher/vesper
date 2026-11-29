@@ -11,6 +11,13 @@ export function loadClipVolume(storage: Pick<Storage, 'getItem'> | null): number
   return Number.isFinite(v) ? Math.min(100, Math.max(0, Math.round(v))) : CLIP_VOLUME_DEFAULT;
 }
 
+/**
+ * Alt+1 to Alt+9 play clips only when turned on (on the board): Firefox on Linux uses those keys to pick a tab. Saved in
+ * this browser, off unless turned on. The desktop app has no such clash and always takes them.
+ */
+export const CLIP_KEYS_KEY = 'vesper.clipKeys';
+export const loadClipKeys = (storage: Pick<Storage, 'getItem'> | null): boolean => storage?.getItem(CLIP_KEYS_KEY) === 'on';
+
 /** The gain of a clip at a volume of 0 to 100. Squared, so the low half of the slider is usable. */
 export const clipGain = (volume: number) => (Math.min(100, Math.max(0, volume)) / 100) ** 2;
 

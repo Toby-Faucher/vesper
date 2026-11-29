@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clipGain, clipKey, clipLength, clipUrl, findClips, loadClipVolume, PlayBudget, uploadError } from './sounds';
+import { clipGain, clipKey, clipLength, clipUrl, findClips, loadClipKeys, loadClipVolume, PlayBudget, uploadError } from './sounds';
 import type { Sound } from './gen/Sound';
 
 const s = (id: number, name: string): Sound => ({ id, name, duration_ms: 1200, added_by: 'a'.repeat(32), version: 'v' + id });
@@ -31,6 +31,14 @@ describe('soundboard helpers', () => {
     expect(clipLength(1200)).toBe('0:02');
     expect(clipLength(5000)).toBe('0:05');
     expect(clipUrl(s(7, 'x'))).toBe('/api/sounds/7/audio?v=v7');
+  });
+
+  it('takes Alt+1 to 9 only when turned on', () => {
+    const st = (v: string | null) => ({ getItem: () => v });
+    expect(loadClipKeys(null)).toBe(false);
+    expect(loadClipKeys(st(null))).toBe(false);
+    expect(loadClipKeys(st('off'))).toBe(false);
+    expect(loadClipKeys(st('on'))).toBe(true);
   });
 
   it('keeps the clip volume between 0 and 100', () => {
