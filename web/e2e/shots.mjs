@@ -108,7 +108,7 @@ scene('signup', async ({ alice, open, shot }) => {
   await shot(page, 'signup-bad-link');
 });
 
-// The welcome steps of a new account whose fake mic plays speech: step 2 runs the mic test so the meter moves.
+// The welcome steps of a new account whose fake mic plays speech: step 3 runs the mic check so the bars light.
 scene('welcome', async ({ alice, shot }) => {
   const { url } = await api(alice.page, 'POST', '/api/invites', { role: 'member', max_uses: 1, expires_hours: 1 });
   const { page } = await shotBrowser('welcome', [`--use-file-for-fake-audio-capture=${speech}`], { viewport: VIEWPORT });
@@ -118,18 +118,29 @@ scene('welcome', async ({ alice, shot }) => {
   await page.getByLabel('Display name').fill('Wren Okafor');
   await page.getByLabel('Password', { exact: true }).fill('test-password-1');
   await page.getByRole('button', { name: 'Create account' }).click();
-  await page.getByRole('heading', { name: 'How others see you' }).waitFor();
-  await page.getByRole('radio', { name: 'Sky' }).check();
+  await page.getByRole('heading', { name: 'What should friends call you?' }).waitFor();
   await rest(page);
   await shot(page, 'welcome-1');
   await page.getByRole('button', { name: 'Next' }).click();
-  await page.getByRole('button', { name: 'Mic test (hear yourself)' }).click();
-  await page.waitForFunction(() => Number(document.querySelector('[role=meter]')?.getAttribute('aria-valuenow')) > -40);
+  await page.getByRole('radio', { name: 'Sky' }).check();
   await rest(page);
   await shot(page, 'welcome-2');
+  // Mid slide (animations at a tenth of the speed), then the mic check while it listens.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Animation.enable');
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
   await page.getByRole('button', { name: 'Next' }).click();
+  await sleep(1400);
+  await shot(page, 'welcome-sliding');
+  await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 });
+  await page.getByRole('button', { name: 'Say something' }).click();
+  await page.waitForFunction(() => Number(document.querySelector('[role=meter]')?.getAttribute('aria-valuenow')) > -40);
   await rest(page);
   await shot(page, 'welcome-3');
+  await page.getByText(/^(Sounds good|We heard very little)/).waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Next' }).click();
+  await rest(page);
+  await shot(page, 'welcome-4');
   await page.setViewportSize({ width: 1024, height: 640 });
   await page.getByRole('button', { name: 'Back' }).click();
   await rest(page);

@@ -40,8 +40,8 @@ second line. The tray can still fold to a small pill. Message text is 15/23 px, 
 Settings and Admin use the same shell: a list of sections on the left of the pane and one page of controls. The page
 title is 20 px, a step above its 16 px sections. A list of choices (Colour scheme) is one bordered box with hairlines
 between the rows, not a stack of boxes. An empty room says "No messages yet." at the foot of the list, left aligned with the
-message text, where the first message will land; only a missing room or page centres its empty state. The welcome steps show
-"Step 1 of 3" next to their buttons, not above the heading.
+message text, where the first message will land; only a missing room or page centres its empty state. The welcome steps ask one
+thing at a time (name, colour, a quick mic check, mentions) and show "Step 1 of 4" next to their buttons, not above the heading.
 
 **The tokens rule.** A component uses role names only (`bg-app`, `text-fg-2`, `bg-accent`, `text-danger`). Raw steps and
 hex values live only in [`web/src/styles/tokens.css`](../web/src/styles/tokens.css). Sizes follow the 4 px scale. Text uses six
@@ -144,6 +144,13 @@ is the instant change it has under reduced motion).
 | `swap` | 4 px up, 160 ms | the timeline when another room opens, a settings or admin section, the connection bar |
 | `row` | 8 px from the left, 160 ms | an unpinned row leaving |
 | `bump` | scale 0.6 with a small overshoot, 160 ms | a reaction coming, going or changing its count; a sidebar unread count |
+
+**The welcome steps** (3.0, `Welcome.svelte`): the four steps sit side by side and slide one width per step
+(`--dur-step`, 320 ms, ease-out); only the shown one takes focus or clicks (the others are `inert`). The avatar and name on
+top show you as friends will and update as you type or pick; the avatar pops on a new colour and the step dots stretch to
+the current one. The mic check reads the real microphone (the call's own stream when you are in one) for 5 s as 14 bars,
+then lets it go and says what it heard. Name and colour are saved together on leaving the colour step. Reduced motion:
+the steps change at once.
 
 Enter eases out (`--ease-out`, `--ease-pop` for `bump`); exit runs the pose backwards in 120 ms, easing in.
 
