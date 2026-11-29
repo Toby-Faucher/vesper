@@ -401,6 +401,13 @@ pub struct Vesper {
     /// The password is shown in clear (the Show toggle).
     password_shown: bool,
     composer: Entity<InputState>,
+    /// The custom emoji drawn as pictures in the composer: their chars (chat.rs `composer_text`, `convert_emoji`), the
+    /// text before and after the last turn into pictures (an undo that gives the text back keeps it as text), what
+    /// the box was last given to draw, and the group's emoji names when it was last boxed.
+    emoji_chars: crate::composer_emoji::EmojiChars,
+    emoji_undo: Option<(String, String)>,
+    composer_pics: Vec<(char, usize)>,
+    composer_known: Vec<String>,
     /// The edit box of the message being edited.
     edit: Entity<InputState>,
     list: ListState,
@@ -552,9 +559,9 @@ impl Vesper {
             cx.subscribe_in(&username, window, enter),
             cx.subscribe_in(&display_name, window, enter),
             cx.subscribe_in(&password, window, enter),
-            cx.subscribe_in(&composer, window, |this, _, e: &InputEvent, _, cx| {
+            cx.subscribe_in(&composer, window, |this, _, e: &InputEvent, window, cx| {
                 if matches!(e, InputEvent::Change) {
-                    this.composer_changed(cx);
+                    this.composer_changed(window, cx);
                 }
             }),
             cx.observe_window_activation(window, |this, window, cx| {
@@ -673,6 +680,10 @@ impl Vesper {
             poll_inputs: vec![],
             drafts: HashMap::new(),
             draft_put: false,
+            emoji_chars: Default::default(),
+            emoji_undo: None,
+            composer_pics: vec![],
+            composer_known: vec![],
             _midnight: midnight(cx),
             side: sidebar::Side::default(),
             tl: chat::Tl::default(),
@@ -852,8 +863,7 @@ impl Vesper {
         if let Some(text) = self.model.draft_back.take()
             && self.composer.read(cx).value().is_empty()
         {
-            self.composer
-                .update(cx, |i, cx| i.set_value(text, window, cx));
+            self.set_composer(&text, window, cx);
         }
         self.sync_look(window, cx);
         self.sync_badge(window);
@@ -1041,14 +1051,13 @@ impl Vesper {
         }
         // Each room keeps its own draft, like the web.
         if let Some(old) = self.model.active.filter(|&a| a != id) {
-            let text = self.composer.read(cx).value().to_string();
+            let text = self.composer_text(cx);
             let new = self.drafts.remove(&id).unwrap_or_default();
             if !text.is_empty() {
                 self.drafts.insert(old, text);
             }
             self.draft_put = true;
-            self.composer
-                .update(cx, |i, cx| i.set_value(new, window, cx));
+            self.set_composer(&new, window, cx);
         }
         crate::switcher::push_recent(&mut self.find.recent, id);
         if self.model.active != Some(id) {
@@ -1064,7 +1073,7 @@ impl Vesper {
         if end_composition(&self.composer, window, cx) || self.pick_active(window, cx) {
             return;
         }
-        let cmds = self.model.send(&self.composer.read(cx).value());
+        let cmds = self.model.send(&self.composer_text(cx));
         if !cmds.is_empty() {
             self.composer
                 .update(cx, |i, cx| i.set_value("", window, cx));

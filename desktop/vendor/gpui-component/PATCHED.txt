@@ -1,4 +1,4 @@
-gpui-component 0.5.1 from crates.io (Apache-2.0, LICENSE-APACHE), vendored for one fix. Everything else is the
+gpui-component 0.5.1 from crates.io (Apache-2.0, LICENSE-APACHE), vendored for one fix and one addition. Everything else is the
 published crate: src/ and locales/ unchanged, except the lines marked "vesper patch". Left out: tests/, README.md and
 the readme entry in Cargo.toml. The [lints.rust] table at the end of Cargo.toml is ours: it keeps upstream warnings
 out of our builds.
@@ -9,6 +9,13 @@ frame drew it (opening a room focuses the composer before the composer is drawn)
 change pauses the blink, and the pause restarts the loop: the password cleared after sign in). Then the whole window
 redrew twice a second with no caret to show. Now a blink redraws only an input that is focused in an active window,
 which is when show_cursor() draws the caret. The loop's timer still runs (a wake-up every 500 ms, no drawing).
+
+The addition (inline pictures: src/input/state.rs set_pictures, plain_text and break_undo_group, InlinePicture;
+src/input/element.rs paint_pictures; src/input/text_wrapper.rs picture_text; src/history.rs break_group): the
+composer draws each custom emoji as its picture, one emoji wide. The app keeps one private use char per emoji in the
+value (desktop/src/composer_emoji.rs). The input shapes and wraps that char as an em space, which is 3 bytes in
+UTF-8 like the char, so every byte offset (caret, selection, IME, undo) holds, then paints the picture over it. A copy
+or cut writes the char's text (`:name:`). break_undo_group makes the next change an undo step of its own.
 
 To update gpui-component: drop this folder and its [patch.crates-io] entry in desktop/Cargo.toml once a release
 fixes it, or copy the new release here and apply the marked lines again.
