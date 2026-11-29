@@ -81,10 +81,22 @@ pub(crate) fn run(
             }
         }
 
-        let mut timeout = Instant::now() + MAX_WAIT;
+        // Only the clients str0m asks for get a timeout; every client is polled first (an idle one answers at once).
+        // str0m packetizes written media only in a timeout, so media delivered last pass makes its client due at
+        // once, and it goes out now rather than after the wait. At most two timeouts a pass, so a client that stays
+        // due cannot hold the loop.
+        let now = Instant::now();
+        let mut timeout = now + MAX_WAIT;
         for client in clients.iter_mut() {
-            let t = poll_until_timeout(client, &mut to_propagate, &mut writer, stats);
-            timeout = timeout.min(t);
+            client.due = poll_until_timeout(client, &mut to_propagate, &mut writer, stats);
+            for _ in 0..2 {
+                if client.due > now {
+                    break;
+                }
+                client.handle_input(Input::Timeout(now));
+                client.due = poll_until_timeout(client, &mut to_propagate, &mut writer, stats);
+            }
+            timeout = timeout.min(client.due);
         }
 
         // Deliver everything queued, then poll once: str0m queues each write until the next poll, and a poll of
@@ -115,18 +127,14 @@ pub(crate) fn run(
             Ok(_) => {
                 for (data, source) in reader.packets() {
                     if let Some(client) = route(data, source, socket_addr, &mut clients, stats) {
-                        poll_until_timeout(client, &mut to_propagate, &mut writer, stats);
+                        client.due =
+                            poll_until_timeout(client, &mut to_propagate, &mut writer, stats);
                     }
                 }
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             // e.g. ECONNREFUSED from an ICMP unreachable after a client vanished.
             Err(e) => debug!("udp recv failed: {e}"),
-        }
-
-        let now = Instant::now();
-        for client in &mut clients {
-            client.handle_input(Input::Timeout(now));
         }
     }
 }

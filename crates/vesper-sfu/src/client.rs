@@ -98,6 +98,9 @@ pub(crate) struct Client {
     pub id: ClientId,
     pub user: String,
     pub room: String,
+    /// When str0m next wants `Input::Timeout`, as its last `poll_output` said. A write makes it due at once: str0m
+    /// packetizes written media only in a timeout.
+    pub due: Instant,
     pub rtc: Rtc,
     /// The client's offer had a video m-line, so it can be offered others' video.
     pub video: bool,
@@ -154,6 +157,7 @@ impl Client {
             id: ClientId(ID_COUNTER.fetch_add(1, Ordering::Relaxed)),
             user,
             room,
+            due: Instant::now(),
             rtc,
             video: false,
             sharing: false,
