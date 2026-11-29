@@ -471,7 +471,7 @@
   </div>
 
   <span class="sr-only" role="status">{trayLine}</span>
-  <form class="box" data-composer onsubmit={submit}>
+  <form class="box" data-composer data-focus-line onsubmit={submit}>
     {#if replyTo}
       <div class="bar" in:motion={'swap'}>
         <Icon d={I.reply} size={16} />
@@ -595,8 +595,24 @@
     transition: border-color var(--dur-1) var(--ease-out);
   }
   .box:hover { border-color: var(--line-strong); }
-  /* The box carries the text box's focus ring. */
+  /* The box carries the text box's focus ring: its border in the focus colour and the focus line, a 2 px accent line along
+     its foot that grows out from where you clicked (focus-line.ts sets --ox), --dur-3 ease-out. */
   .box:has(.ed:focus-visible) { border-color: var(--focus); }
+  .box::after {
+    content: '';
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transform-origin: var(--ox, 0%) 50%;
+    transition: transform var(--dur-3) var(--ease-out);
+    pointer-events: none;
+  }
+  .box:has(.ed:focus-visible)::after { transform: scaleX(1); }
   .bar {
     display: flex;
     align-items: center;
