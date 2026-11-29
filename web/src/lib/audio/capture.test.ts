@@ -24,7 +24,7 @@ const track = (label: string, c: MediaTrackConstraints = {}) => {
     level: 0.01,
     getSettings: () => ({ deviceId: `${label}-device`, noiseSuppression: flag(c.noiseSuppression) }),
     getConstraints: () => c,
-    clone: vi.fn((): any => track(`${label}-clone`, c)),
+    clone: vi.fn((): any => Object.assign(track(`${label}-clone`, c), { enabled: t.enabled })), // a clone copies `enabled`, as in browsers
     /** Chromium by default: resolves and changes nothing. `honours`: applies it (Firefox). `rejects`: OverconstrainedError. */
     honours: false,
     rejects: false,
@@ -407,6 +407,7 @@ describe('createCapture', () => {
     expect(cap.hear()).toBeCloseTo(0.03);
     const clone = t.mics[0].t.clone.mock.results[0].value;
     expect(t.mics[0].t.enabled).toBe(false); // the sent track stays gated
+    expect(clone.enabled).toBe(true); // the clone copied the gate's off: it is turned back on, or it would hear silence
     expect(clone.stop).not.toHaveBeenCalled();
     cap.unhear();
     expect(clone.stop).toHaveBeenCalled();

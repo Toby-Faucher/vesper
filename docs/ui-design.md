@@ -192,6 +192,22 @@ A message row's highlight (hover, keyboard focus, editing, a mention) is a CSS f
 (`slide`). The grid takes its final columns once at the start and only transforms move after that; the leaving sidebar is
 inert at once and hidden when the slide ends. The saved hidden state at load does not slide.
 
+**3.0 motion, the call screen** (`Sun.svelte`, `CallBar.svelte`, the `--sun-*`, `--dur-slash` and `--dur-shake` tokens):
+
+- **Connecting.** While you join, or a dropped call reconnects, the band at the foot of the main pane breathes (opacity
+  0.45 to 1, `--dur-breathe` each way). When the call is up a soft sun rises once from the foot (`--dur-sunrise`, 1.2 s:
+  up in the first half, then it fades into the static band). One layer under the pane's content, opacity and transform
+  only, and then nothing while the call runs. Reduced motion: a still band while connecting and no rise.
+- **Mute and deafen** keep their icon and draw a slash over it in `--dur-slash` (180 ms), and take it back the same way.
+  Deafen does not mute you in vesper, so the mic's slash does not follow it.
+- **Talking while muted** (the level `muted-speech.ts` already reads, at most once a minute): the mic button shakes once
+  (`--dur-shake`) and "You're muted" shows over it while the notice lasts. Screen readers hear "You are muted. Unmute to be
+  heard." A folded call bar opens for it.
+- **Speaking marks** are state, never motion. The avatar ring stays in the sidebar and the call tray (small avatars, where a
+  ring reads best). Every name shown for a speaker gets a 2 px accent bar under it and the accent text colour (the sidebar
+  list, a share tile's label), so the mark is a shape and not only a colour. A share tile whose owner speaks gets an accent
+  edge (its border plus a 1 px outline inside, drawn over the picture).
+
 **Soundboard pads** (`Soundboard.svelte`, the `--pad-*`, `--led-off` and `--dur-press` tokens) press like the keys of an
 old radio: each sits on a 5 px floor that a click or its Alt+n key takes down to 1 px, moving the pad 4 px (70 ms). While
 a clip plays, for everyone in the call, its pad's LED is lit in the accent and a 2 px bar fills once along its foot over the
@@ -205,6 +221,13 @@ animates on a speaking change; the ring toggles instantly (a fade once cost abou
 at once (`settle()`), and at most three transitions start in one task. A dialog or popover closes at once, so focus moves on; the fading
 box is empty (no text twice in the page) and hidden from screen readers. A leaving element is inert at once, so it takes no focus,
 click or second Enter. Nothing with `role="status"` animates its text. Typing never animates: the composer's text and caret stay put.
+
+**Empty states and bad links** (3.0): an empty room ("No messages yet."), a search with no results and an invite link
+that no longer works show the amber face (`Face.svelte`, the `--face-*` tokens). It blinks every 5 s and turns to look at
+the pointer: the face is a sphere, the pointer sets a target turn through `tanh`, and a critically damped spring eases
+toward it, so it never overshoots; the loop runs only while it moves. While you are in a call it holds still (no blink, no
+turn), and under reduced motion it turns at once and does not blink. A missing page or room shows an empty doorway with a
+crossed-out sign (`Gone.svelte`, lazy) that swings toward the pointer (`--dur-swing`, `--ease-swing`), still in a call.
 
 ## Components
 
