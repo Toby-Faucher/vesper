@@ -341,7 +341,7 @@ mod tests {
             assert!(
                 erx.recv_timeout(Duration::from_millis(100)).is_err(),
                 "{why}"
-            )
+            );
         };
         let next = || erx.recv_timeout(Duration::from_secs(2)).expect("an event");
         tx.send(KeyMsg::Typing(true)).unwrap();
@@ -377,7 +377,7 @@ mod tests {
         );
         let quiet = |why| {
             let got = erx.recv_timeout(Duration::from_millis(100));
-            assert!(got.is_err(), "{why}: {got:?}")
+            assert!(got.is_err(), "{why}: {got:?}");
         };
         let next = || erx.recv_timeout(Duration::from_secs(2)).expect("an event");
         tx.send(KeyMsg::Toggles([Some(Keycode::V), Some(Keycode::B)]))

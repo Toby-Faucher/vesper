@@ -1015,7 +1015,7 @@ impl RenderOnce for Badge {
                 .children(self.mention.then_some("@"))
                 .child(digits.expect("checked"))
                 .into_any_element(),
-            None => pill(1.).child(text.clone()).into_any_element(),
+            None => pill(1.).child(text).into_any_element(),
             Some(p) => div()
                 .relative()
                 .flex_none()
@@ -1028,7 +1028,7 @@ impl RenderOnce for Badge {
                         .items_center()
                         .justify_center()
                         .opacity(p.opacity)
-                        .child(pill(0.6 + 0.4 * p.t).child(text.clone())),
+                        .child(pill(0.6 + 0.4 * p.t).child(text)),
                 )
                 .into_any_element(),
         }

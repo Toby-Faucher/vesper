@@ -1393,7 +1393,7 @@ impl Vesper {
             .border_color(t.line_subtle)
             .text_step(TEXT_XS)
             .text_color(t.fg_2);
-        if let Some(name) = cur_name.clone() {
+        if let Some(name) = cur_name {
             // The picked scope's fill slides to the other (`slides` in motion.ts).
             let slide = motion::Slide::new(
                 "search-scope",
@@ -1853,7 +1853,7 @@ impl Vesper {
                     .on_click(cx.listener(move |this, _, w, cx| {
                         // A drag over the hit's text selected it: that is not a click on it.
                         if !Selection::active(cx) {
-                            this.go_to_hit(i, w, cx)
+                            this.go_to_hit(i, w, cx);
                         }
                     }))
                     .child(Avatar::new(m.author_id.clone(), name.clone(), accent, 32))

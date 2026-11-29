@@ -149,7 +149,7 @@ impl Vesper {
                 // Before the press reaches what is under it, so a field there (the edit box) still takes the focus.
                 .capture_any_mouse_down(move |e, window, _| {
                     if e.button == gpui::MouseButton::Left {
-                        window.focus(&focus)
+                        window.focus(&focus);
                     }
                 })
                 .child(
@@ -400,7 +400,7 @@ impl Vesper {
                                 cmds
                             },
                             cx,
-                        )
+                        );
                     })),
             )
         });

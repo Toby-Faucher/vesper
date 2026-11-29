@@ -469,7 +469,7 @@ impl Vesper {
                     .small()
                     .loading(self.model.loading_older)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.act(|m| m.scrolled(true, m.at_bottom), cx)
+                        this.act(|m| m.scrolled(true, m.at_bottom), cx);
                     })),
             )
         });
@@ -682,7 +682,7 @@ impl Vesper {
             move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
                 // A drag over the name selected it: that is not a click on it.
                 if !Selection::active(cx) {
-                    this.open_person(uid.clone(), key.clone(), false, cx)
+                    this.open_person(uid.clone(), key.clone(), false, cx);
                 }
             }
         };
@@ -963,7 +963,7 @@ impl Vesper {
             let sel = format!("poll-{id}-{i}");
             div()
                 .id(SharedString::from(sel.clone()))
-                .debug_selector(move || sel.clone())
+                .debug_selector(move || sel)
                 .relative()
                 .flex()
                 .items_center()
@@ -1295,7 +1295,7 @@ impl Vesper {
                 sel,
                 it.on_select(cx.listener(move |this, _, window, cx| {
                     close(this);
-                    this.start_edit(id, window, cx)
+                    this.start_edit(id, window, cx);
                 })),
             )));
         }
@@ -1324,7 +1324,7 @@ impl Vesper {
                 it.danger(true)
                     .on_select(cx.listener(move |this, _, _, cx| {
                         close(this);
-                        this.act(|m| m.delete(id, false), cx)
+                        this.act(|m| m.delete(id, false), cx);
                     })),
             )));
         }
@@ -1388,42 +1388,41 @@ impl Vesper {
             .filter_map(|e| pics.get(&e.name).map(|i| (e.name.clone(), i.clone())))
             .collect();
         let line = t.line_subtle;
-        let ours_grid =
-            (!ours.is_empty()).then(|| {
-                div()
-                    .id(SharedString::from(format!("picker-ours-{id}")))
-                    .debug_selector(move || format!("picker-ours-{id}"))
-                    .mt(px(4.))
-                    .pt(px(4.))
-                    .border_t_1()
-                    .border_color(line)
-                    .max_h(px(144.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_wrap()
-                    .w(px(6. * 36.))
-                    .gap(px(4.))
-                    .children(ours.into_iter().map(|(name, image)| {
-                        let token = format!(":{name}:");
-                        let on = has(&token);
-                        let sel = format!("pick-{id}-{name}");
-                        div()
-                            .id(SharedString::from(sel.clone()))
-                            .debug_selector(move || sel.clone())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(32.))
-                            .rounded(t.radius)
-                            .when(on, |d| d.bg(hover))
-                            .hover(move |s| s.bg(hover))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.act(|m| m.react(id, &token), cx)
-                            }))
-                            .child(md::emoji_img(image, 22.))
-                    }))
-            });
+        let ours_grid = (!ours.is_empty()).then(|| {
+            div()
+                .id(SharedString::from(format!("picker-ours-{id}")))
+                .debug_selector(move || format!("picker-ours-{id}"))
+                .mt(px(4.))
+                .pt(px(4.))
+                .border_t_1()
+                .border_color(line)
+                .max_h(px(144.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_wrap()
+                .w(px(6. * 36.))
+                .gap(px(4.))
+                .children(ours.into_iter().map(|(name, image)| {
+                    let token = format!(":{name}:");
+                    let on = has(&token);
+                    let sel = format!("pick-{id}-{name}");
+                    div()
+                        .id(SharedString::from(sel.clone()))
+                        .debug_selector(move || sel)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(32.))
+                        .rounded(t.radius)
+                        .when(on, |d| d.bg(hover))
+                        .hover(move |s| s.bg(hover))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.act(|m| m.react(id, &token), cx);
+                        }))
+                        .child(md::emoji_img(image, 22.))
+                }))
+        });
         div()
             .absolute()
             .top(px(24.))
@@ -1490,7 +1489,7 @@ impl Vesper {
                                 .small()
                                 .primary()
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.save_edit(&SaveEdit, window, cx)
+                                    this.save_edit(&SaveEdit, window, cx);
                                 })),
                         ),
                     )
@@ -1499,7 +1498,7 @@ impl Vesper {
                             .small()
                             .variant(c::Variant::Ghost)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.cancel_edit(&CancelEdit, window, cx)
+                                this.cancel_edit(&CancelEdit, window, cx);
                             })),
                     )
                     .child("Enter saves, Esc cancels."),
@@ -1595,7 +1594,7 @@ impl Vesper {
                 let sel = format!("reaction-{id}-{i}");
                 let el = div()
                     .id(SharedString::from(sel.clone()))
-                    .debug_selector(move || sel.clone())
+                    .debug_selector(move || sel)
                     .relative()
                     .flex_none()
                     .cursor_pointer()
@@ -1827,7 +1826,7 @@ impl Vesper {
                     id,
                     to,
                     open: false,
-                }])
+                }]);
             });
         })
         .detach();
@@ -2514,7 +2513,7 @@ impl Vesper {
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.act(|m| m.retry_upload(key), cx)
+                                    this.act(|m| m.retry_upload(key), cx);
                                 }))
                                 .child(icon("retry").text_color(t.fg))
                                 .child("Retry")
@@ -2593,7 +2592,7 @@ impl Vesper {
                                         .cursor_pointer()
                                         .hover(move |s| s.bg(hover))
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.act(|m| m.remove_upload(key), cx)
+                                            this.act(|m| m.remove_upload(key), cx);
                                         }))
                                         .child(icon("x").text_color(t.fg_2)),
                                 ),
@@ -2672,7 +2671,7 @@ impl Vesper {
                                             }
                                         }))
                                         .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.pick_mention(&name, window, cx)
+                                            this.pick_mention(&name, window, cx);
                                         }))
                                         .child(Avatar::new(
                                             u.user_id.clone(),
@@ -2747,7 +2746,7 @@ impl Vesper {
                 let sel = format!("emoji-tab-{name}");
                 div()
                     .id(SharedString::from(sel.clone()))
-                    .debug_selector(move || sel.clone())
+                    .debug_selector(move || sel)
                     .h(px(24.))
                     .px(px(8.))
                     .flex()
@@ -2783,10 +2782,10 @@ impl Vesper {
             })
             .children(cells.into_iter().enumerate().map(|(i, (text, look))| {
                 let sel = format!("emoji-cell-{i}");
-                let (put, name) = (text.clone(), text.clone());
+                let (put, name) = (text.clone(), text);
                 div()
                     .id(SharedString::from(sel.clone()))
-                    .debug_selector(move || sel.clone())
+                    .debug_selector(move || sel)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -3166,7 +3165,7 @@ impl Vesper {
         let options = self.poll_inputs[1..].iter().enumerate().map(|(i, input)| {
             let sel = format!("poll-option-{i}");
             div()
-                .debug_selector(move || sel.clone())
+                .debug_selector(move || sel)
                 .flex()
                 .items_center()
                 .gap(px(8.))
@@ -3174,7 +3173,7 @@ impl Vesper {
                 .when(n > 2, |d| {
                     let sel = format!("poll-remove-{i}");
                     d.child(
-                        div().debug_selector(move || sel.clone()).child(
+                        div().debug_selector(move || sel).child(
                             c::IconButton::new(SharedString::from(format!("poll-remove-{i}")), "x")
                                 .tip("Remove option")
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -3324,7 +3323,7 @@ impl Vesper {
                                         c::Button::new("confirm-delete", "Delete")
                                             .variant(c::Variant::Danger)
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.act(|m| m.delete(id, true), cx)
+                                                this.act(|m| m.delete(id, true), cx);
                                             })),
                                     ),
                                 ),

@@ -381,7 +381,7 @@ impl Vesper {
                             .send(crate::net::Cmd::PutAvatar(crate::net::Png(png))),
                     ),
                     Err(why) => {
-                        (v.page.account.pic_busy, v.page.account.pic_error) = ("", why.into())
+                        (v.page.account.pic_busy, v.page.account.pic_error) = ("", why.into());
                     }
                 }
                 cx.notify();
@@ -518,7 +518,7 @@ impl Vesper {
         let shown_name = if name.trim().is_empty() {
             me.username.clone()
         } else {
-            name.clone()
+            name
         };
         let accent = t.accent;
         let card = h_flex()

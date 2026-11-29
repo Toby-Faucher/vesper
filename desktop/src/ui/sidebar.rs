@@ -412,7 +412,7 @@ impl Vesper {
                                         .min_w_0()
                                         .ellipsis()
                                         .text_color(t.fg)
-                                        .child(u.display_name.clone()),
+                                        .child(u.display_name),
                                 )
                                 .child(
                                     div()
@@ -456,7 +456,7 @@ impl Vesper {
                             .child(div().debug_selector(|| "open-switcher".into()).child(
                                 IconButton::new("open-switcher", "command").on_click(cx.listener(
                                     |this, _, w, cx| {
-                                        this.open_layer(super::find::Layer::Switcher, w, cx)
+                                        this.open_layer(super::find::Layer::Switcher, w, cx);
                                     },
                                 )),
                             ))
@@ -521,7 +521,7 @@ impl Vesper {
                                             let to = super::settings::At::Admin(
                                                 super::admin::Section::Invites,
                                             );
-                                            this.open_page(to, window, cx)
+                                            this.open_page(to, window, cx);
                                         })),
                                 ),
                             )
@@ -531,7 +531,7 @@ impl Vesper {
                                 .icon("logOut")
                                 .on_select(cx.listener(|this, _, window, cx| {
                                     this.side.account_open = false;
-                                    this.sign_out(window, cx)
+                                    this.sign_out(window, cx);
                                 })),
                         ),
                 ),
@@ -589,7 +589,7 @@ impl Vesper {
         );
         let rows = self.side.rows.clone();
         let row = div()
-            .id(row_id.clone())
+            .id(row_id)
             .debug_selector(|| format!("room-{id}"))
             .relative()
             .flex()
@@ -751,7 +751,7 @@ impl Vesper {
                                 .rounded_full()
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_person(uid.clone(), k.clone(), false, cx)
+                                    this.open_person(uid.clone(), k.clone(), false, cx);
                                 }))
                                 .child(self.probe(key))
                                 .child(
@@ -801,7 +801,7 @@ impl Vesper {
                     .cursor_pointer()
                     .when(!leaving, |d| {
                         d.on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_person(uid.clone(), k.clone(), false, cx)
+                            this.open_person(uid.clone(), k.clone(), false, cx);
                         }))
                     })
                     .child(self.probe(key))

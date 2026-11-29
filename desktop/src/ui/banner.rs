@@ -283,10 +283,7 @@ impl Vesper {
                         .flex()
                         .flex_none()
                         .children(ring)
-                        .child(
-                            Avatar::new(caller.clone(), name.clone(), accent, 40)
-                                .surface(t.bg_raised),
-                        ),
+                        .child(Avatar::new(caller, name.clone(), accent, 40).surface(t.bg_raised)),
                 )
                 .child(
                     div()
@@ -329,7 +326,7 @@ impl Vesper {
                             .variant(c::Variant::Danger)
                             .small()
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.act(|m| m.decline_ring(room), cx)
+                                this.act(|m| m.decline_ring(room), cx);
                             })),
                     ),
                 ),

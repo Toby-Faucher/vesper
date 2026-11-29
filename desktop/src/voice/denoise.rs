@@ -12,8 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use sha2::{Digest, Sha256};
-
 use crate::settings::Denoise;
 
 /// The same pin as `scripts/fetch-model.sh` (a test checks they match).
@@ -353,10 +351,7 @@ impl Capture {
 
 /// An error if `bytes` is not the pinned model.
 pub fn verify(bytes: &[u8]) -> Result<(), String> {
-    let got: String = Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let got = crate::update::sha256_hex(bytes);
     if got == MODEL_SHA256 {
         Ok(())
     } else {

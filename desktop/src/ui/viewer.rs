@@ -236,7 +236,7 @@ impl Vesper {
                     .debug_selector(|| "viewer".into())
                     .opacity(pose.map_or(1., |p| p.opacity))
                     .child(
-                        c::Dialog::new(a.name.clone())
+                        c::Dialog::new(a.name)
                             .width(width.min(max_w))
                             .child(stage)
                             .footer(footer)

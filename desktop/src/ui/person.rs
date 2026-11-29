@@ -245,7 +245,7 @@ impl Vesper {
                             .text_step(TEXT_BASE)
                             .font_weight(t.weight_strong)
                             .text_color(t.fg)
-                            .child(name.clone()),
+                            .child(name),
                     )
                     .child(
                         div()
@@ -334,7 +334,7 @@ impl Vesper {
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let uid = uid.clone();
-                    this.act(|m| m.person_act(&uid, "dm", None), cx)
+                    this.act(|m| m.person_act(&uid, "dm", None), cx);
                 })),
             );
         }
@@ -413,7 +413,7 @@ impl Vesper {
                                 muted: false,
                                 seconds: None,
                             };
-                            this.act(|m| m.person_act(&uid, "force-mute", Some(lift)), cx)
+                            this.act(|m| m.person_act(&uid, "force-mute", Some(lift)), cx);
                         })),
                     );
                 } else {
@@ -441,7 +441,7 @@ impl Vesper {
                                         muted: true,
                                         seconds,
                                     };
-                                    this.act(|m| m.person_act(&uid, "force-mute", Some(mute)), cx)
+                                    this.act(|m| m.person_act(&uid, "force-mute", Some(mute)), cx);
                                 }),
                             ),
                         );

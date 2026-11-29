@@ -34,7 +34,7 @@ impl Media {
     /// The folder of `origin` (e.g. `https://vesper.example.com`) under `root`: a hash, so no address is a path.
     pub fn new(root: &Path, origin: &str) -> Media {
         let hash = Sha256::digest(origin.as_bytes());
-        let name: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
+        let name = crate::update::hex(&hash[..8]);
         Media {
             dir: root.join(name),
         }

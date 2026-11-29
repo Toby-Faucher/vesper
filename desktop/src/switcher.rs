@@ -14,7 +14,7 @@ pub enum Kind {
 
 /// A row. `id` is the room id, the user id, or the action's name (`settings-voice`). `hint` is a person's "In voice
 /// in ...", or an action's shortcut name (`mute`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub kind: Kind,
     pub id: String,

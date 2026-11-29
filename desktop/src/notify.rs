@@ -12,7 +12,7 @@ use crate::settings::Settings;
 use crate::state::AppState;
 
 /// One notification. `room` opens on a click.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
     pub title: String,
     pub body: String,

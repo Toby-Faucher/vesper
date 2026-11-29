@@ -378,7 +378,7 @@ impl Vesper {
                         }
                     }
                     Ok(Err(_)) => {
-                        a.create_error = "The server sent an answer this app cannot read.".into()
+                        a.create_error = "The server sent an answer this app cannot read.".into();
                     }
                     Err(f) => a.create_error = fail_text(f),
                 }
@@ -415,7 +415,7 @@ impl Vesper {
                     }
                     Ok(Err(_)) => self.page.admin.ask = None,
                     Err(f) if self.page.admin.ask.is_some() => {
-                        self.page.admin.ask_error = fail_text(f)
+                        self.page.admin.ask_error = fail_text(f);
                     }
                     Err(f) => self.page.admin.member_error = fail_text(f),
                 }
@@ -728,7 +728,7 @@ impl Vesper {
                 date_time(until)
             );
             self.link_box("Invite link".into(), &url, note, cx, |this| {
-                this.page.admin.created = None
+                this.page.admin.created = None;
             })
         });
         let a = &self.page.admin;
@@ -1016,7 +1016,7 @@ impl Vesper {
                         date_time(until)
                     );
                     self.link_box(format!("Reset link for {name}"), &url, note, cx, |this| {
-                        this.page.admin.made = None
+                        this.page.admin.made = None;
                     })
                     .mt(px(16.))
                 });
@@ -1116,7 +1116,7 @@ impl Vesper {
                                             .primary()
                                             .disabled(!m.can_add_emoji())
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.pick_emoji_file(cx)
+                                                this.pick_emoji_file(cx);
                                             })),
                                     ),
                                 ),
@@ -1147,7 +1147,7 @@ impl Vesper {
                 .map_or("Someone".to_string(), |u| u.display_name.clone());
             let ename = e.name.clone();
             let sel = format!("emoji-delete-{}", e.name);
-            let del = div().debug_selector(move || sel.clone()).child(
+            let del = div().debug_selector(move || sel).child(
                 Button::new(
                     SharedString::from(format!("emoji-delete-{}", e.name)),
                     "Delete",
@@ -1727,7 +1727,7 @@ impl Vesper {
                                     .text_color(t.fg)
                                     .underline()
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_page(At::Admin(Section::Disk), window, cx)
+                                        this.open_page(At::Admin(Section::Disk), window, cx);
                                     }))
                                     .child("Disk use"),
                             )
@@ -1800,7 +1800,7 @@ impl Vesper {
                         Variant::Primary,
                         cx,
                         Box::new(move |this, _, _| {
-                            this.http("admin:user", Method::PATCH, format!("/api/users/{id}/role"), Some(json!({ "role": r })))
+                            this.http("admin:user", Method::PATCH, format!("/api/users/{id}/role"), Some(json!({ "role": r })));
                         }),
                     )))
             }
@@ -1818,7 +1818,7 @@ impl Vesper {
                                 Method::POST,
                                 format!("/api/users/{id}/ban"),
                                 None,
-                            )
+                            );
                         }),
                     )))
             }
@@ -1878,7 +1878,7 @@ impl Vesper {
                         Variant::Danger,
                         cx,
                         Box::new(move |this, _, _| {
-                            this.http(format!("admin:revoke:{id}"), Method::DELETE, format!("/api/invites/{id}"), None)
+                            this.http(format!("admin:revoke:{id}"), Method::DELETE, format!("/api/invites/{id}"), None);
                         }),
                     )))
             }
@@ -1898,7 +1898,7 @@ impl Vesper {
                             Method::DELETE,
                             format!("/api/emoji/{name}"),
                             None,
-                        )
+                        );
                     }),
                 ))),
             Ask::RemoveSound(s) => {
@@ -1919,7 +1919,7 @@ impl Vesper {
                                 Method::DELETE,
                                 format!("/api/sounds/{id}"),
                                 None,
-                            )
+                            );
                         }),
                     )))
             }
@@ -1952,7 +1952,7 @@ impl Vesper {
                                 Method::PATCH,
                                 format!("/api/rooms/{id}"),
                                 Some(json!({ "archived": true })),
-                            )
+                            );
                         }),
                     )))
             }
@@ -2021,7 +2021,7 @@ impl Vesper {
                                 .min_w_0()
                                 .ellipsis()
                                 .text_color(t.fg)
-                                .child(u.display_name.clone()),
+                                .child(u.display_name),
                         )
                         .child(
                             div()
@@ -2055,7 +2055,7 @@ impl Vesper {
                                 Method::PUT,
                                 format!("/api/rooms/{id}/members"),
                                 Some(json!({ "user_ids": ids })),
-                            )
+                            );
                         }),
                     )))
             }

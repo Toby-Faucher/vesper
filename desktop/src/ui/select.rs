@@ -371,7 +371,7 @@ impl Element for SelText {
         window.set_cursor_style(cursor, hitbox);
         let view = window.current_view();
 
-        let (text, hb, lay) = (self.text.clone(), hitbox.clone(), layout.clone());
+        let (text, hb, lay) = (self.text.clone(), hitbox.clone(), layout);
         window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
             if e.button != MouseButton::Left {
                 return;

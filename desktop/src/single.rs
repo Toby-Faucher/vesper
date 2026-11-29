@@ -47,7 +47,7 @@ fn ask(link: Option<&str>, token: Option<&str>) -> Vec<u8> {
 const MAX_ASK: usize = 4096;
 
 /// What a second launch asked: the link to open, and the launcher's activation token.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Asked {
     pub link: Option<String>,
     pub token: Option<String>,
@@ -92,7 +92,7 @@ fn heard(buf: &[u8]) -> Option<Asked> {
 }
 
 /// A `vesper://` link the app opens.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
     Room(i64),
     /// `server` is the address the invite is for, when the link says.
