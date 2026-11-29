@@ -7,14 +7,15 @@ use std::collections::HashSet;
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, patch, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use unicode_normalization::UnicodeNormalization;
+use vesper_protocol::compat::Wire;
 use vesper_protocol::{
     ApiErrorCode, EditMessage, Message, MessagePage, PinReq, ReactionReq, ReadReq, Role, RoomInfo,
-    RoomKind, SearchPage, SearchQuery, SendMessage, ServerMsg, UserInfo,
+    RoomKind, SearchPage, SearchQuery, SendMessage, ServerMsg, UserInfo, emoji_token,
 };
 use vesper_store::{Cursor, NewMessage, StoreError, now_ms};
 
@@ -64,12 +65,20 @@ pub fn mentioned_usernames(body: &str) -> Vec<String> {
 }
 
 /// 1 to 32 bytes with no ASCII letter or digit, whitespace or control character (plan Ruling:
-/// no emoji table, odd symbols pass).
+/// no emoji table, odd symbols pass), or a custom emoji's `:name:` token (whether that emoji exists is
+/// checked apart).
 pub fn valid_reaction(s: &str) -> bool {
-    (1..=32).contains(&s.len())
+    let symbol = (1..=32).contains(&s.len())
         && !s
             .chars()
-            .any(|c| c.is_ascii_alphanumeric() || c.is_whitespace() || c.is_control())
+            .any(|c| c.is_ascii_alphanumeric() || c.is_whitespace() || c.is_control());
+    symbol || emoji_token(s).is_some()
+}
+
+/// The wire a REST request reads: its `Vesper-Protocol` header ([ADR 0017](../../../docs/decisions/0017-protocol-contract.md)).
+/// A client without it (2.x) gets messages without what needs a feature.
+pub(crate) fn rest_wire(h: &HeaderMap) -> Wire {
+    Wire::rest(h.get("vesper-protocol").and_then(|v| v.to_str().ok()))
 }
 
 pub fn routes() -> Router<AppState> {
@@ -149,6 +158,7 @@ async fn history(
     a: Authed,
     id: Result<Path<i64>, PathRejection>,
     q: Result<Query<HistoryQuery>, QueryRejection>,
+    h: HeaderMap,
 ) -> Result<Json<MessagePage>, ApiError> {
     let room = visible_room(&st, &a.user, path(id)?).await?;
     let Query(q) = q.map_err(|_| bad("invalid query"))?;
@@ -159,10 +169,12 @@ async fn history(
         (None, None, Some(id)) => Cursor::Around(id),
         _ => return Err(bad("use one of before, after and around")),
     };
-    let page = st
+    let mut page = st
         .store
         .history(room.id, cursor, q.limit.unwrap_or(PAGE))
         .await?;
+    let w = rest_wire(&h);
+    page.messages = page.messages.into_iter().map(|m| w.message(m)).collect();
     Ok(Json(page))
 }
 
@@ -170,15 +182,19 @@ async fn pins(
     State(st): State<AppState>,
     a: Authed,
     id: Result<Path<i64>, PathRejection>,
+    h: HeaderMap,
 ) -> Result<Json<Vec<Message>>, ApiError> {
     let room = visible_room(&st, &a.user, path(id)?).await?;
-    Ok(Json(st.store.pins(room.id).await?))
+    let w = rest_wire(&h);
+    let pins = st.store.pins(room.id).await?;
+    Ok(Json(pins.into_iter().map(|m| w.message(m)).collect()))
 }
 
 async fn send(
     State(st): State<AppState>,
     a: Authed,
     id: Result<Path<i64>, PathRejection>,
+    h: HeaderMap,
     req: Result<Json<SendMessage>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Message>), ApiError> {
     let id = path(id)?;
@@ -213,7 +229,7 @@ async fn send(
     } else if !mentions.is_empty() {
         tokio::spawn(async move { push.mentioned(&room, &a.user, &mentions).await });
     }
-    Ok((StatusCode::CREATED, Json(msg)))
+    Ok((StatusCode::CREATED, Json(rest_wire(&h).message(msg))))
 }
 
 /// Pushes `MessageUpdated` to the room and gives the message back.
@@ -231,6 +247,7 @@ async fn edit(
     State(st): State<AppState>,
     a: Authed,
     id: Result<Path<i64>, PathRejection>,
+    h: HeaderMap,
     req: Result<Json<EditMessage>, JsonRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let id = path(id)?;
@@ -246,7 +263,7 @@ async fn edit(
         .store
         .edit_message(id, &a.user.user_id, &text, &mentions, now_ms())
         .await?;
-    Ok(Json(updated(&st, &room, msg)))
+    Ok(Json(rest_wire(&h).message(updated(&st, &room, msg))))
 }
 
 /// The author, or a moderator or the owner, deletes.
@@ -273,26 +290,37 @@ async fn react(
     State(st): State<AppState>,
     a: Authed,
     id: Result<Path<i64>, PathRejection>,
+    h: HeaderMap,
     req: Result<Json<ReactionReq>, JsonRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let id = path(id)?;
     let req = body(req)?;
     let (_, room) = visible_message(&st, &a.user, id).await?;
     if !valid_reaction(&req.emoji) {
-        return Err(bad("reaction: 1 to 32 bytes, no letters, digits or spaces"));
+        return Err(bad(
+            "reaction: 1 to 32 bytes, no letters, digits or spaces, or a custom emoji's :name:",
+        ));
+    }
+    // Taking one off works after the emoji is deleted; adding one needs it to exist.
+    if let Some(name) = emoji_token(&req.emoji)
+        && req.on
+        && !st.store.emoji_exists(name).await?
+    {
+        return Err(bad("reaction: no custom emoji with that name"));
     }
     limit(&st, Kind::Change, &a.user.user_id)?;
     let msg = st
         .store
         .set_reaction(id, &a.user.user_id, &req.emoji, req.on, now_ms())
         .await?;
-    Ok(Json(updated(&st, &room, msg)))
+    Ok(Json(rest_wire(&h).message(updated(&st, &room, msg))))
 }
 
 async fn pin(
     State(st): State<AppState>,
     a: Authed,
     id: Result<Path<i64>, PathRejection>,
+    h: HeaderMap,
     req: Result<Json<PinReq>, JsonRejection>,
 ) -> Result<Json<Message>, ApiError> {
     let id = path(id)?;
@@ -306,7 +334,7 @@ async fn pin(
         .store
         .set_pinned(id, &a.user.user_id, req.on, now_ms())
         .await?;
-    Ok(Json(updated(&st, &room, msg)))
+    Ok(Json(rest_wire(&h).message(updated(&st, &room, msg))))
 }
 
 /// Moves the marker forward. It must name a message of that room (0 means none read), so a
@@ -352,6 +380,7 @@ async fn search(
     State(st): State<AppState>,
     a: Authed,
     q: Result<Query<SearchQuery>, QueryRejection>,
+    h: HeaderMap,
 ) -> Result<Json<SearchPage>, ApiError> {
     let Query(q) = q.map_err(|_| bad("invalid query"))?;
     limit(&st, Kind::Search, &a.user.user_id)?;
@@ -366,7 +395,12 @@ async fn search(
         .filter(|r| can_see(&a.user, r))
         .map(|r| r.id)
         .collect();
-    Ok(Json(st.store.search(&q, &visible, SEARCH_PAGE).await?))
+    let mut page = st.store.search(&q, &visible, SEARCH_PAGE).await?;
+    let w = rest_wire(&h);
+    for hit in &mut page.hits {
+        hit.message = w.message(hit.message.clone());
+    }
+    Ok(Json(page))
 }
 
 #[cfg(test)]
@@ -416,7 +450,7 @@ mod tests {
 
     #[test]
     fn reaction_rules() {
-        for ok in ["👍", "❤️", "👨‍👩‍👧", "!"] {
+        for ok in ["👍", "❤️", "👨‍👩‍👧", "!", ":sambruh:", ":a_1:"] {
             assert!(valid_reaction(ok), "{ok}");
         }
         for bad in [
@@ -428,6 +462,10 @@ mod tests {
             "\u{3000}",
             "\u{0}",
             &"👍".repeat(9),
+            ":Sam:",
+            ":a:",
+            ":sam bruh:",
+            "sambruh",
         ] {
             assert!(!valid_reaction(bad), "{bad:?}");
         }

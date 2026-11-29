@@ -55,6 +55,55 @@ pub fn routes() -> Router<AppState> {
 /// The picture's type when `b` is a png, jpeg or webp that passes the checks in the module doc;
 /// otherwise None.
 pub fn avatar_mime(b: &[u8]) -> Option<&'static str> {
+    picture_mime(b, MAX_SIDE)
+}
+
+/// A custom emoji's type: a picture that passes the avatar checks, at most `EMOJI_SIDE` px a side,
+/// and not animated (no png `acTL`, no webp animation flag or `ANIM`/`ANMF` chunk). The server never
+/// decodes it; clients scale a picture down before they send it.
+pub fn emoji_mime(b: &[u8]) -> Option<&'static str> {
+    let mime = picture_mime(b, vesper_protocol::EMOJI_SIDE)?;
+    (!animated(b, mime)).then_some(mime)
+}
+
+/// Whether a picture that passed [`picture_mime`] has more than one frame.
+fn animated(b: &[u8], mime: &str) -> bool {
+    match mime {
+        "image/png" => png_chunks(b).any(|k| k == b"acTL"),
+        "image/webp" => {
+            let vp8x_anim =
+                b.get(12..16) == Some(b"VP8X") && b.get(20).is_some_and(|f| f & 0x02 != 0);
+            vp8x_anim || webp_chunks(b).any(|k| k == b"ANIM" || k == b"ANMF")
+        }
+        _ => false,
+    }
+}
+
+/// The kinds of a png's chunks, in order, while they can be read.
+fn png_chunks(b: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut i = 8usize;
+    std::iter::from_fn(move || {
+        let head = b.get(i..i.checked_add(8)?)?;
+        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        i = i.checked_add(12)?.checked_add(len)?;
+        Some(&head[4..8])
+    })
+}
+
+/// The kinds of a webp's chunks after the `WEBP` tag, while they can be read. Payloads are padded to
+/// an even size.
+fn webp_chunks(b: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut i = 12usize;
+    std::iter::from_fn(move || {
+        let head = b.get(i..i.checked_add(8)?)?;
+        let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+        i = i.checked_add(8)?.checked_add(len)?.checked_add(len & 1)?;
+        Some(&head[..4])
+    })
+}
+
+/// The type of a png, jpeg or webp that passes the checks in the module doc, at most `max_side` px a side.
+fn picture_mime(b: &[u8], max_side: u32) -> Option<&'static str> {
     let mime = sniff_image(b)?;
     let whole = match mime {
         "image/png" => png_ends_at_iend(b),
@@ -69,7 +118,7 @@ pub fn avatar_mime(b: &[u8]) -> Option<&'static str> {
         .iter()
         .any(|m| b.windows(m.len()).any(|w| w.eq_ignore_ascii_case(m)));
     let (w, h) = size(b, mime)?;
-    let fits = (1..=MAX_SIDE).contains(&w) && (1..=MAX_SIDE).contains(&h);
+    let fits = (1..=max_side).contains(&w) && (1..=max_side).contains(&h);
     (whole && !markup && fits).then_some(mime)
 }
 
@@ -190,7 +239,7 @@ async fn clear(State(st): State<AppState>, a: Authed) -> Result<Json<UserInfo>, 
 }
 
 #[derive(Deserialize)]
-struct VersionQuery {
+pub(crate) struct VersionQuery {
     v: Option<String>,
 }
 
@@ -204,11 +253,23 @@ async fn serve(
     req: HeaderMap,
 ) -> Result<Response, ApiError> {
     let (mime, data, ver) = st.store.avatar(&path(id)?).await?;
+    Ok(picture_response(mime, data, &ver, q, &req))
+}
+
+/// A stored picture (a profile picture or a custom emoji), served like an upload: the sniffed type, nosniff and a
+/// sandbox CSP, cached by version.
+pub(crate) fn picture_response(
+    mime: String,
+    data: Vec<u8>,
+    ver: &str,
+    q: Result<Query<VersionQuery>, QueryRejection>,
+    req: &HeaderMap,
+) -> Response {
     let etag = format!("\"{ver}\"");
     let fresh = req
         .get(header::IF_NONE_MATCH)
         .is_some_and(|v| v.as_bytes() == etag.as_bytes());
-    let immutable = q.ok().and_then(|Query(q)| q.v).as_deref() == Some(ver.as_str());
+    let immutable = q.ok().and_then(|Query(q)| q.v).as_deref() == Some(ver);
     let mut res = if fresh {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
@@ -240,7 +301,7 @@ async fn serve(
     for (k, v) in fixed {
         h.insert(k, HeaderValue::from_str(&v).expect("ascii header"));
     }
-    Ok(res)
+    res
 }
 
 #[cfg(test)]
@@ -382,6 +443,42 @@ mod tests {
             avatar_mime(&vp8(256 | 0xc000, 256 | 0x4000)).is_some(),
             "scale bits"
         );
+    }
+
+    #[test]
+    fn emoji_are_small_and_still() {
+        assert_eq!(emoji_mime(&png(128, 128)), Some("image/png"));
+        assert_eq!(emoji_mime(&png(128, 64)), Some("image/png"));
+        assert_eq!(emoji_mime(&jpeg(&sof(128, 128))), Some("image/jpeg"));
+        assert_eq!(emoji_mime(&vp8x(128, 128, 0)), Some("image/webp"));
+        assert_eq!(emoji_mime(&vp8l(100, 128)), Some("image/webp"));
+        assert_eq!(emoji_mime(&vp8(128, 128)), Some("image/webp"));
+        for (no, why) in [
+            (png(129, 128), "png too wide"),
+            (jpeg(&sof(128, 129)), "jpeg too tall"),
+            (vp8x(256, 256, 0), "webp too large"),
+            (b"GIF89a\0\0\0\0".to_vec(), "gif"),
+            (b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec(), "svg"),
+        ] {
+            assert_eq!(emoji_mime(&no), None, "{why}");
+        }
+        // APNG: an acTL chunk before the image data.
+        let mut apng = png(128, 128);
+        apng.splice(33..33, *b"\0\0\0\x08acTL\0\0\0\x02\0\0\0\0\0\0\0\0");
+        assert_eq!(avatar_mime(&apng), Some("image/png"), "a valid png");
+        assert_eq!(emoji_mime(&apng), None, "APNG");
+        // Animated webp: the VP8X animation flag, or an ANIM chunk.
+        assert_eq!(
+            emoji_mime(&vp8x(128, 128, 0x02)),
+            None,
+            "webp animation flag"
+        );
+        let mut anim = vp8x(128, 128, 0);
+        anim.extend(b"ANIM\x06\0\0\0\0\0\0\0\0\0");
+        let riff = (anim.len() - 8) as u32;
+        anim[4..8].copy_from_slice(&riff.to_le_bytes());
+        assert_eq!(avatar_mime(&anim), Some("image/webp"), "a valid webp");
+        assert_eq!(emoji_mime(&anim), None, "webp ANIM chunk");
     }
 
     #[test]

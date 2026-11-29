@@ -4,6 +4,7 @@
 pub mod api_accounts;
 pub mod api_admin;
 pub mod api_calls;
+pub mod api_emoji;
 pub mod api_messages;
 pub mod api_passkeys;
 pub mod api_push;
@@ -94,6 +95,7 @@ pub fn router(state: AppState) -> Router {
         .layer(RequestBodyDeadlineLayer::new(state.cfg.body_total));
     // Uploads apply the same limits in `uploads::read_body`; a picture is at most 512 KiB.
     let pictures = avatars::routes()
+        .merge(api_emoji::routes())
         .layer(RequestBodyTimeoutLayer::new(uploads::READ_IDLE))
         .layer(RequestBodyDeadlineLayer::new(uploads::READ_TOTAL));
     let api = json
