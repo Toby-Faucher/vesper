@@ -462,13 +462,6 @@ async fn handle(
                     break (End::WriteFailed, true);
                 }
             }
-            // Catches clients that vanished without a FIN (NAT drop, power loss, a stalled tunnel).
-            _ = tokio::time::sleep_until(last_seen + idle) => break (End::Idle, true),
-            _ = ping.tick() => {
-                if !send(&mut socket, &mut close, Message::Ping(Default::default())).await {
-                    break (End::PingFailed, true);
-                }
-            }
             msg = socket.recv() => {
                 let text = match msg {
                     Some(Ok(Message::Text(t))) => t,
@@ -511,6 +504,15 @@ async fn handle(
                 let error = calls.dispatch(&st, &user_id, session_id, &tx, parsed).await;
                 if let Some((code, message)) = error {
                     tx.send(ServerMsg::Error { code, message });
+                }
+            }
+            // Catches clients that vanished without a FIN (NAT drop, power loss, a stalled tunnel).
+            // After the read: a task that wakes late (a busy server) must see a pong that is already
+            // waiting before it calls the client gone.
+            _ = tokio::time::sleep_until(last_seen + idle) => break (End::Idle, true),
+            _ = ping.tick() => {
+                if !send(&mut socket, &mut close, Message::Ping(Default::default())).await {
+                    break (End::PingFailed, true);
                 }
             }
         }

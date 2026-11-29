@@ -952,6 +952,7 @@ async fn ice_restart_brings_media_back_after_a_network_change() {
     t.ready(&a, 1).await;
     t.ready(&b, 1).await;
     let offers_before = b.offers().len();
+    let connects = a.client.ice_connects();
 
     a.client.rebind().expect("rebind");
     t.h.restart_ice("a");
@@ -961,8 +962,12 @@ async fn ice_restart_brings_media_back_after_a_network_change() {
             .is_some_and(|o| a.offers().len() > 1 && ice_ufrag(o) != ice_ufrag(&a.offers()[0]))
     })
     .await;
-    t.wait_until("a connected again", CONNECT, || a.client.is_connected())
-        .await;
+    // Not `is_connected`: it is still true from before the restart until a's driver starts it, and
+    // b's audio sent before the SFU moves to a's new address is lost.
+    t.wait_until("a connected again", CONNECT, || {
+        a.client.ice_connects() > connects && a.client.is_connected()
+    })
+    .await;
 
     a.client.send_audio(50);
     b.client.send_audio(50);

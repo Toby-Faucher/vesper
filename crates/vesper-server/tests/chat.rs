@@ -295,6 +295,7 @@ async fn send_refuses_oversize_and_control_chars() {
 #[tokio::test]
 async fn message_rate_limit() {
     let server = TestServer::new().await;
+    server.state.limits.freeze();
     let alice = server.account("alice", Role::Member).await;
     let bob = server.account("bob", Role::Member).await;
     let general = room(&server, "general").await;
@@ -813,6 +814,7 @@ async fn search_sees_only_visible_rooms() {
 #[tokio::test]
 async fn search_hostile_input_and_rate_limit() {
     let server = TestServer::new().await;
+    server.state.limits.freeze();
     let alice = server.account("alice", Role::Member).await;
     let general = room(&server, "general").await;
     sent(&server, general, "hello there", &alice).await;
@@ -1029,6 +1031,7 @@ async fn pin_race_at_49() {
 #[tokio::test]
 async fn changes_are_rate_limited_per_user() {
     let server = TestServer::new().await;
+    server.state.limits.freeze();
     let alice = server.account("alice", Role::Member).await;
     let bob = server.account("bob", Role::Member).await;
     let general = room(&server, "general").await;
@@ -1079,6 +1082,7 @@ async fn changes_are_rate_limited_per_user() {
 #[tokio::test]
 async fn search_rate_limit_refills() {
     let server = TestServer::new().await;
+    server.state.limits.freeze();
     let alice = server.account("alice", Role::Member).await;
     let search = || server.call(get("/api/search?q=hel", &alice));
     for i in 0..10 {

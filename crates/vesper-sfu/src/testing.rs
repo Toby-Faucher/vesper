@@ -55,6 +55,8 @@ struct State {
     dtls: bool,
     ice: bool,
     connected: bool,
+    /// How many times ICE went to connected: an ICE restart that finished adds one.
+    ice_connects: usize,
     /// Since when ICE is Disconnected; `None` while it is not.
     ice_lost: Option<Instant>,
     /// When the last datagram reached the current socket.
@@ -146,6 +148,7 @@ impl FakeClient {
             dtls: false,
             ice: false,
             connected: false,
+            ice_connects: 0,
             ice_lost: None,
             heard: None,
             remote_ufrag: None,
@@ -357,6 +360,13 @@ impl FakeClient {
         self.state().connected
     }
 
+    /// How many times ICE went to connected. [`is_connected`](Self::is_connected) stays true from the
+    /// last connection until the driver sees an ICE restart start, so a wait for the restart to finish
+    /// waits for this to go up instead.
+    pub fn ice_connects(&self) -> usize {
+        self.state().ice_connects
+    }
+
     /// Number of incoming tracks of any kind negotiated by the SFU (other users' voices and screens).
     pub fn remote_tracks(&self) -> usize {
         self.state().remote_tracks.len()
@@ -477,10 +487,12 @@ impl State {
                     }
                     // DTLS outlives an ICE restart: connected again as soon as ICE is.
                     Event::IceConnectionStateChange(state) => {
+                        let was = self.ice;
                         self.ice = matches!(
                             state,
                             IceConnectionState::Connected | IceConnectionState::Completed
                         );
+                        self.ice_connects += usize::from(self.ice && !was);
                         self.connected = self.dtls && self.ice;
                         if state == IceConnectionState::Disconnected {
                             self.ice_lost.get_or_insert_with(Instant::now);
