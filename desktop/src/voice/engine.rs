@@ -1,7 +1,7 @@
 //! One call on its own thread: a str0m client (like the SFU's `FakeClient`), its UDP socket, Opus, and the devices.
 //!
-//! Every 20 ms the engine takes one frame from each person's jitter buffer, decodes it (or conceals a lost one), and
-//! mixes them into the output; that mix is also the echo canceller's far end. Then it cleans what the microphone gave
+//! Every 20 ms the engine takes 20 ms of audio from each person's jitter buffer (one packet or more, decoded, or
+//! concealed where one is missing, and what is left over waits for the next turn), and mixes them into the output; that mix is also the echo canceller's far end. Then it cleans what the microphone gave
 //! and sends it, encoded, on its one audio m-line.
 //!
 //! A device that is lost mid-call is opened again (the saved one, else the default) every `REOPEN`, without ending
@@ -31,7 +31,7 @@ use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
 use super::denoise::{Capture, Late, Loaded, deep_filter, rnnoise};
 use super::echo::{self, Echo};
-use super::jitter::{Jitter, Pop};
+use super::jitter::{self, Jitter, Pop};
 use super::layers;
 use super::mix::{Limiter, Meter, MutedSpeech, Speaking, mix_into, rms, volume_to_gain};
 use super::share::{Out, Sending};
@@ -87,6 +87,72 @@ struct Peer {
     speaking: Speaking,
     /// When their last packet came.
     heard: Instant,
+    /// Decoded audio not played yet: the rest of a packet longer than what a turn needed.
+    ahead: Vec<f32>,
+    /// The last packet decoded was silence, so the jitter buffer may change its delay unheard. Concealment does not
+    /// count: it fades out whatever was said.
+    quiet: bool,
+}
+
+impl Peer {
+    fn new(decoder: Decoder) -> Peer {
+        Peer {
+            jitter: Jitter::default(),
+            decoder,
+            speaking: Speaking::default(),
+            heard: Instant::now(),
+            ahead: Vec::new(),
+            quiet: true,
+        }
+    }
+
+    /// The next 20 ms of this person at `now` into `pcm`, silence where there is none.
+    fn play(&mut self, now: Instant, pcm: &mut [f32; FRAME]) {
+        let mut buf = [0f32; jitter::MAX_SAMPLES];
+        // A turn needs at most a few packets; the bound keeps a bad stream from spinning here.
+        for _ in 0..16 {
+            if self.ahead.len() >= FRAME {
+                break;
+            }
+            let (n, keep) = match self.jitter.pop(now, self.quiet) {
+                Pop::Frame(data) => (self.decode(&data, &mut buf), true),
+                Pop::Skip(data) => (self.decode(&data, &mut buf), false),
+                Pop::Lost(n) => {
+                    let n = n.min(buf.len());
+                    let got = self
+                        .decoder
+                        .decode_float(&[], &mut buf[..n], false)
+                        .unwrap_or(0);
+                    buf[got..n].fill(0.0);
+                    (n, true)
+                }
+                Pop::Silent => break,
+            };
+            if keep {
+                self.ahead.extend_from_slice(&buf[..n]);
+            }
+        }
+        let n = self.ahead.len().min(FRAME);
+        pcm[..n].copy_from_slice(&self.ahead[..n]);
+        pcm[n..].fill(0.0);
+        self.ahead.drain(..n);
+    }
+
+    /// Decodes a packet into `buf`: its length in samples, silence for one that does not decode.
+    fn decode(&mut self, data: &[u8], buf: &mut [f32]) -> usize {
+        let n = jitter::samples(data)
+            .unwrap_or(jitter::DEFAULT_SAMPLES)
+            .min(buf.len());
+        let n = match self.decoder.decode_float(data, buf, false) {
+            Ok(got) if got > 0 => got,
+            _ => {
+                buf[..n].fill(0.0);
+                n
+            }
+        };
+        self.quiet = rms(&buf[..n]) < Speaking::OFF;
+        n
+    }
 }
 
 /// Drops the people not heard from in `PEER_IDLE`, so a long call with people coming and going does not keep
@@ -580,7 +646,7 @@ impl<'a> Engine<'a> {
                     };
                     let rtp = d.time.rebase(Frequency::FORTY_EIGHT_KHZ).numer();
                     peer.heard = Instant::now();
-                    peer.jitter.push(rtp, d.data.to_vec());
+                    peer.jitter.push(peer.heard, rtp, d.data.to_vec());
                 }
                 // Every 2 s: the call's own round trip and loss, and each person's audio, for the quality icons.
                 Output::Event(Event::PeerStats(s)) => {
@@ -795,13 +861,7 @@ impl<'a> Engine<'a> {
     fn peer(&mut self, user: &str) -> Option<&mut Peer> {
         if !self.peers.contains_key(user) {
             let decoder = Decoder::new(RATE, Channels::Mono).ok()?;
-            let peer = Peer {
-                jitter: Jitter::default(),
-                decoder,
-                speaking: Speaking::default(),
-                heard: Instant::now(),
-            };
-            self.peers.insert(user.to_string(), peer);
+            self.peers.insert(user.to_string(), Peer::new(decoder));
         }
         self.peers.get_mut(user)
     }
@@ -841,18 +901,13 @@ impl<'a> Engine<'a> {
 
     /// 20 ms: play one frame of everyone, send what was captured, tell the model who speaks.
     fn tick(&mut self) {
-        forget_quiet(&mut self.peers, Instant::now());
+        let now = Instant::now();
+        forget_quiet(&mut self.peers, now);
         let mut mix = [0f32; FRAME];
         let mut pcm = [0f32; FRAME];
         let mut speaking = vec![];
         for (id, p) in &mut self.peers {
-            let n = match p.jitter.pop() {
-                Pop::Frame(data) => p.decoder.decode_float(&data, &mut pcm, false),
-                Pop::Lost => p.decoder.decode_float(&[], &mut pcm, false),
-                Pop::Silent => Ok(0),
-            }
-            .unwrap_or(0);
-            pcm[n..].fill(0.0);
+            p.play(now, &mut pcm);
             if p.speaking.update(rms(&pcm)) {
                 speaking.push(id.clone());
             }
@@ -1020,14 +1075,52 @@ mod tests {
         assert_eq!(vp8_size(&[0; 4]), None);
     }
 
+    /// A sender on 10 ms packets plays whole: two packets a turn, no 10 ms holes (ADR 0014's blocker).
+    #[test]
+    fn ten_ms_packets_play_without_holes() {
+        let mut peer = Peer::new(Decoder::new(RATE, Channels::Mono).unwrap());
+        peer.jitter = Jitter::Adaptive(Default::default());
+        peer.quiet = false;
+        let mut enc = Encoder::new(RATE, Channels::Mono, Application::Voip).unwrap();
+        let mut packet = [0u8; 1500];
+        let t0 = Instant::now();
+        let half = FRAME / 2;
+        for f in 0..40u64 {
+            let tone: Vec<f32> = (0..half)
+                .map(|i| 0.5 * ((f as usize * half + i) as f32 * 0.06).sin())
+                .collect();
+            let n = enc.encode_float(&tone, &mut packet).unwrap();
+            assert_eq!(super::super::jitter::samples(&packet[..n]), Some(half));
+            let at = t0 + Duration::from_millis(f * 10);
+            peer.jitter.push(at, f * half as u64, packet[..n].to_vec());
+        }
+        let mut played = vec![];
+        let mut pcm = [0f32; FRAME];
+        for k in 0..14u64 {
+            peer.play(t0 + Duration::from_millis(65 + k * 20), &mut pcm);
+            played.extend_from_slice(&pcm);
+        }
+        let start = played.iter().position(|s| s.abs() > 0.01).unwrap();
+        // 12 turns of tone after the start, each 10 ms of it with sound.
+        for (i, chunk) in played[start..start + 24 * half]
+            .chunks(half)
+            .enumerate()
+            .skip(1)
+        {
+            assert!(
+                rms(chunk) > 0.1,
+                "10 ms chunk {i} is a hole: {}",
+                rms(chunk)
+            );
+        }
+    }
+
     #[test]
     fn a_person_not_heard_for_a_while_is_forgotten() {
         let t = Instant::now();
         let peer = |heard| Peer {
-            jitter: Jitter::default(),
-            decoder: Decoder::new(RATE, Channels::Mono).unwrap(),
-            speaking: Speaking::default(),
             heard,
+            ..Peer::new(Decoder::new(RATE, Channels::Mono).unwrap())
         };
         let mut peers = HashMap::from([
             ("gone".to_string(), peer(t)),
@@ -1209,15 +1302,18 @@ mod tests {
         let mut e = engine(&fake, &emit);
         let mut enc = Encoder::new(RATE, Channels::Mono, Application::Voip).unwrap();
         let mut packet = [0u8; 1500];
+        // The 2.x buffer: it starts on a count of packets, not on time, and the ticks here come faster than 20 ms.
+        e.peer("b").unwrap().jitter = Jitter::Fixed(super::super::jitter::Fixed::default());
         for f in 0..8u64 {
             let tone: Vec<f32> = (0..FRAME)
                 .map(|i| 0.9 * ((f as usize * FRAME + i) as f32 * 0.06).sin())
                 .collect();
             let n = enc.encode_float(&tone, &mut packet).unwrap();
-            e.peer("b")
-                .unwrap()
-                .jitter
-                .push(f * FRAME as u64, packet[..n].to_vec());
+            e.peer("b").unwrap().jitter.push(
+                Instant::now(),
+                f * FRAME as u64,
+                packet[..n].to_vec(),
+            );
         }
         e.volumes.insert("b".into(), 300.0); // loud enough for the limiter to work
         for _ in 0..6 {
