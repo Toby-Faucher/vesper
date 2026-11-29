@@ -34,7 +34,7 @@ const freePort = (udp = false) => new Promise((r) => {
 });
 // Each run gets its own ports, so a server left over from another run cannot block this one.
 const httpPort = await freePort();
-const udpPort = await freePort(true);
+export const udpPort = await freePort(true);
 export const ORIGIN = `http://127.0.0.1:${httpPort}`;
 
 let env = null;
