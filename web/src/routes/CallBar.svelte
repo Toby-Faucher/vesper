@@ -263,6 +263,7 @@
   .bub { position: absolute; bottom: calc(100% + 8px); left: 50%; z-index: 51; padding: 2px 8px; border: 1px solid var(--danger-line); border-radius: var(--radius-sm); background: var(--bg-raised); color: var(--danger-fg); font-size: 12px; line-height: 16px; white-space: nowrap; pointer-events: none; opacity: 0; transform: translate(-50%, 4px); }
   .bub.on { opacity: 1; transform: translate(-50%, 0); transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
   .shake { animation: shake var(--dur-shake) var(--ease-out) 1; }
+  @media (prefers-reduced-motion: reduce) { .shake { animation: none; } } /* no shake at all: the hint still shows */
   @keyframes shake { 0%, 100% { transform: none; } 20% { transform: translateX(-3px); } 40% { transform: translateX(3px); } 60% { transform: translateX(-2px); } 80% { transform: translateX(1px); } }
   .ptt { background: var(--bg-element); border: 1px solid var(--line-subtle); color: var(--fg-2); }
   .ptt.held { color: var(--fg); }
