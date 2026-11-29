@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>vesper 3.0 visual refresh: three directions</title>
+<style>
+/* ---------- page chrome (not part of the mockups) ---------- */
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #0b0a09; color: #e6e3df; font: 14px/1.55 ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+.page { max-width: 1600px; margin: 0 auto; padding: 32px 28px 80px; }
+.page h1 { font-size: 26px; line-height: 34px; font-weight: 600; margin: 0 0 6px; letter-spacing: -0.01em; }
+.page h2 { font-size: 19px; font-weight: 600; margin: 44px 0 12px; }
+.page h3 { font-size: 15px; font-weight: 600; margin: 18px 0 6px; }
+.page p, .page li { color: #b6b2ad; max-width: 78ch; }
+.page code { font: 12.5px ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace; color: #e6d3a6; }
+.lede { font-size: 15px; }
+.cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.col-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.col-h b { font-size: 16px; }
+.col-h span { color: #8c8884; font-size: 13px; }
+.note { background: #141210; border: 1px solid #262320; border-radius: 10px; padding: 14px 16px; font-size: 13.5px; }
+.note p { margin: 0 0 8px; font-size: 13.5px; }
+.note ul { margin: 0; padding-left: 18px; }
+.note li { font-size: 13px; margin: 2px 0; }
+.pick { border-color: #6b4f12; }
+.tag { display: inline-block; font-size: 11px; font-weight: 600; color: #1a1205; background: #f0b010; border-radius: 4px; padding: 0 6px; margin-left: 6px; vertical-align: 2px; }
+.thumb { position: relative; width: 100%; aspect-ratio: 1280 / 800; overflow: hidden; border-radius: 8px; border: 1px solid #24211e; cursor: zoom-in; background: #000; }
+.thumb > .frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.rowlabel { color: #8c8884; font-size: 12px; text-transform: none; margin: 22px 0 6px; font-weight: 600; letter-spacing: 0.02em; }
+table.tok { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+table.tok th, table.tok td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #211e1b; vertical-align: middle; }
+table.tok th { color: #8c8884; font-weight: 600; }
+table.tok td:first-child { font-family: ui-monospace, Menlo, Consolas, monospace; color: #d8d4cf; white-space: nowrap; }
+.sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; border: 1px solid rgb(255 255 255 / 0.12); }
+.tabs { display: flex; gap: 8px; margin: 10px 0 14px; flex-wrap: wrap; }
+.tabs button { font: inherit; font-size: 13px; color: #d8d4cf; background: #161412; border: 1px solid #2b2825; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+.tabs button[aria-pressed='true'] { background: #2a2519; border-color: #6b4f12; color: #fae7b3; }
+.full { overflow-x: auto; }
+.full .frame { margin: 0 auto 18px; border-radius: 10px; box-shadow: 0 0 0 1px #24211e; }
+.lb { position: fixed; inset: 0; background: rgb(0 0 0 / 0.86); display: none; align-items: center; justify-content: center; z-index: 50; cursor: zoom-out; }
+.lb.on { display: flex; }
+.lb .holder { position: relative; }
+.lb .holder > .frame { transform-origin: 0 0; position: absolute; left: 0; top: 0; }
+.passes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.passes ol { padding-left: 18px; margin: 4px 0; }
+.passes li { font-size: 13px; margin: 3px 0; }
+.small { font-size: 12.5px; color: #8c8884; }
+@media (max-width: 900px) { .cols, .passes { grid-template-columns: 1fr; } .page { padding: 16px 4px 40px; } }
+
+/* ============================================================
+   THE MOCKUPS. Every colour below is a token. Components use roles only.
+   One block per direction: raw values -> roles. A later 3.x theme is one more block.
+   ============================================================ */
+.frame {
+  width: 1280px; height: 800px; position: relative; overflow: hidden;
+  display: grid; grid-template-columns: var(--sidebar-w) 1fr;
+  background: var(--bg-canvas); color: var(--fg);
+  font-family: var(--font-sans); font-size: var(--text-ui); line-height: var(--lh-ui);
+  -webkit-font-smoothing: antialiased;
+}
+/* ---- Direction A: Ember (closest to today) ---- */
+.ember {
+  --bg-canvas: #110f0d; --bg-app: #110f0d; --bg-sidebar: #161412; --bg-raised: #1d1a17; --bg-element: #1a1815;
+  --bg-hover: #221f1c; --bg-selected: #2a2723; --line-subtle: #292624; --line: #393633; --line-strong: #4f4c48;
+  --fg: #eeecea; --fg-2: #b5b2ae; --fg-3: #8b8885; --fg-disabled: #6c6966;
+  --accent: #f0b010; --accent-hover: #ffbe15; --on-accent: #110f0d; --accent-fg: #f7c243; --accent-subtle: #2f2206; --accent-line: #754c00;
+  --danger-fg: #f66d67; --ok-fg: #68ca80; --warn-fg: #f7945a;
+  --glow-rgb: 246 156 40; --glow-a: 0.12; --glow-w: 74%; --glow-h: 46%;
+  --radius-sm: 4px; --radius: 8px; --radius-lg: 12px; --radius-bar: 20px;
+  --sidebar-w: 256px; --row-h: 30px; --gutter: 0px;
+  --font-sans: ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-num: var(--font-sans);
+  --text-ui: 13px; --lh-ui: 20px; --text-chat: 14px; --lh-chat: 21px; --text-label: 12px;
+  --label-case: none; --label-track: 0;
+  --shadow-float: 0 8px 28px rgb(0 0 0 / 0.45);
+}
+/* ---- Direction B: Horizon (inset panels, the light on the horizon) ---- */
+.horizon {
+  --bg-canvas: #0b0a09; --bg-app: #131110; --bg-sidebar: #131110; --bg-raised: #1b1916; --bg-element: #191714;
+  --bg-hover: #1f1c1a; --bg-selected: #282521; --line-subtle: #24211f; --line: #34312e; --line-strong: #4a4744;
+  --fg: #efece8; --fg-2: #b8b4ae; --fg-3: #8e8a85; --fg-disabled: #6c6965;
+  --accent: #f0b010; --accent-hover: #ffbe15; --on-accent: #110f0d; --accent-fg: #f7c243; --accent-subtle: #2c2007; --accent-line: #754c00;
+  --danger-fg: #f66d67; --ok-fg: #68ca80; --warn-fg: #f7945a;
+  --glow-rgb: 240 140 48; --glow-a: 0.085; --glow-h: 260px;
+  --radius-sm: 5px; --radius: 8px; --radius-lg: 14px; --radius-bar: 12px;
+  --sidebar-w: 264px; --row-h: 32px; --gutter: 8px;
+  --font-sans: ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-num: var(--font-sans);
+  --text-ui: 13px; --lh-ui: 20px; --text-chat: 15px; --lh-chat: 23px; --text-label: 12px;
+  --label-case: none; --label-track: 0;
+  --shadow-float: 0 10px 32px rgb(0 0 0 / 0.5);
+}
+/* ---- Direction C: Lamp (dense, hairlines, the call bar is the light source) ---- */
+.lamp {
+  --bg-canvas: #0f0e0c; --bg-app: #0f0e0c; --bg-sidebar: #131210; --bg-raised: #1a1815; --bg-element: #171512;
+  --bg-hover: #1e1c19; --bg-selected: #262320; --line-subtle: #2a2724; --line: #3a3733; --line-strong: #514d49;
+  --fg: #ecead6; --fg: #eceae6; --fg-2: #b1aea9; --fg-3: #8a8782; --fg-disabled: #6a6763;
+  --accent: #f0b010; --accent-hover: #ffbe15; --on-accent: #0f0e0c; --accent-fg: #f7c243; --accent-subtle: #2e2106; --accent-line: #754c00;
+  --danger-fg: #f66d67; --ok-fg: #68ca80; --warn-fg: #f7945a;
+  --glow-rgb: 246 160 40; --glow-a: 0.20;
+  --radius-sm: 3px; --radius: 5px; --radius-lg: 8px; --radius-bar: 8px;
+  --sidebar-w: 240px; --row-h: 26px; --gutter: 0px;
+  --font-sans: ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-num: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+  --text-ui: 13px; --lh-ui: 18px; --text-chat: 14px; --lh-chat: 20px; --text-label: 11px;
+  --label-case: uppercase; --label-track: 0.07em;
+  --shadow-float: 0 6px 20px rgb(0 0 0 / 0.5);
+}
+.frame .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.frame .ic.s { width: 14px; height: 14px; }
+.frame .ic.l { width: 18px; height: 18px; }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+
+/* sidebar */
+.sb { background: var(--bg-sidebar); display: flex; flex-direction: column; min-height: 0; position: relative; overflow: hidden; border-right: 1px solid var(--line-subtle); }
+.sb-h { height: 52px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px 0 14px; }
+.sb-h img { height: 28px; display: block; }
+.sb-h .tools { display: flex; gap: 12px; color: var(--fg-3); }
+.lbl { font-size: var(--text-label); text-transform: var(--label-case); letter-spacing: var(--label-track); color: var(--fg-3); padding: 6px 16px 4px; font-weight: 500; }
+.rooms { padding: 0 8px; flex: 1; position: relative; z-index: 1; }
+.rr { height: var(--row-h); display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: var(--radius); color: var(--fg-2); position: relative; }
+.rr .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rr.unread { color: var(--fg); font-weight: 600; }
+.rr.sel { background: var(--bg-selected); color: var(--fg); }
+.rr.hov { background: var(--bg-hover); }
+.rr .vi { color: var(--ok-fg); }
+.rr .mut { color: var(--fg-3); }
+.cnt { font-size: 11px; line-height: 16px; min-width: 18px; text-align: center; padding: 0 5px; border-radius: 99px; background: var(--bg-selected); color: var(--fg-2); font-weight: 600; }
+.men { font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.pp { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 26px; color: var(--fg-2); }
+.pp .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp .st { color: var(--danger-fg); }
+.pp .q { color: var(--fg-3); }
+.me { height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-top: 1px solid var(--line-subtle); position: relative; z-index: 1; }
+.me .nm { flex: 1; font-weight: 600; }
+.me .sub { color: var(--fg-3); font-size: 12px; font-weight: 400; display: block; line-height: 14px; }
+
+/* avatars */
+.av { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; color: #100e0c; flex: none; position: relative; }
+.av.m { width: 32px; height: 32px; font-size: 13px; }
+.av.b { width: 30px; height: 30px; font-size: 12px; }
+.av.spk { box-shadow: 0 0 0 2px var(--bg-sidebar), 0 0 0 4px var(--accent); }
+.bar .av.spk, .tray .av.spk { box-shadow: 0 0 0 2px var(--bg-raised), 0 0 0 4px var(--accent); }
+.a1 { background: #ed8d7d; } .a2 { background: #e5955d; } .a3 { background: #99b860; } .a4 { background: #6fc082; }
+.a5 { background: #31c3b5; } .a6 { background: #41bae4; } .a7 { background: #6db0f4; } .a8 { background: #e68aaf; }
+
+/* main pane */
+.main { background: var(--bg-app); position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.hd { height: 52px; display: flex; align-items: center; gap: 14px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--line-subtle); position: relative; z-index: 2; flex: none; }
+.hd .t { font-size: 15px; font-weight: 600; flex: 1; display: flex; align-items: center; gap: 10px; }
+.hd .t small { font-size: 12px; font-weight: 400; color: var(--fg-3); }
+.hd .ico { color: var(--fg-3); display: flex; }
+.btn { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: var(--radius); border: 1px solid var(--line); color: var(--fg); font-weight: 500; background: transparent; font-size: 13px; }
+.btn.pri { background: var(--accent); color: var(--on-accent); border-color: transparent; font-weight: 600; }
+.btn.gh { border-color: transparent; color: var(--fg-2); }
+.btn.dg { color: var(--danger-fg); border-color: transparent; }
+.body { flex: 1; min-height: 0; display: flex; position: relative; z-index: 1; }
+.tl { flex: 1; min-width: 0; padding: 12px 24px 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+.day { display: flex; align-items: center; gap: 10px; color: var(--fg-3); font-size: 12px; margin: 10px 0 4px 48px; }
+.day::after { content: ''; flex: 1; height: 1px; background: var(--line-subtle); }
+.msg { display: grid; grid-template-columns: 32px 1fr; column-gap: 14px; padding: 6px 0; font-size: var(--text-chat); line-height: var(--lh-chat); }
+.msg .who { font-weight: 600; font-size: 14px; }
+.msg .tm { color: var(--fg-3); font-size: 12px; margin-left: 6px; font-weight: 400; }
+.msg .tx { color: var(--fg); }
+.msg .cont { grid-column: 2; }
+.msg.mention { background: var(--accent-subtle); box-shadow: inset 2px 0 0 var(--accent); margin: 0 -24px; padding: 6px 24px; }
+.msg .rep { grid-column: 2; color: var(--fg-3); font-size: 12px; display: flex; gap: 6px; align-items: center; margin-bottom: 2px; }
+.mt { color: var(--accent-fg); background: rgb(240 176 16 / 0.12); border-radius: 3px; padding: 0 2px; }
+a.lk { color: var(--accent-fg); text-decoration: underline; text-underline-offset: 2px; }
+.code { margin: 6px 0; border: 1px solid var(--line-subtle); border-radius: var(--radius); background: var(--bg-element); font: 12.5px/19px ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace; overflow: hidden; }
+.code .ch { display: flex; justify-content: space-between; padding: 4px 10px; color: var(--fg-3); border-bottom: 1px solid var(--line-subtle); font-size: 11.5px; }
+.code pre { margin: 0; padding: 8px 12px; color: var(--fg-2); }
+.k { color: #86b9ec; } .s { color: #a3c58a; } .n { color: #e09bbf; } .kw { color: #b8a4e6; }
+.reacts { display: flex; gap: 6px; margin-top: 6px; }
+.re { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px 0 5px; border-radius: 99px; border: 1px solid var(--line-subtle); background: var(--bg-element); font-size: 12px; color: var(--fg-2); }
+.re.mine { border-color: var(--accent-line); background: var(--accent-subtle); color: var(--accent-fg); }
+.re svg { width: 16px; height: 16px; }
+.cemo { width: 20px; height: 20px; vertical-align: -4px; display: inline-block; }
+.newrow { display: flex; align-items: center; gap: 10px; color: var(--accent-fg); font-size: 12px; margin: 8px 0 2px; }
+.newrow::before { content: ''; flex: 1; height: 1px; background: var(--accent-line); order: 0; }
+.newrow span { order: 1; } .newrow em { order: 2; color: var(--fg-3); font-style: normal; }
+
+/* poll */
+.poll { margin-top: 6px; width: 420px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg-raised); padding: 12px 14px; }
+.poll .q { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.poll .q .ic { color: var(--fg-3); }
+.poll .opt { position: relative; margin-top: 8px; height: 32px; border: 1px solid var(--line-subtle); border-radius: var(--radius); display: flex; align-items: center; padding: 0 10px; gap: 8px; overflow: hidden; font-size: 13px; }
+.poll .opt i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--bg-selected); z-index: 0; }
+.poll .opt.mine { border-color: var(--accent-line); }
+.poll .opt.mine i { background: var(--accent-subtle); }
+.poll .opt > * { position: relative; z-index: 1; }
+.poll .opt .p { margin-left: auto; color: var(--fg-2); }
+.poll .opt .ck { color: var(--accent-fg); }
+.poll .ft { margin-top: 8px; color: var(--fg-3); font-size: 12px; display: flex; gap: 12px; }
+
+/* composer */
+.cmp { margin: 10px 24px 16px; min-height: 46px; display: flex; align-items: center; gap: 12px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg-element); color: var(--fg-3); position: relative; z-index: 3; flex: none; }
+.cmp .ph { flex: 1; }
+.cmp .on { color: var(--fg); }
+
+/* popovers */
+.pop { position: absolute; z-index: 20; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
+.pop .ph { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; font-weight: 600; }
+.pop .ph small { color: var(--fg-3); font-weight: 400; font-size: 12px; }
+.field { height: 30px; margin: 0 12px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-element); display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--fg-3); }
+.etabs { display: flex; gap: 4px; padding: 0 12px 8px; }
+.etabs span { padding: 2px 10px; border-radius: var(--radius-sm); color: var(--fg-2); font-size: 12px; }
+.etabs span.on { background: var(--bg-selected); color: var(--fg); font-weight: 600; }
+.egrid { display: grid; grid-template-columns: repeat(8, 32px); gap: 4px; padding: 0 12px 10px; }
+.egrid div { width: 32px; height: 32px; border-radius: var(--radius); display: flex; align-items: center; justify-content: center; }
+.egrid div.f { background: var(--bg-hover); box-shadow: inset 0 0 0 1px var(--line); }
+.egrid svg { width: 24px; height: 24px; }
+.pft { border-top: 1px solid var(--line-subtle); padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; color: var(--fg-3); font-size: 12px; }
+.pft b { color: var(--fg); font-weight: 500; display: inline-flex; gap: 6px; align-items: center; }
+.sgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 0 12px 10px; }
+.clip { height: 50px; border: 1px solid var(--line-subtle); border-radius: var(--radius); background: var(--bg-element); padding: 6px 9px; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
+.clip b { font-weight: 500; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip span { color: var(--fg-3); font-size: 11px; display: flex; justify-content: space-between; }
+.clip.play { border-color: var(--accent-line); background: var(--accent-subtle); }
+.clip.play b { color: var(--accent-fg); }
+.clip .kbd { font-family: var(--font-num); }
+.menu { padding: 4px; min-width: 220px; }
+.menu .mi { height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--fg); }
+.menu .mi.h { background: var(--bg-hover); }
+.menu .mi .r { margin-left: auto; color: var(--fg-3); font-size: 12px; }
+.menu .sep { height: 1px; background: var(--line-subtle); margin: 4px 6px; }
+.menu .mh { padding: 6px 10px 2px; color: var(--fg-3); font-size: 11.5px; }
+.menu .ck { color: var(--accent-fg); margin-left: auto; }
+
+/* share */
+.stage { flex: 1; min-width: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; justify-content: center; }
+.stage .sh { display: flex; align-items: center; gap: 8px; color: var(--fg-2); font-size: 12.5px; }
+.stage .sh b { color: var(--fg); font-weight: 600; }
+.tile { position: relative; width: 100%; aspect-ratio: 16/9; border-radius: var(--radius-lg); overflow: hidden; border: 1px solid var(--line-subtle); background: #000; }
+.tile svg { width: 100%; height: 100%; display: block; }
+.tile .cap { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 8px; align-items: center; background: rgb(12 11 10 / 0.82); padding: 3px 8px 3px 4px; border-radius: var(--radius); font-size: 12px; }
+.tile .stats { position: absolute; right: 10px; bottom: 10px; background: rgb(12 11 10 / 0.82); padding: 3px 8px; border-radius: var(--radius); font-size: 11.5px; color: var(--fg-2); }
+.side { width: 316px; border-left: 1px solid var(--line-subtle); display: flex; flex-direction: column; position: relative; }
+.side .tl { padding: 8px 16px 0; }
+.side .msg { grid-template-columns: 24px 1fr; column-gap: 10px; font-size: 13px; line-height: 19px; padding: 4px 0; }
+.side .msg .who { font-size: 13px; }
+.side .cmp { margin: 8px 12px 12px; min-height: 40px; }
+
+/* call bar: one element, three dressings */
+.bar { position: absolute; z-index: 10; display: flex; align-items: center; gap: 14px; white-space: nowrap; }
+.bar .room b { display: block; font-weight: 600; }
+.bar .room span { color: var(--fg-3); font-size: 12px; display: flex; gap: 5px; align-items: center; }
+.bar .room span .ok { color: var(--ok-fg); }
+.bar .tm { color: var(--fg-2); font-size: 12px; }
+.bar .ctl { display: flex; gap: 4px; }
+.bar .ctl > div { width: 34px; height: 34px; border-radius: var(--radius); display: flex; align-items: center; justify-content: center; color: var(--fg-2); }
+.bar .ctl > div.on { background: var(--bg-selected); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); }
+.bar .ppl { display: flex; gap: 8px; padding: 0 4px; }
+.bar .div { width: 1px; height: 24px; background: var(--line-subtle); }
+.bar .nl { color: var(--fg-3); font-size: 11.5px; }
+
+/* ---------- the glow ---------- */
+.glow { position: absolute; pointer-events: none; z-index: 0; }
+
+/* A Ember: an ellipse resting on the bottom edge of the main pane, centred under the call bar. */
+.ember .main > .glow { left: 0; right: 0; bottom: 0; height: 100%;
+  background:
+    radial-gradient(36% 14% at 50% 100%, rgb(var(--glow-rgb) / calc(var(--glow-a) * 0.6)), transparent 100%),
+    radial-gradient(var(--glow-w) var(--glow-h) at 50% 100%, rgb(var(--glow-rgb) / calc(var(--glow-a) * 0.45)), rgb(var(--glow-rgb) / calc(var(--glow-a) * 0.16)) 50%, transparent 100%); }
+.ember .sb { border-right-color: transparent; }
+.ember .rr.sel { background: var(--bg-selected); }
+.ember .bar { left: 50%; transform: translateX(-50%); bottom: 18px; padding: 7px 8px 7px 20px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-bar); box-shadow: var(--shadow-float); }
+.ember .withbar .tl { padding-bottom: 84px; }
+
+/* B Horizon: a band along the whole bottom of the window, inside both panels, so it reads as one horizon. */
+.horizon { padding: var(--gutter); gap: var(--gutter); }
+.horizon .sb, .horizon .main { border-radius: var(--radius-lg); border: 1px solid var(--line-subtle); }
+.horizon .glow.hz { left: 0; right: 0; bottom: 0; height: var(--glow-h);
+  background:
+    linear-gradient(to top, rgb(var(--glow-rgb) / calc(var(--glow-a) * 1.1)), transparent 22%),
+    linear-gradient(to top, rgb(var(--glow-rgb) / calc(var(--glow-a) * 0.35)), transparent 100%); }
+.horizon .tray { position: relative; z-index: 5; flex: none; height: 64px; display: flex; align-items: center; gap: 16px; padding: 0 16px 0 20px; border-top: 1px solid var(--line-subtle); }
+.horizon .tray.bar { position: relative; }
+.horizon .hd { border-bottom-color: transparent; }
+
+/* C Lamp: the call bar is the lamp; it lights the floor under it. At rest the composer carries a faint one. */
+.lamp .bar { left: 50%; transform: translateX(-50%); bottom: 26px; padding: 6px 8px 6px 14px; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius-bar);
+  box-shadow: 0 1px 0 0 rgb(255 255 255 / 0.04) inset, 0 14px 56px -4px rgb(var(--glow-rgb) / var(--glow-a)), 0 4px 14px rgb(0 0 0 / 0.5); }
+.lamp .floor { position: absolute; left: 50%; bottom: 0; width: 760px; height: 70px; transform: translateX(-50%); pointer-events: none; z-index: 0;
+  background: radial-gradient(50% 100% at 50% 100%, rgb(var(--glow-rgb) / calc(var(--glow-a) * 0.55)), transparent 100%); }
+.lamp .av.m { width: 28px; height: 28px; font-size: 12px; }
+.lamp .msg { grid-template-columns: 28px 1fr; column-gap: 12px; }
+.lamp .day { margin-left: 40px; }
+.lamp .sb { border-right-color: var(--line); }
+.lamp .hd { border-bottom-color: var(--line); }
+.lamp .cmp { border-radius: var(--radius); }
+.lamp .poll, .lamp .pop { border-radius: var(--radius); }
+.lamp .withbar .tl { padding-bottom: 82px; }
+.lamp .cmp.lit { box-shadow: 0 12px 48px -8px rgb(var(--glow-rgb) / calc(var(--glow-a) * 0.5)); }
+.lamp .main > .cmp { margin-bottom: 22px; }
+.lamp .rr { border-radius: var(--radius-sm); }
+.lamp .rr.sel { box-shadow: inset 2px 0 0 var(--accent); }
+.lamp .hd { height: 44px; }
+.lamp .sb-h { height: 44px; }
+.lamp .msg { padding: 3px 0; }
+.lamp .msg .tm { font-family: var(--font-num); font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="page" id="page"></div>
+<div class="lb" id="lb"><div class="holder" id="lbh"></div></div>
+<script>
+const LOGO = 'data:image/webp;base64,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';
+const P = {
+  mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
+  micoff: '<path d="m2 2 20 20"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><path d="M12 19v3"/>',
+  hp: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
+  hpoff: '<path d="M21 14h-1.34"/><path d="M9 14H3v5a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3"/><path d="M3 14v-2a9 9 0 0 1 2.64-6.36"/><path d="M8.6 3.6A9 9 0 0 1 21 12v1"/><path d="m2 2 20 20"/>',
+  share: '<path d="m9 10 3-3 3 3"/><path d="M12 13V7"/><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M12 17v4"/><path d="M8 21h8"/>',
+  sounds: '<path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/>',
+  smile: '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  send: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
+  clip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+  chev: '<path d="m6 9 6 6 6-6"/>',
+  gear: '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+  vol: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+  belloff: '<path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/>',
+  bars: '<path d="M4 20v-4"/><path d="M10 20v-8"/><path d="M16 20V8"/>',
+  play: '<path d="M6 4l14 8-14 8z"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+  poll: '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
+  max: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+  cmd: '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
+  panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  reply: '<path d="m9 14-5-5 5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>',
+  speak: '<path d="M2 10v3"/><path d="M6 7v9"/><path d="M10 10v3"/>',
+  bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+  img: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+};
+const I = (n, c = '') => `<svg class="ic ${c}" viewBox="0 0 24 24">${P[n]}</svg>`;
+
+/* The group's own emoji: drawn here as small pictures, the way uploaded 128 px files would look. */
+const EMO = {
+  sambruh: '<circle cx="12" cy="12" r="10" fill="#d9a774"/><path d="M7 10h3M14 10h3" stroke="#3a2412" stroke-width="1.8" stroke-linecap="round"/><path d="M8.5 15.5h7" stroke="#3a2412" stroke-width="1.8" stroke-linecap="round"/><path d="M6 7.5l4 1M18 7.5l-4 1" stroke="#3a2412" stroke-width="1.2" stroke-linecap="round"/>',
+  pog: '<circle cx="12" cy="12" r="10" fill="#8fc4e8"/><circle cx="8.5" cy="9.5" r="1.6" fill="#13253a"/><circle cx="15.5" cy="9.5" r="1.6" fill="#13253a"/><ellipse cx="12" cy="16" rx="2.6" ry="3" fill="#13253a"/>',
+  cope: '<circle cx="12" cy="12" r="10" fill="#b9c27a"/><path d="M7.5 10.5q1.5-1.4 3 0M13.5 10.5q1.5-1.4 3 0" stroke="#2c3112" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M9 16q3-2 6 0" stroke="#2c3112" stroke-width="1.5" fill="none" stroke-linecap="round"/><path d="M16.5 12.5q1.4 2.2 0 3.2q-1.4-1 0-3.2z" fill="#4aa3e0"/>',
+  gg: '<rect x="2" y="4" width="20" height="16" rx="4" fill="#6fc082"/><text x="12" y="16.3" font-family="Arial, sans-serif" font-weight="800" font-size="10" text-anchor="middle" fill="#0e2a16">GG</text>',
+  kek: '<circle cx="12" cy="12" r="10" fill="#f0b46a"/><path d="M7 9.5l2.5 1.2L7 12M17 9.5l-2.5 1.2L17 12" stroke="#43260a" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.5 14.5h9q-1 4-4.5 4t-4.5-4z" fill="#43260a"/>',
+  cat: '<path d="M4 9l1-6 5 4h4l5-4 1 6v5a8 7 0 0 1-16 0z" fill="#c8b4a0"/><circle cx="9" cy="12" r="1.3" fill="#2a1f16"/><circle cx="15" cy="12" r="1.3" fill="#2a1f16"/><path d="M11 15.5l1 .8 1-.8" stroke="#2a1f16" stroke-width="1.2" fill="none" stroke-linecap="round"/>',
+  shades: '<circle cx="12" cy="12" r="10" fill="#e5955d"/><path d="M5 9.5h14v1.5q-.5 3-3.2 3T13 11h-2q-.3 3-2.8 3T5 11z" fill="#1b1006"/><path d="M9 16.5q3 1.6 6 0" stroke="#1b1006" stroke-width="1.5" fill="none" stroke-linecap="round"/>',
+  hmm: '<circle cx="12" cy="12" r="10" fill="#d8c27a"/><circle cx="8.5" cy="10" r="1.3" fill="#2d2508"/><path d="M14 9.5h3" stroke="#2d2508" stroke-width="1.5" stroke-linecap="round"/><path d="M9 16h5" stroke="#2d2508" stroke-width="1.5" stroke-linecap="round"/><path d="M15 15l3-1" stroke="#2d2508" stroke-width="1.5" stroke-linecap="round"/>',
+  snack: '<path d="M5 7h14l-1.5 13h-11z" fill="#e68aaf"/><path d="M7 7l1-3h8l1 3" fill="#f5d38a"/><path d="M8.5 11h7" stroke="#5a1730" stroke-width="1.5" stroke-linecap="round"/>',
+  ok: '<circle cx="12" cy="12" r="10" fill="#31c3b5"/><path d="M7.5 12.5l3 3 6-6.5" stroke="#06302b" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+  nope: '<circle cx="12" cy="12" r="10" fill="#ed8d7d"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#3b0f08" stroke-width="2.2" stroke-linecap="round"/>',
+  ghost: '<path d="M5 11a7 7 0 0 1 14 0v9l-2.3-1.6L14.3 20 12 18.4 9.7 20l-2.4-1.6L5 20z" fill="#d6d2cc"/><circle cx="9.5" cy="11" r="1.3" fill="#26231f"/><circle cx="14.5" cy="11" r="1.3" fill="#26231f"/>',
+  moon: '<circle cx="12" cy="12" r="10" fill="#2b2f45"/><path d="M14 5.5a6.5 6.5 0 1 0 4.5 11A7.5 7.5 0 0 1 14 5.5z" fill="#f2d48a"/>',
+  fire: '<path d="M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-4.5 2-7 2 1 2.5 3 2.5 3S13 7 12 2z" fill="#f7945a"/><path d="M12 12c.5 2 3 3 3 5.2a3 3 0 0 1-6 0c0-1.6 1.2-2.2 1.2-3.5.9.5 1.2 1.5 1.2 1.5s.6-1.4.6-3.2z" fill="#fae7b3"/>',
+  dice: '<rect x="3" y="3" width="18" height="18" rx="4" fill="#eeecea"/><circle cx="8" cy="8" r="1.6" fill="#1a1816"/><circle cx="16" cy="16" r="1.6" fill="#1a1816"/><circle cx="12" cy="12" r="1.6" fill="#1a1816"/><circle cx="16" cy="8" r="1.6" fill="#1a1816"/><circle cx="8" cy="16" r="1.6" fill="#1a1816"/>',
+  bolt: '<circle cx="12" cy="12" r="10" fill="#6db0f4"/><path d="M13 5l-5 8h4l-1 6 5-8h-4z" fill="#0d2238"/>',
+};
+const E = (n, cls = 'cemo') => `<svg class="${cls}" viewBox="0 0 24 24">${EMO[n]}</svg>`;
+
+const av = (l, slot, cls = '') => `<span class="av a${slot} ${cls}">${l}</span>`;
+const ME = av('A', 2);
+
+function sidebar(d, mode) {
+  const inCall = mode === 'call';
+  const menuOpen = mode === 'rooms';
+  const people = inCall || mode === 'rooms';
+  return `<aside class="sb">
+    ${d === 'horizon' ? '<div class="glow hz"></div>' : ''}
+    <div class="sb-h"><img src="${LOGO}" alt="Vesper"><div class="tools">${I('cmd','s')}${I('panel','s')}</div></div>
+    <div class="lbl">Rooms</div>
+    <div class="rooms">
+      <div class="rr ${mode === 'chat' ? '' : ''}"><span class="nm">general</span></div>
+      <div class="rr unread"><span class="nm">hangout</span><span class="cnt num">4</span></div>
+      <div class="rr ${inCall ? 'sel' : ''} ${mode==='rooms'?'unread':''}"><span class="nm">music</span><span class="vi">${I('vol','s')}</span><span class="cnt num">${inCall ? 5 : 4}</span></div>
+      ${people ? `
+      ${inCall ? `<div class="pp">${av('A', 2, 'spk')}<span class="nm">alice</span><span class="q">${I('bars','s')}</span></div>` : ''}
+      <div class="pp">${av('B', 6, inCall ? '' : 'spk')}<span class="nm">bob</span><span class="q">${I('bars','s')}</span></div>
+      <div class="pp">${av('C', 3)}<span class="nm">carol</span><span class="st">${I('micoff','s')}</span><span class="q">${I('bars','s')}</span></div>
+      <div class="pp">${av('D', 1)}<span class="nm">dave</span><span class="st">${I('hpoff','s')}</span><span class="q">${I('bars','s')}</span></div>
+      ${inCall ? `<div class="pp">${av('B', 3)}<span class="nm">Bartholomew Featherstone</span><span class="q">${I('bars','s')}</span></div>` : ''}` : ''}
+      <div class="rr unread ${menuOpen ? 'hov' : ''}"><span class="nm">weekend plans and trips</span><span class="cnt num">3</span><span class="men num">@1</span></div>
+      <div class="rr ${mode === 'chat' ? 'sel' : ''}"><span class="nm">plans</span></div>
+      <div class="rr"><span class="nm">photos</span><span class="mut">${I('belloff','s')}</span></div>
+      <div class="rr"><span class="nm">game night</span></div>
+    </div>
+    <div class="me">${ME}<span class="nm">alice<span class="sub">${inCall ? 'In music' : 'Online'}</span></span><span style="color:var(--fg-3)">${I('gear')}</span></div>
+  </aside>`;
+}
+
+function header(title, sub, join) {
+  return `<div class="hd"><div class="t">${title}${sub ? `<small>${sub}</small>` : ''}</div>
+    <span class="ico">${I('pin')}</span><span class="ico">${I('search')}</span>
+    ${join === 'pri' ? `<span class="btn pri">Join voice</span>` : join === 'sec' ? `<span class="btn">Join voice</span>` : ''}</div>`;
+}
+
+function callbar(d, opts = {}) {
+  const ppl = `${av('A', 2, 'b spk')}${av('B', 6, 'b')}${av('C', 3, 'b')}${av('D', 1, 'b')}${av('B', 3, 'b')}`;
+  const ctl = `<div class="ctl"><div>${I('mic','l')}</div><div>${I('hp','l')}</div><div>${I('share','l')}</div><div class="${opts.sounds ? 'on' : ''}" title="Sounds">${I('sounds','l')}</div></div>`;
+  const room = `<div class="room"><b>music</b><span><span class="ok">${I('bars','s')}</span>Good connection</span></div>`;
+  const tm = `<span class="tm num">1:24:07</span>`;
+  const ppls = `<div class="ppl">${ppl.replaceAll('class="av', 'class="av')}</div>`;
+  const end = `<span class="btn gh">Call details</span><span class="btn dg">Leave</span>`;
+  if (d === 'horizon') return `<div class="tray bar">${room}${tm}<div class="div"></div>${ctl}<div class="div"></div>${ppls}<div style="flex:1"></div>${end}</div>`;
+  return `<div class="bar">${room}${tm}<div class="div"></div>${ctl}<div class="div"></div>${ppls}<div class="div"></div>${end}</div>`;
+}
+
+function soundboard(d) {
+  const clips = [['bruh','0:01','1'],['ba dum tss','0:02','2'],['we are so back','0:03','3'],['sad trombone','0:04','4'],['the laugh','0:02','5'],['nice','0:01','6'],['gg go next','0:02','7'],['dramatic sting','0:03','8'],['door creak','0:02','9']];
+  const pos = d === 'horizon' ? 'left: 300px; bottom: 74px;' : 'left: 50%; margin-left: -120px; bottom: 84px;';
+  return `<div class="pop" style="${pos} width: 372px;">
+    <div class="ph">Sounds <small>Everyone in the call hears them</small></div>
+    <div class="field">${I('search','s')}Search clips</div>
+    <div class="sgrid">${clips.map(([n, t, k], i) => `<div class="clip ${i === 1 ? 'play' : ''}"><b>${n}</b><span><span class="num">${t}</span><span class="kbd">${i === 1 ? 'Playing' : 'Alt+' + k}</span></span></div>`).join('')}</div>
+    <div class="pft"><span>Clip volume, for you: 60%</span><b>${I('upload','s')}Add clip</b></div>
+  </div>`;
+}
+
+function shareTile() {
+  return `<svg viewBox="0 0 640 360" preserveAspectRatio="xMidYMid slice">
+    <rect width="640" height="360" fill="#16232a"/>
+    <g stroke="#1f3139" stroke-width="1">${Array.from({length: 16}, (_, i) => `<path d="M${i*40} 0v360"/>`).join('')}${Array.from({length: 9}, (_, i) => `<path d="M0 ${i*40}h640"/>`).join('')}</g>
+    <path d="M60 300 C120 220 200 260 260 180 S400 120 470 160 S580 120 620 60" stroke="#2c4a55" stroke-width="22" fill="none" stroke-linecap="round"/>
+    <path d="M60 300 C120 220 200 260 260 180 S400 120 470 160 S580 120 620 60" stroke="#c9d6c2" stroke-width="2" stroke-dasharray="6 8" fill="none"/>
+    <circle cx="260" cy="180" r="9" fill="#6fc082"/><circle cx="470" cy="160" r="9" fill="#e5955d"/><circle cx="410" cy="132" r="6" fill="#41bae4"/>
+    <rect x="18" y="18" width="150" height="54" rx="6" fill="#0c1418" opacity=".85"/><rect x="30" y="32" width="90" height="6" rx="3" fill="#6fc082"/><rect x="30" y="48" width="60" height="6" rx="3" fill="#41bae4"/>
+    <rect x="512" y="18" width="110" height="110" rx="6" fill="#0c1418" opacity=".85"/><circle cx="567" cy="73" r="38" fill="none" stroke="#2c4a55" stroke-width="2"/><circle cx="567" cy="73" r="3" fill="#e5955d"/>
+  </svg>`;
+}
+
+function screenCall(d) {
+  return `<div class="frame ${d}">${sidebar(d, 'call')}
+    <section class="main">${d === 'ember' ? '<div class="glow"></div>' : ''}${d === 'horizon' ? '<div class="glow hz"></div>' : ''}
+      ${header('music', 'In call, 5 people')}
+      <div class="body ${d !== 'horizon' ? 'withbar' : ''}">
+        <div class="stage" style="${d !== 'horizon' ? 'padding-bottom: 86px' : ''}">
+          <div class="sh">${av('B', 6)}<b>bob</b> is sharing a screen<span style="margin-left:auto; display:flex; gap:12px; color:var(--fg-3)">Grid<span style="color:var(--fg)">Focus</span>Dock</span></div>
+          <div class="tile">${shareTile()}<div class="cap">${av('B', 6)}bob's screen</div><div class="stats num">1920x1080, 30 fps, 2.4 Mbit/s</div></div>
+        </div>
+        <div class="side">
+          <div class="tl" style="${d !== 'horizon' ? 'padding-bottom: 0' : ''}">
+            <div class="msg"><span>${av('C', 3)}</span><div><span class="who">carol</span><span class="tm num">9:02 PM</span><div class="tx">left side is clear</div></div></div>
+            <div class="msg"><span>${av('B', 6)}</span><div><span class="who">bob</span><span class="tm num">9:03 PM</span><div class="tx">going for the north point ${E('shades')}</div></div></div>
+            <div class="msg"><span>${av('A', 2)}</span><div><span class="who">alice</span><span class="tm num">9:04 PM</span><div class="tx">right behind you</div>
+              <div class="reacts"><span class="re mine">${E('gg','')}<span class="num">3</span></span><span class="re">${E('kek','')}<span class="num">1</span></span></div></div></div>
+          </div>
+          <div class="cmp" style="${d !== 'horizon' ? 'margin-bottom: 90px' : ''}"><span class="ph">Message music</span>${I('smile')}</div>
+        </div>
+      </div>
+      ${d === 'horizon' ? callbar(d, {sounds: true}) : ''}
+      ${d === 'lamp' ? '<div class="floor"></div>' : ''}${d !== 'horizon' ? callbar(d, {sounds: true}) : ''}
+      ${soundboard(d)}
+    </section></div>`;
+}
+
+function timelinePlans(d) {
+  return `
+    <div class="day">Yesterday</div>
+    <div class="msg"><span>${av('A', 2, 'm')}</span><div><span class="who">alice</span><span class="tm num">8:41 PM</span><div class="tx">anyone up for a game tonight?</div></div></div>
+    <div class="day">Today</div>
+    <div class="msg"><span>${av('A', 2, 'm')}</span><div><span class="who">alice</span><span class="tm num">6:10 PM</span><div class="tx">this is the config I use for voice:</div>
+      <div class="code"><div class="ch"><span>json</span><span>Copy</span></div><pre>{ <span class="k">"bitrate"</span>: <span class="n">64</span>, <span class="k">"noise"</span>: <span class="s">"deepfilter"</span>, <span class="k">"ptt"</span>: <span class="kw">false</span> }</pre></div></div></div>
+    <div class="msg"><div class="rep">${I('reply','s')}<span>Reply to <b style="color:var(--fg-2);font-weight:600">alice</b>: anyone up for a game tonight?</span></div><span>${av('B', 6, 'm')}</span><div><span class="who">bob</span><span class="tm num">6:14 PM</span><div class="tx">count me in ${E('sambruh')}</div>
+      <div class="reacts"><span class="re mine">${E('sambruh','')}<span class="num">3</span></span><span class="re">${E('pog','')}<span class="num">1</span></span><span class="re">${I('smile','s')}</span></div></div></div>
+    <div class="msg"><span>${av('C', 3, 'm')}</span><div><span class="who">carol</span><span class="tm num">6:20 PM</span>
+      <div class="poll"><div class="q">${I('poll','s')}Which game tonight?</div>
+        <div class="opt mine"><i style="width:60%"></i><span class="ck">${I('check','s')}</span><span>The co-op one</span><span class="p num">3 · 60%</span></div>
+        <div class="opt"><i style="width:20%"></i><span>Racing</span><span class="p num">1 · 20%</span></div>
+        <div class="opt"><i style="width:20%"></i><span>Something new</span><span class="p num">1 · 20%</span></div>
+        <div class="ft"><span>5 votes</span><span>You voted. Click another to change.</span></div></div></div></div>
+    <div class="newrow"><span>New</span><em>Mark as read</em></div>
+    <div class="msg mention"><span>${av('B', 6, 'm')}</span><div><span class="who">bob</span><span class="tm num">6:31 PM</span><div class="tx"><span class="mt">@alice</span> can you host? my upload is slow</div></div></div>`;
+}
+
+function emojiPicker(d) {
+  const names = ['sambruh','pog','cope','gg','kek','cat','shades','hmm','snack','ok','nope','ghost','moon','fire','dice','bolt'];
+  return `<div class="pop" style="right: 30px; bottom: 74px; width: 316px;">
+    <div class="field" style="margin-top:12px">${I('search','s')}Search emoji</div>
+    <div class="etabs"><span class="on">Ours</span><span>People</span><span>Nature</span><span>Food</span><span>Things</span></div>
+    <div class="egrid">${names.map((n, i) => `<div class="${i === 0 ? 'f' : ''}">${E(n, '')}</div>`).join('')}</div>
+    <div class="pft"><span style="color:var(--fg)">:sambruh:</span><b>${I('upload','s')}Add emoji</b></div>
+  </div>`;
+}
+
+function screenChat(d) {
+  return `<div class="frame ${d}">${sidebar(d, 'chat')}
+    <section class="main">${d === 'ember' ? '<div class="glow"></div>' : ''}${d === 'horizon' ? '<div class="glow hz"></div>' : ''}
+      ${header('plans', '', 'pri')}
+      <div class="body"><div class="tl">${timelinePlans(d)}</div></div>
+      <div class="cmp ${d === 'lamp' ? 'lit' : ''}">${I('plus')}<span class="ph on">let's do 9, I'll bring snacks :sn</span>${I('poll')}<span style="color:var(--accent-fg)">${I('smile')}</span>${I('send')}</div>
+      ${emojiPicker(d)}
+    </section></div>`;
+}
+
+function screenRooms(d) {
+  return `<div class="frame ${d}">${sidebar(d, 'rooms')}
+    <section class="main">${d === 'ember' ? '<div class="glow"></div>' : ''}${d === 'horizon' ? '<div class="glow hz"></div>' : ''}
+      ${header('hangout', '', 'pri')}
+      <div class="body"><div class="tl">
+        <div class="day">Today</div>
+        <div class="msg"><span>${av('E', 7, 'm')}</span><div><span class="who">erin</span><span class="tm num">4:12 PM</span><div class="tx">is anyone else getting the update prompt on desktop?</div></div></div>
+        <div class="msg"><span>${av('B', 6, 'm')}</span><div><span class="who">bob</span><span class="tm num">4:15 PM</span><div class="tx">yes, it took ten seconds, all fine</div></div></div>
+        <div class="msg"><span>${av('A', 2, 'm')}</span><div><span class="who">alice</span><span class="tm num">4:31 PM</span><div class="tx">the new sounds list is in, add your clips ${E('kek')}</div></div></div>
+        <div class="msg"><span>${av('D', 1, 'm')}</span><div><span class="who">dave</span><span class="tm num">5:02 PM</span><div class="tx">new photos from the trip are up in photos</div></div></div>
+        <div class="msg"><span>${av('C', 3, 'm')}</span><div><span class="who">carol</span><span class="tm num">5:05 PM</span><div class="tx">the lake one is great ${E('fire')}</div></div></div>
+        <div class="msg"><span>${av('B', 6, 'm')}</span><div><span class="who">bob</span><span class="tm num">5:20 PM</span><div class="tx">we are in music if anyone wants to join</div></div></div>
+      </div></div>
+      <div class="cmp ${d === 'lamp' ? 'lit' : ''}">${I('plus')}<span class="ph">Message hangout</span>${I('poll')}${I('smile')}${I('send')}</div>
+    </section>
+    <div class="pop menu" style="left: ${d === 'horizon' ? 214 : d === 'lamp' ? 190 : 206}px; top: ${d === 'lamp' ? 258 : d === 'horizon' ? 318 : 300}px;">
+      <div class="mi">Mark as read</div><div class="mi">Copy link</div><div class="sep"></div>
+      <div class="mh">Notifications</div>
+      <div class="mi">All messages</div><div class="mi h">Mentions only<span class="ck">${I('check','s')}</span></div><div class="mi">Nothing</div><div class="mi">Quiet for 1 hour</div>
+    </div></div>`;
+}
+
+const DIRS = [
+  { key: 'ember', name: 'A. Ember', one: 'Today\'s Vesper, warmer and rounder; the glow is a low pool of light under the call bar.' },
+  { key: 'horizon', name: 'B. Horizon', one: 'Inset panels on a darker canvas; the glow is a horizon band across the whole window.' },
+  { key: 'lamp', name: 'C. Lamp', one: 'Denser, with hairlines and tabular figures; the call bar is the lamp and lights the floor under it.' },
+];
+const SCREENS = [['In call, with a screen share and the soundboard open', screenCall], ['Room list, with the room menu (notification rule) open, not in a call', screenRooms], ['Chat, with a poll, custom emoji and the emoji picker', screenChat]];
+
+window.__render = function (content) {
+  const page = document.getElementById('page');
+  page.innerHTML = content.head
+    + `<h2>Side by side</h2><p class="small">Each picture is a 1280x800 desktop window, scaled down. Click one to see it full size, or use the full size section below.</p>`
+    + `<div class="cols">${DIRS.map(d => `<div><div class="col-h"><b>${d.name}</b>${d.key === content.pick ? '<span class="tag">Pick</span>' : ''}</div><p class="small" style="margin:0 0 4px">${d.one}</p></div>`).join('')}</div>`
+    + SCREENS.map(([label, fn]) => `<div class="rowlabel">${label}</div><div class="cols">${DIRS.map(d => `<div class="thumb" data-d="${d.key}">${fn(d.key)}</div>`).join('')}</div>`).join('')
+    + `<div class="cols" style="margin-top:20px">${DIRS.map(d => `<div class="note ${d.key === content.pick ? 'pick' : ''}">${content.notes[d.key]}</div>`).join('')}</div>`
+    + `<h2>Tokens</h2>${content.tokensIntro}<div class="cols">${DIRS.map(d => `<div>${content.tokens[d.key]}</div>`).join('')}</div>`
+    + `<h2>The glow in GPUI</h2>${content.gpui}`
+    + `<h2>Where the 3.0 features live</h2>${content.features}`
+    + `<h2>Critique and revise</h2><div class="passes">${DIRS.map(d => `<div class="note"><h3 style="margin-top:0">${d.name}</h3>${content.passes[d.key]}</div>`).join('')}</div>`
+    + `<h2>Full size</h2><div class="tabs" id="tabs">${DIRS.map((d, i) => `<button aria-pressed="${i === 0}" data-k="${d.key}">${d.name}</button>`).join('')}</div><div class="full" id="full"></div>`
+    + content.foot;
+  const fit = () => document.querySelectorAll('.thumb').forEach(t => { const f = t.firstElementChild; f.style.transform = `scale(${t.clientWidth / 1280})`; });
+  fit(); addEventListener('resize', fit);
+  const full = document.getElementById('full');
+  const show = k => { full.innerHTML = SCREENS.map(([, fn]) => fn(k)).join(''); document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === k)); };
+  document.getElementById('tabs').onclick = e => { if (e.target.dataset.k) show(e.target.dataset.k); };
+  show(content.fullFirst || 'ember');
+  const lb = document.getElementById('lb'), h = document.getElementById('lbh');
+  document.querySelectorAll('.thumb').forEach(t => t.onclick = () => {
+    const s = Math.min((innerWidth - 40) / 1280, (innerHeight - 40) / 800);
+    h.style.width = 1280 * s + 'px'; h.style.height = 800 * s + 'px';
+    h.innerHTML = t.innerHTML; h.firstElementChild.style.transform = `scale(${s})`; lb.classList.add('on');
+  });
+  lb.onclick = () => lb.classList.remove('on');
+};
+</script>
+<script>
+/* ---------- the words ---------- */
+__render({
+  pick: 'ember',
+  fullFirst: 'ember',
+  head: `<h1>vesper 3.0: three refresh directions</h1>
+<p class="lede">Mockups only, made on 2026-11-29. Nothing in the vesper repo changed. Each direction keeps the warm greys, the amber logo and the layout people know (sidebar, main pane, call bar), and adds a soft glow at the bottom.
+There is no theme picker in 3.0. Every colour comes from one token block per direction, so a later 3.x theme is one more block.</p>
+<p class="small">Today, for reference: page <code>#100e0c</code>, sidebar <code>#151311</code>, panels <code>#1a1816</code>, text <code>#eeecea</code>, accent amber <code>#f0b010</code>; radii 4, 6 and 10 px; type 12, 13, 14, 16, 20 and 24 px in the system sans; 248 px sidebar, 28 px rows, a floating call bar with a 6 px radius. Taken from <code>web/src/styles/tokens.css</code>, <code>desktop/src/ui/theme.rs</code> and screenshots of the web client (<code>npm run shots</code>, Chromium).</p>`,
+  notes: {
+    ember: `<p><b>Ember.</b> The smallest step from today. Same greys and amber, a little rounder (8 px controls, 12 px panels, a 20 px pill call bar), no sidebar border.
+The glow is a low pool of warm light centred at the foot of the main pane. In a call the bar sits in it; out of a call the composer does.</p>
+<ul><li>Glow: two ellipses, a small bright core and a wide faint one. Measured 0.074 alpha at the text line above the composer, 0.10 at most in the call band.</li>
+<li>Why pick it: it reads as Vesper refreshed, not redesigned. The light marks where the call lives without giving amber a sixth meaning.</li>
+<li>Risk: the pool is centred on the main pane, so a hidden sidebar moves it. That is fine, but check that it looks right.</li></ul>`,
+    horizon: `<p><b>Horizon.</b> Sidebar and main pane become inset panels (14 px radius) on a darker canvas with 8 px gutters. Chat text goes up to 15/23. The call is a docked tray across the foot of the pane, not a floating bar.
+The glow is a band of light along the bottom of both panels, so it reads as one horizon across the window.</p>
+<ul><li>Glow: a bright 22% edge plus a long faint tail. Peak 0.122 inside the tray, where <code>--fg-3</code> is still 4.6:1.</li>
+<li>Good: the most atmospheric of the three, and the docked tray never covers chat.</li>
+<li>Risk: closest to a gradient slab; it tints the sidebar's own row; gutters cost 24 px of width; a two-stop gradient can band on 8-bit screens.</li></ul>`,
+    lamp: `<p><b>Lamp.</b> Denser and crisper: 26 px rows, 5 px radius, hairlines at <code>--line</code>, uppercase 11 px section labels, a left marker on the selected room, monospaced tabular times and timer.
+The call bar is the lamp: a warm shadow thrown down from it, and a small floor of light under it. Out of a call the composer carries a faint one.</p>
+<ul><li>Glow: a box shadow on the bar plus one floor ellipse. Peak 0.16 in the halo under the bar, where no text sits.</li>
+<li>Good: the cheapest to build on desktop (a shadow on an element that already has one).</li>
+<li>Risk: out of a call the glow nearly vanishes (0.013 measured), and Toby asked for it in the default look. A lit bar can also read as "focused".</li></ul>`,
+  },
+  tokensIntro: `<p>One block per direction, raw values then roles, as <code>tokens.css</code> does today. Rows marked <b>new</b> are roles 3.0 would add. Contrast: <code>--fg-3</code> on <code>--bg-app</code> is 5.4:1 in all three, and stays at or above 4.5:1 while the glow under text is at most 0.12 alpha (computed per direction; the peaks above are measured from the 1280x800 renders).</p>`,
+  tokens: (() => {
+    const row = (n, v, sw, nw) => `<tr><td>${n}${nw ? ' <span class="small">new</span>' : ''}</td><td>${sw ? `<span class="sw" style="background:${sw}"></span>` : ''}${v}</td></tr>`;
+    const t = (o) => `<table class="tok"><tr><th>Role</th><th>Value</th></tr>
+      ${row('--bg-canvas', o.canvas, o.canvas, 1)}${row('--bg-app', o.app, o.app)}${row('--bg-sidebar', o.sb, o.sb)}${row('--bg-raised', o.raised, o.raised)}
+      ${row('--bg-hover / -selected', o.hs, o.hs.split(' / ')[1])}${row('--line-subtle / --line', o.lines, o.lines.split(' / ')[1])}
+      ${row('--fg / -2 / -3', o.fg, o.fg.split(' / ')[2])}${row('--accent', '#f0b010 (unchanged, still per account)', '#f0b010')}
+      ${row('--glow-rgb', o.glow, `rgb(${o.glow.split(' ')[0]} ${o.glow.split(' ')[1]} ${o.glow.split(' ')[2]})`, 1)}${row('--glow-peak', o.peak, '', 1)}${row('--glow-shape', o.shape, '', 1)}
+      ${row('--radius-sm / md / lg', o.radii)}${row('--radius-bar', o.bar, '', 1)}
+      ${row('spacing', o.space)}${row('--row-h / --sidebar-w', o.rows, '', 1)}
+      ${row('type, UI', o.ui)}${row('--text-chat', o.chat, '', 1)}${row('labels', o.label)}${row('--font-num', o.num, '', 1)}</table>`;
+    return {
+      ember: t({ canvas: '#110f0d (= app)', app: '#110f0d', sb: '#161412', raised: '#1d1a17', hs: '#221f1c / #2a2723', lines: '#292624 / #393633', fg: '#eeecea / #b5b2ae / #8b8885',
+        glow: '246 156 40', peak: '0.12 (core 0.6x, wide 0.45x)', shape: 'ellipse, 74% x 46% of the pane, bottom centre', radii: '4 / 8 / 12 px', bar: '20 px (pill)',
+        space: '4 px scale; pane padding 24', rows: '30 / 256 px', ui: '13/20, weights 400, 500, 600', chat: '14/21', label: '12 px, sentence case', num: 'system sans, tabular' }),
+      horizon: t({ canvas: '#0b0a09', app: '#131110', sb: '#131110', raised: '#1b1916', hs: '#1f1c1a / #282521', lines: '#24211f / #34312e', fg: '#efece8 / #b8b4ae / #8e8a85',
+        glow: '240 140 48', peak: '0.12 (edge 1.1x of 0.085, tail 0.35x)', shape: 'band, 260 px tall, full width of both panels', radii: '5 / 8 / 14 px', bar: '12 px (tray: none)',
+        space: '4 px scale; 8 px gutters', rows: '32 / 264 px', ui: '13/20', chat: '15/23', label: '12 px, sentence case', num: 'system sans, tabular' }),
+      lamp: t({ canvas: '#0f0e0c (= app)', app: '#0f0e0c', sb: '#131210', raised: '#1a1815', hs: '#1e1c19 / #262320', lines: '#2a2724 / #3a3733', fg: '#eceae6 / #b1aea9 / #8a8782',
+        glow: '246 160 40', peak: '0.20 in the halo, 0.12 where text sits', shape: 'shadow of the call bar (y 14, blur 56) + floor 760 x 70', radii: '3 / 5 / 8 px', bar: '8 px',
+        space: '4 px scale; tighter rows', rows: '26 / 240 px', ui: '13/18', chat: '14/20', label: '11 px, uppercase, 0.07em', num: 'ui-monospace, tabular' }),
+    };
+  })(),
+  gpui: `<div class="cols">
+<div class="note"><p><b>What GPUI 0.2.2 can draw</b> (read in <code>desktop/vendor/gpui</code>, the copy vesper builds):</p><ul>
+<li><code>linear_gradient(angle, from, to)</code>: two stops only, sRGB or Oklab mixing (<code>color.rs:765</code>). Vesper already uses one for the long message fade (<code>desktop/src/ui/chat.rs:811</code>).</li>
+<li><code>BoxShadow { color, offset, blur_radius, spread_radius }</code> (<code>style.rs:309</code>): a real Gaussian in the shader, any number per element, follows the corner radius. Blur 0 draws nothing (comment in <code>banner.rs:247</code>).</li>
+<li>Element opacity, rounded corners, clipping with <code>overflow_hidden</code>.</li>
+<li><b>No</b> radial gradient, no backdrop blur or filters, no mask images, no dithering, no element scale.</li></ul></div>
+<div class="note"><p><b>Each glow, built in GPUI</b></p><ul>
+<li><b>Ember:</b> an empty div with no fill, about 640 x 40 px, fully rounded, half below the bottom edge of the main pane (the pane is <code>overflow_hidden</code>), with two shadows: a core (blur 90) and a wide one (blur 220, spread 60). The Gaussian halo is the ellipse. The box straddles the edge, so nothing depends on GPUI painting a box that is fully clipped.</li>
+<li><b>Horizon:</b> two absolutely placed divs at the foot of each panel, each a <code>linear_gradient(0., glow, transparent)</code> in Oklab. Two layers give the eased falloff that one two-stop gradient cannot.</li>
+<li><b>Lamp:</b> one more <code>BoxShadow</code> on the call bar, which already takes <code>shadow_float</code>, plus the Ember element at small size for the floor.</li></ul></div>
+<div class="note"><p><b>Cost and checks</b></p><ul>
+<li>All three are static: one to four quads, painted when the window repaints anyway. Nothing moves when someone speaks, so UI principle 5 (the call screen is cheap) holds on web and desktop.</li>
+<li>On the web: one <code>radial-gradient</code> or <code>linear-gradient</code> on a <code>pointer-events: none</code> layer, no blur filter, no animation.</li>
+<li><b>Not verified:</b> none of this was built or drawn in the desktop app. Open questions for the build: banding of a low-alpha gradient on 8-bit panels (GPUI has no dithering), and whether a 220 px shadow blur looks the same under Metal, Vulkan (blade) and DirectX.</li></ul></div>
+</div>`,
+  features: `<div class="cols">
+<div class="note"><p><b>Soundboard</b> (shown in the in-call view)</p><ul>
+<li>A Sounds button in the call bar, after Share screen. It opens a popover of clips: name, length, Alt+1 to Alt+9, the one playing marked, a search field, "Clip volume, for you", and Add clip at the foot.</li>
+<li>Managing clips: an Admin &gt; Sounds page next to Members and Invites (the same list pattern). Who may add clips is Toby's call, like custom emoji in #116.</li>
+<li>Clips must go into the call as their own track, never through the mic path, which stays mic, echo cancellation, gain, DeepFilterNet, Opus.</li>
+<li>Room in the bar: the full bar is about 810 px wide. In the 1024 px narrow window it has to fold to the pill, which the bar already does.</li></ul></div>
+<div class="note"><p><b>Custom emoji</b> (shown in chat)</p><ul>
+<li>The composer's emoji button opens a picker whose first tab, "Ours", is the group's emoji. Its foot shows the hovered <code>:name:</code> and Add emoji.</li>
+<li>Custom emoji show inline at text height and as reactions, with the same pill as other reactions.</li>
+<li>Managing them: Admin &gt; Emoji, cap 200, as #116 proposes.</li></ul></div>
+<div class="note"><p><b>Polls, and the room rule</b> (shown in chat and the room list)</p><ul>
+<li>A poll button sits next to emoji in the composer. A poll is a card in the timeline: question, 2 to 6 options, live bars, your vote marked with the accent line (amber's "selection marker" meaning, so no new meaning).</li>
+<li>The per-room notification rule (#116, item 5) lives in the room's menu in the sidebar. A muted room shows a bell-off mark on its row.</li>
+<li>No new colour roles are needed for any of these; they use the roles that exist.</li></ul></div>
+</div>`,
+  passes: {
+    ember: `<ol><li><b>Pass 1.</b> Call bar text wrapped ("Good connection", "Call details"): no wrap, pill radius 20. Ember and Lamp looked the same: Ember lost the sidebar border and got rounder. The glow's centre hid under the composer and read as a brown smear: added a small bright core at the edge over a wider faint layer.</li>
+<li><b>Pass 2.</b> Contrast math showed <code>--fg-3</code> drops below 4.5:1 once the glow passes 0.12, and the first draft peaked near 0.23: cut both layers, made the pool wider and taller to keep it visible. Measured after: 0.074 at the text line, 0.10 at most in the call band. The soundboard grid overflowed: three equal columns, 372 px.</li></ol>`,
+    horizon: `<ol><li><b>Pass 1.</b> One even band read as brown haze, a slab: split into a bright edge (22% of the height) and a long faint tail, so it reads as light at the edge. The tray was crowded and wrapped: the noise line moved into Call details.</li>
+<li><b>Pass 2.</b> Tray text sits in the brightest part: base alpha 0.10 to 0.085, measured peak 0.122 in the tray, <code>--fg-3</code> 4.6:1 there. Kept the gutters, but noted the 24 px of width they cost.</li></ol>`,
+    lamp: `<ol><li><b>Pass 1.</b> The glow was cut off: the bar sat 16 px from the bottom and its shadow fell off the window. Raised the bar to 26 px, threw the shadow down, added a floor ellipse. It still looked like Ember: hairlines at <code>--line</code>, 28 px avatars, uppercase labels, a left marker on the selected room, monospaced times.</li>
+<li><b>Pass 2.</b> Measured the resting glow under the composer: 0.013, almost nothing. Left it, because brightening it made the composer look focused. Recorded as the direction's main weakness. The halo peak (0.16) sits only under and beside the bar, where no text goes.</li></ol>`,
+  },
+  foot: `<h2>Token plan</h2><div class="note"><ul>
+<li><b>One source:</b> <code>web/src/styles/tokens.css</code> stays the only place with raw values. 3.0 adds the roles marked new above: <code>--bg-canvas</code>, <code>--glow-rgb</code>, <code>--glow-peak</code>, the glow shape, <code>--radius-bar</code>, <code>--row-h</code>, <code>--sidebar-w</code>, <code>--text-chat</code>, <code>--font-num</code>.</li>
+<li><b>The glow follows the accent:</b> <code>roles()</code> in <code>accent.ts</code> derives <code>--glow-rgb</code> from the person's accent fill, as it already derives the other accent roles, so a rose accent glows rose.</li>
+<li><b>Checked by tests:</b> <code>tokens.test.ts</code> gains one pair: <code>--fg-3</code> and <code>--fg-2</code> over <code>--bg-app</code> mixed with the glow at <code>--glow-peak</code> must pass 4.5:1, in dark and light. <code>accent.test.ts</code> runs it for each preset.</li>
+<li><b>Desktop:</b> <code>Tokens</code> in <code>desktop/src/ui/theme.rs</code> gains a <code>Glow { color, peak, width, height }</code> and the new radii and sizes. Today its values are copied from tokens.css by hand. A desktop test that parses tokens.css and compares it with <code>Tokens::default()</code> would stop the two drifting before themes multiply them.</li>
+<li><b>Themes later (3.x):</b> a theme is one more block of raw values plus its glow, switched like <code>data-scheme</code>. Components never change because they only read roles. The light scheme needs its own glow peak (about half); it is not mocked here.</li></ul></div>
+<p class="small">Made from: <code>tokens.css</code>, <code>theme.rs</code> and the vendored GPUI source, screenshots of the current web client (<code>npm run shots</code>: shell, call-bar, timeline, settings), and draft PR #116. The desktop app was not run; its look is read from the GPUI code, which mirrors the web tokens. The mockups are HTML. Every picture was checked at 1280x800 in headless Chromium.</p>`,
+});
+</script>
+</body>
+</html>
