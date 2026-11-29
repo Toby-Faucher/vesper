@@ -136,6 +136,24 @@ What this shows:
 
 To repeat it: build `vesper-server` and `vesper-loadtest` as in section 1, start the server with `taskset -c 16,17` and the `VESPER_UDP_RECV_BUFFER_KB` to test, read the `drops` column of `/proc/net/udp` for the server's port, run `taskset -c 4-11 target/release/vesper-loadtest ... --speakers 4 --sharers 4 --share-mbps 20 --seconds 30 --pid $SERVER`, and read the drops again.
 
+### Batched sends
+
+Since #270 the SFU sends the datagrams of one loop pass together, up to 32 per `sendmmsg` on Linux, where it made one `send_to`
+each. Measured 2026-11-29 on bawn, release build, loopback, 20 s, the server under `perf stat -e cpu_core/instructions/u` on
+cores 0 to 15, `vesper-loadtest --pid`. Main (65e3c5e) and the batched build alternated. "Kernel" is the server's system time.
+
+| Load average | Case | Server CPU, one `send_to` each | Batched | Kernel, one each | Batched | Runs |
+|---|---|---|---|---|---|---|
+| 27 to 49 | 12 speakers | 8.6 to 8.9% | 7.3 to 7.4% | 1.00 to 1.10 s | 0.74 to 0.81 s | 3 |
+| 27 to 49 | 4 speakers, 4 sharers x 10 Mbps | 13.2 to 14.9% | 12.2 to 12.6% | 1.58 to 1.96 s | 1.41 to 1.50 s | 3 |
+| 8 to 9 | 12 speakers | 4.9 to 5.2% | 4.9 to 5.1% | 0.57 to 0.58 s | 0.62 to 0.63 s | 2 |
+| 8 to 9 | 4 speakers, 4 sharers x 10 Mbps | 9.2 to 9.4% | 9.0 to 9.3% | 0.95 to 0.96 s | 1.12 to 1.17 s | 2 |
+
+What it shows: on a busy machine batching saves about 10 to 15% of the server's CPU, all of it kernel time. On a quiet one it
+saves nothing measurable, and kernel time was a little higher. Forwarding latency did not change on the quiet machine (p50
+2.16 ms, p95 4.1 ms with 4 sharers, both builds). User instructions were the same within noise in every run. Not measured:
+the Dockge VM.
+
 ### A web sender on a squeezed upload
 
 `web/e2e/share-squeeze.mjs` (part of `npm run e2e`) measures what a browser sharer does when its upload gets slow, and what a
