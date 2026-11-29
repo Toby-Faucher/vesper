@@ -86,6 +86,10 @@ struct Args {
     /// With sharers, every speaker is built `with_video` (a viewer needs VP8). The first `sharers` speakers share a screen; everyone watches them.
     sharers: usize,
     share_mbps: u64,
+    /// Sharers send three temporal layers (L1T3), each frame's layer in a dependency descriptor, as the desktop does.
+    layers: bool,
+    /// The last speaker's download is squeezed to this many kbps behind a 200 ms queue (0: not squeezed).
+    squeeze_kbps: u64,
     seconds: u64,
     /// Gap between one speaker's audio packets, 1 to 20 ms (20 is real Opus; less is a throughput test).
     packet_ms: u64,
@@ -122,6 +126,7 @@ fn parse_args() -> Result<Args, String> {
         None => Ok(d),
     };
     let (sharers, share_mbps) = (opt("--sharers", 0)? as usize, opt("--share-mbps", 10)?);
+    let squeeze_kbps = opt("--squeeze-kbps", 0)?;
     let packet_ms = opt("--packet-ms", PACKET_MS)?;
     if !(1..=PACKET_MS).contains(&packet_ms) {
         return Err(format!("--packet-ms must be 1 to {PACKET_MS}"));
@@ -149,6 +154,8 @@ fn parse_args() -> Result<Args, String> {
         ));
     }
     Ok(Args {
+        layers: opt("--layers", 0)? == 1,
+        squeeze_kbps,
         url: get("--url")?,
         origin: get("--origin")?,
         tokens,
@@ -678,6 +685,16 @@ async fn run(a: Args) -> Result<bool, String> {
         s.client.send_audio(queued as usize);
     }
     for s in speakers.iter().take(a.sharers) {
+        if a.layers {
+            s.client.set_video_layers();
+        }
+    }
+    let squeezed = (a.squeeze_kbps > 0).then(|| a.speakers - 1);
+    if let Some(i) = squeezed {
+        speakers[i].client.set_download_kbps(a.squeeze_kbps);
+    }
+    let video_start = Instant::now();
+    for s in speakers.iter().take(a.sharers) {
         s.client
             .send_video((a.seconds * VIDEO_FPS) as usize, frame_bytes);
     }
@@ -782,6 +799,58 @@ async fn run(a: Args) -> Result<bool, String> {
                 "    warning: speaker {i} sent only {} of {target} queued packets",
                 sent[i]
             );
+        }
+    }
+    // Frame rate and smoothness from the first sharer over the run's second half, once estimates have settled.
+    let mut video_rates = vec![];
+    if a.sharers > 0 {
+        let first = sent_payloads[0].first().and_then(|p| tag(p));
+        let half = video_start + Duration::from_secs(a.seconds) / 2;
+        let end = video_start + Duration::from_secs(a.seconds);
+        let secs = (end - half).as_secs_f64();
+        for (i, s) in speakers.iter().enumerate().skip(1) {
+            let at: Vec<Instant> = s
+                .client
+                .received_video_timed()
+                .into_iter()
+                .filter(|(t, p)| *t >= half && *t < end && tag(p) == first)
+                .map(|(t, _)| t)
+                .collect();
+            let mut gaps: Vec<f64> = at
+                .windows(2)
+                .map(|w| (w[1] - w[0]).as_secs_f64() * 1000.0)
+                .collect();
+            gaps.sort_by(f64::total_cmp);
+            let fps = at.len() as f64 / secs;
+            let dropped = s.client.download_dropped();
+            println!(
+                "viewer {i:>2}{}: {fps:.1} fps from sharer 0 over the second half, frame gaps p50 {:.1} ms p95 {:.1} ms max {:.1} ms{}",
+                if squeezed == Some(i) {
+                    " (squeezed)"
+                } else {
+                    ""
+                },
+                percentile(&gaps, 0.50),
+                percentile(&gaps, 0.95),
+                percentile(&gaps, 1.0),
+                if squeezed == Some(i) {
+                    format!(
+                        ", its {} kbps link dropped {dropped} datagrams",
+                        a.squeeze_kbps
+                    )
+                } else {
+                    String::new()
+                }
+            );
+            video_rates.push(serde_json::json!({
+                "viewer": i,
+                "squeezed": squeezed == Some(i),
+                "fps": fps,
+                "gap_p50_ms": percentile(&gaps, 0.50),
+                "gap_p95_ms": percentile(&gaps, 0.95),
+                "gap_max_ms": percentile(&gaps, 1.0),
+                "link_dropped": dropped,
+            }));
         }
     }
     let mut video_worst_percent = None;
@@ -947,6 +1016,9 @@ async fn run(a: Args) -> Result<bool, String> {
             "server_cpu_percent": cpu_percent,
             "server_rss_mib": { "idle": rss_idle, "load": rss_load, "peak": rss_peak },
             "video_worst_pair_percent": video_worst_percent,
+            "layers": a.layers,
+            "squeeze_kbps": a.squeeze_kbps,
+            "video_rates": video_rates,
             "packet_ms": a.packet_ms,
             "forwarded_per_second": got as f64 / a.seconds as f64,
             "join_ms": join_ms,
@@ -972,7 +1044,7 @@ async fn run(a: Args) -> Result<bool, String> {
 async fn main() {
     let args = parse_args().unwrap_or_else(|e| {
         eprintln!(
-            "vesper-loadtest: {e}\nusage: vesper-loadtest --url ws://127.0.0.1:PORT/ws --origin http://127.0.0.1:PORT --tokens FILE --room-id N --speakers N --seconds S [--sharers N] [--share-mbps M] [--packet-ms MS] [--reconnects N] [--network-changes N] [--trigger network|lost] [--recovery restart|rejoin] [--pid PID] [--json FILE]"
+            "vesper-loadtest: {e}\nusage: vesper-loadtest --url ws://127.0.0.1:PORT/ws --origin http://127.0.0.1:PORT --tokens FILE --room-id N --speakers N --seconds S [--sharers N] [--share-mbps M] [--layers 1] [--squeeze-kbps K] [--packet-ms MS] [--reconnects N] [--network-changes N] [--trigger network|lost] [--recovery restart|rejoin] [--pid PID] [--json FILE]"
         );
         std::process::exit(2);
     });

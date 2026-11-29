@@ -153,8 +153,13 @@ impl Follow {
 pub enum Out {
     /// The screen is open (the picker, if any, was answered): the share can start.
     Open,
-    /// One VP8 frame, and its time on the 90 kHz RTP clock.
-    Frame { data: Vec<u8>, rtp: u64 },
+    /// One VP8 frame, its time on the 90 kHz RTP clock, and frames since the last keyframe (its temporal layer,
+    /// `layers::PATTERN`).
+    Frame {
+        data: Vec<u8>,
+        rtp: u64,
+        since_key: u64,
+    },
     /// Every 2 s while encoding: what was sent, as the web's share card shows it.
     Figures {
         width: u32,
@@ -337,11 +342,20 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         }
         shared.keyframe.store(false, Ordering::Relaxed);
         let rtp = (now - start).as_micros() as u64 * 90 / 1000;
-        let Some(data) = e.encode(&i420, rtp, 90_000 / u64::from(setup.fps.max(1)), key) else {
+        let Some((data, since_key)) =
+            e.encode(&i420, rtp, 90_000 / u64::from(setup.fps.max(1)), key)
+        else {
             continue;
         };
         (frames, bytes) = (frames + 1, bytes + data.len());
-        if out.send(Out::Frame { data, rtp }).is_err() {
+        if out
+            .send(Out::Frame {
+                data,
+                rtp,
+                since_key,
+            })
+            .is_err()
+        {
             return;
         }
         let secs = since.elapsed().as_secs_f32();
@@ -369,12 +383,20 @@ struct Vp8 {
     w: u32,
     h: u32,
     kbps: u32,
+    /// Frames since the last keyframe; none before the first.
+    since_key: Option<u64>,
 }
+
+/// Each temporal layer's share of the bitrate, with the layers below (libwebrtc's for three layers: 40, 20, 40 %).
+const LAYER_PERCENT: [u32; 3] = [40, 60, 100];
 
 impl Vp8 {
     fn new(w: u32, h: u32, kbps: u32) -> Option<Vp8> {
+        use super::layers::PATTERN;
         use vpx_rs::enc::ctrl::{EncoderControlSet as Set, Vp8ScreenContentMode};
-        use vpx_rs::enc::{CodecId, ErrorResilient, KeyFrameMode, RateControl, Timebase};
+        use vpx_rs::enc::{
+            CodecId, ErrorResilient, KeyFrameMode, RateControl, TemporalLayer, Timebase,
+        };
         // Times are on the 90 kHz RTP clock, so a new frame rate needs no new encoder.
         let clock = Timebase {
             num: std::num::NonZero::<u32>::MIN,
@@ -382,6 +404,15 @@ impl Vp8 {
         };
         let rate = RateControl::ConstantBitRate(kbps);
         let mut c = vpx_rs::EncoderConfig::<u8>::new(CodecId::VP8, w, h, clock, rate).ok()?;
+        // Three temporal layers (L1T3, ADR 0016): 1 frame in 4, 2 in 4, all. Which frame refers to which is set per
+        // frame in `encode`.
+        c.temporal_layers = layer_kbps(kbps)
+            .iter()
+            .zip([4, 2, 1])
+            .map(|(k, every)| TemporalLayer::new(*k, every))
+            .collect();
+        c.temporal_periodicity = PATTERN.map(u32::from).to_vec();
+        c.layer_target_bitrate[..3].copy_from_slice(&layer_kbps(kbps));
         // Half the cores, up to 8 (WebRTC's most for 1080p): the call and the app keep the rest.
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get() as u32);
         c.threads = (cores / 2).clamp(1, 8);
@@ -395,36 +426,69 @@ impl Vp8 {
         enc.codec_control_set(Set::CpuUsed(CPU_USED)).ok()?;
         enc.codec_control_set(Set::Vp8ScreenContentMode(Vp8ScreenContentMode::On))
             .ok()?;
-        Some(Vp8 { enc, w, h, kbps })
+        Some(Vp8 {
+            enc,
+            w,
+            h,
+            kbps,
+            since_key: None,
+        })
     }
 
     /// A new target bitrate for the frames from now on, in place: no keyframe.
     fn set_kbps(&mut self, kbps: u32) -> Result<(), vpx_rs::Error> {
-        self.enc.set_bitrate(kbps, &[])?;
+        self.enc.set_bitrate(kbps, &layer_kbps(kbps))?;
         self.kbps = kbps;
         Ok(())
     }
 
-    /// One frame of I420 at `rtp` (90 kHz) that lasts `ticks`; none if libvpx failed or dropped it.
-    fn encode(&mut self, i420: &[u8], rtp: u64, ticks: u64, key: bool) -> Option<Vec<u8>> {
-        use vpx_rs::enc::{EncoderFrameFlags, EncodingDeadline, Packet};
+    /// One frame of I420 at `rtp` (90 kHz) that lasts `ticks`, and frames since the last keyframe; none if libvpx
+    /// failed or dropped it. The first frame is a keyframe.
+    ///
+    /// L1T3 with two of VP8's reference buffers, as libvpx's `vp8_scalable_patterns` does: "last" holds the newest
+    /// layer 0 frame, "golden" the newest layer 1 frame. A layer 0 frame refers to "last" and replaces it; a layer 1
+    /// frame refers to "last" and replaces "golden"; the first layer 2 frame refers to "last", the second to both, and
+    /// neither replaces anything. So no frame refers to a higher layer, and a viewer can switch up at any layer 1
+    /// frame or first layer 2 frame.
+    fn encode(&mut self, i420: &[u8], rtp: u64, ticks: u64, key: bool) -> Option<(Vec<u8>, u64)> {
+        use super::layers::PATTERN;
+        use vpx_rs::enc::ctrl::EncoderControlSet as Set;
+        use vpx_rs::enc::{EncoderFrameFlags as F, EncodingDeadline, Packet};
         let (w, h) = (self.w as usize, self.h as usize);
         let pic =
             vpx_rs::YUVImageData::from_raw_data(vpx_rs::ImageFormat::I420, w, h, i420).ok()?;
-        let flags = if key {
-            EncoderFrameFlags::FORCE_KF
-        } else {
-            EncoderFrameFlags::empty()
+        let since = match self.since_key {
+            Some(n) if !key => n + 1,
+            _ => 0,
         };
+        let no_update = F::NO_UDP_LAST | F::NO_UDP_GF | F::NO_UDP_ARF;
+        let flags = match since % 4 {
+            _ if since == 0 => F::FORCE_KF,
+            0 => F::NO_REF_GF | F::NO_REF_ARF | F::NO_UDP_GF | F::NO_UDP_ARF,
+            1 => F::NO_REF_GF | F::NO_REF_ARF | no_update,
+            2 => F::NO_REF_GF | F::NO_REF_ARF | F::NO_UDP_LAST | F::NO_UDP_ARF,
+            _ => F::NO_REF_ARF | no_update,
+        };
+        let layer = PATTERN[since as usize % 4];
+        self.enc
+            .codec_control_set(Set::Vp8TemporalLayerID(i32::from(layer)))
+            .ok()?;
         let mut packets = self
             .enc
             .encode(rtp as i64, ticks, pic, EncodingDeadline::Realtime, flags)
             .ok()?;
-        packets.find_map(|p| match p {
+        let data = packets.find_map(|p| match p {
             Packet::CompressedFrame(f) => Some(f.data),
             _ => None,
-        })
+        })?;
+        self.since_key = Some(since);
+        Some((data, since))
     }
+}
+
+/// Each temporal layer's target (kbps, with the layers below) at `kbps`.
+fn layer_kbps(kbps: u32) -> [u32; 3] {
+    LAYER_PERCENT.map(|p| kbps / 100 * p)
 }
 
 /// The size to send `w` x `h` at: as it is up to the size's pixels, else scaled down to fit. Always even, as I420
@@ -636,7 +700,7 @@ mod tests {
         let shot = p.next().unwrap().unwrap();
         let i420 = to_i420(&shot, 64, 16);
         let mut enc = Vp8::new(64, 16, 2_000).unwrap();
-        let f = enc.encode(&i420, 0, 3000, true).unwrap();
+        let (f, _) = enc.encode(&i420, 0, 3000, true).unwrap();
         // libvpx's VP8, read by the viewers' decoder.
         let mut dec = vp8_decoder::Decoder::new();
         let pic = dec.decode(&f).unwrap().unwrap();
@@ -798,7 +862,10 @@ mod tests {
             let (mut bytes, mut keys) = (0, 0);
             for i in from..from + 2 * fps {
                 let pic = noise(w, h, &mut seed);
-                let f = enc.encode(&pic, i * 3000, 3000, i == 0).unwrap_or_default();
+                let f = enc
+                    .encode(&pic, i * 3000, 3000, i == 0)
+                    .map(|f| f.0)
+                    .unwrap_or_default();
                 keys += usize::from(!f.is_empty() && is_key(&f) && i > 0);
                 if i >= from + fps {
                     bytes += f.len();
@@ -813,6 +880,51 @@ mod tests {
         assert!((1_500..=2_500).contains(&high), "{high} kbps at 2000");
         assert!((350..=650).contains(&low), "{low} kbps at 500");
         assert_eq!(keys, 0, "no keyframe for the new bitrate");
+    }
+
+    /// What the viewers' decoder makes of `frames`, picture by picture.
+    fn decoded(frames: &[&Vec<u8>]) -> Vec<Vec<u8>> {
+        let mut dec = vp8_decoder::Decoder::new();
+        frames
+            .iter()
+            .map(|f| {
+                let pic = dec.decode(f).unwrap().unwrap();
+                super::super::video::bgra(&pic, pic.width, pic.height)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_viewer_without_the_top_layers_decodes_the_same_pictures() {
+        // Moving bars, so each frame differs and a wrong reference shows. 40 frames: keyframe, then L1T3.
+        let mut p = Pattern::new(64, 32, 1000);
+        let mut enc = Vp8::new(64, 32, 1_000).unwrap();
+        let frames: Vec<(Vec<u8>, u64)> = (0..40u64)
+            .map(|i| {
+                let i420 = to_i420(&p.next().unwrap().unwrap(), 64, 32);
+                enc.encode(&i420, i * 3000, 3000, i == 0).unwrap()
+            })
+            .collect();
+        let layer = |since: u64| super::super::layers::PATTERN[since as usize % 4];
+        assert_eq!(
+            frames
+                .iter()
+                .map(|f| layer(f.1))
+                .take(8)
+                .collect::<Vec<_>>(),
+            [0, 2, 1, 2, 0, 2, 1, 2]
+        );
+        let all = decoded(&frames.iter().map(|f| &f.0).collect::<Vec<_>>());
+        // Layers 0 and 1 alone, and layer 0 alone: each picture is bit for bit the one the whole stream gives.
+        for top in [1, 0] {
+            let kept: Vec<usize> = (0..frames.len())
+                .filter(|&i| layer(frames[i].1) <= top)
+                .collect();
+            let some = decoded(&kept.iter().map(|&i| &frames[i].0).collect::<Vec<_>>());
+            for (k, &i) in kept.iter().enumerate() {
+                assert!(some[k] == all[i], "layers up to {top}: frame {i} differs");
+            }
+        }
     }
 
     #[test]
@@ -930,7 +1042,7 @@ mod tests {
                         let t2 = Instant::now();
                         let out = enc.encode(&i420, f as u64 * ticks, ticks, f == 0);
                         let t3 = Instant::now();
-                        let Some(out) = out else { continue };
+                        let Some((out, _)) = out else { continue };
                         let d = dec.decode(&out).unwrap().unwrap();
                         if f == 0 {
                             key = out.len();

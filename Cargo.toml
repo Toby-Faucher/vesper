@@ -60,6 +60,14 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# The SFU's bandwidth estimate reads arrival times: unoptimised, str0m falls behind under load, which looks like a
+# queue on the link, and a test viewer on a free loopback loses layers.
+[profile.dev.package.str0m]
+opt-level = 3
+
+[profile.dev.package.str0m-proto]
+opt-level = 3
+
 # Small on purpose. Prints are deliberate in loadtest and server main, so no print lints.
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -10,6 +10,7 @@
 
 mod client;
 mod keyframe;
+mod layers;
 mod meter;
 mod recv;
 mod room;

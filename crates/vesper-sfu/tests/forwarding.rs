@@ -1038,3 +1038,90 @@ async fn a_restart_waits_for_the_outstanding_offer() {
         .await;
     assert!(!a.closed());
 }
+
+/// Frames from `from` that `viewer` got at or after `since`, their gaps sorted, and the frames a second.
+fn frames_since(viewer: &FakeClient, from: &FakeClient, since: Instant) -> (usize, Vec<Duration>) {
+    let tag = from_tag(from);
+    let at: Vec<Instant> = viewer
+        .received_video_timed()
+        .into_iter()
+        .filter(|(t, p)| *t >= since && p.get(1..9) == Some(&tag[..]))
+        .map(|(t, _)| t)
+        .collect();
+    let mut gaps: Vec<Duration> = at.windows(2).map(|w| w[1] - w[0]).collect();
+    gaps.sort();
+    (at.len(), gaps)
+}
+
+/// The 8-byte tag of `c`'s payloads (bytes 1..9 of each).
+fn from_tag(c: &FakeClient) -> Vec<u8> {
+    c.sent_timed()
+        .first()
+        .map(|(_, p)| p[1..9].to_vec())
+        .or_else(|| c.received_video().first().map(|p| p[1..9].to_vec()))
+        .expect("a sent packet")
+}
+
+/// Temporal layers per viewer (ADR 0016). A sharer sends 6 Mbps of L1T3; c's download takes 4 Mbps. Its loss makes
+/// the SFU stop sending c the top layer, so c gets about half the frames, evenly, and its link stops dropping; b, on a
+/// free link, keeps every frame. Without layers (before) the same link dropped about 390 datagrams a second and c got
+/// about 5 frames a second, in bursts (the load test, `--squeeze-kbps`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_squeezed_viewer_gets_fewer_layers_and_the_others_every_frame() {
+    let t = Ctx::loopback();
+    let a = t.join_video("r", "a").await;
+    let b = t.join_video("r", "b").await;
+    let c = t.join_video("r", "c").await;
+    for p in [&a, &b, &c] {
+        t.ready(p, 4).await;
+    }
+    t.h.set_sharing("a", true);
+    t.h.watch("b", "a", true);
+    t.h.watch("c", "a", true);
+    // 6 Mbps at 60 frames a second: 1.5 Mbps for layer 0, 1.5 for layer 1, 3 for layer 2.
+    a.client.set_video_layers();
+    c.client.set_download_kbps(4_000);
+    a.client.send_audio(1);
+    a.client.send_video(30 * 60, 6_000_000 / 8 / 60);
+    // Settle: c loses packets until the SFU takes the top layer away. Then measure over the next 400 frames (about 8 s).
+    let sent = || a.client.video_sent();
+    t.wait_until("8 s of video", Duration::from_secs(30), || sent() >= 8 * 50)
+        .await;
+    let (since, from, dropped) = (Instant::now(), sent(), c.client.download_dropped());
+    t.wait_until("400 more frames", Duration::from_secs(30), || {
+        sent() >= from + 400
+    })
+    .await;
+    let secs = since.elapsed().as_secs_f64();
+    let frames = (sent() - from) as f64;
+    let (b_frames, b_gaps) = frames_since(&b.client, &a.client, since);
+    let (c_frames, c_gaps) = frames_since(&c.client, &a.client, since);
+    let c_dropped = c.client.download_dropped() - dropped;
+    let at = |g: &[Duration], q: usize| g.get(g.len() * q / 100).copied().unwrap_or_default();
+    let (b_fps, c_fps) = (b_frames as f64 / secs, c_frames as f64 / secs);
+    println!(
+        "free viewer: {b_fps:.1} fps, gaps p95 {:?}; squeezed (4 Mbps) viewer: {c_fps:.1} fps, gaps p50 {:?} \
+         p95 {:?} max {:?}, {c_dropped} datagrams dropped on its link",
+        at(&b_gaps, 95),
+        at(&c_gaps, 50),
+        at(&c_gaps, 95),
+        c_gaps.last(),
+    );
+    // The free viewer gets every frame sent (some of the last may still be on their way); the squeezed one a half or a
+    // quarter of them.
+    assert!(
+        b_frames as f64 >= frames * 0.9,
+        "the free viewer got {b_frames} of {frames} frames"
+    );
+    assert!(
+        (frames * 0.2..=frames * 0.8).contains(&(c_frames as f64)),
+        "the squeezed viewer got {c_frames} of {frames} frames"
+    );
+    // Evenly: layer 0 alone is a frame every 67 ms. Without layers the gaps' 95th percentile was about 750 ms.
+    assert!(
+        at(&c_gaps, 95) < Duration::from_millis(300),
+        "the squeezed viewer's frames come in bursts: {c_gaps:?}"
+    );
+    // A step up to the top layer is tried now and then, and costs some loss until it is taken back.
+    assert!(c_dropped <= 800, "the squeezed link dropped {c_dropped}");
+}

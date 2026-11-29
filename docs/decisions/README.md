@@ -13,13 +13,13 @@ To change a decision, add a new record that supersedes the old one and set the o
 | [0006](0006-quality-checkpoint-gate.md) | Later plans wait for the manual quality checkpoint | accepted |
 | [0007](0007-accounts-and-sessions.md) | Accounts, invites and session cookies | accepted |
 | [0008](0008-csp.md) | A strict Content-Security-Policy sent by the server | accepted |
-| [0009](0009-video-in-the-sfu.md) | The SFU forwards one VP8 screen per person | accepted |
+| [0009](0009-video-in-the-sfu.md) | The SFU forwards one VP8 screen per person | accepted, one layer superseded by 0016 |
 | [0010](0010-gpui-desktop-client.md) | A native desktop client in GPUI, beside the web app | accepted |
 | [0011](0011-desktop-screen-share-send.md) | The desktop app sends its screen as VP8 from a pure Rust encoder | accepted, encoder superseded by 0012 |
 | [0012](0012-desktop-share-libvpx.md) | The desktop app encodes its screen with libvpx, linked statically | accepted |
 | [0013](0013-share-presets.md) | Sharp and Smooth are presets of frame rate, size and bitrate, the same on web and desktop | accepted |
 | [0014](0014-opus-packets-stay-20-ms.md) | Opus packets stay at 20 ms, no 10 ms option | proposed |
 | [0015](0015-ice-restart.md) | A lost media connection is restarted, not rejoined | accepted |
-| [0016](0016-share-follows-the-link.md) | A screen share follows the link it is sent on | accepted |
+| [0016](0016-share-follows-the-link.md) | A screen share follows the sender's upload, and each viewer gets the temporal layers its link takes | accepted |
 
 The design itself is in [the spec](../superpowers/specs/2026-10-30-vesper-design.md).

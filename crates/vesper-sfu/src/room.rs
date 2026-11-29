@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use str0m::change::SdpOffer;
 use str0m::media::{KeyframeRequestKind, MediaKind, Mid};
 use str0m::net::{Protocol, Receive};
+use str0m::rtp::{Extension, dependency_descriptor as dd};
 use str0m::{Candidate, Input, Rtc};
 use tokio::sync::mpsc as tmpsc;
 use tracing::{debug, warn};
@@ -24,6 +25,8 @@ use crate::{Command, JoinError, JoinOk, SfuConfig, SfuEvent};
 /// Upper bound on one loop iteration's socket wait, so commands (joins, answers) are picked up
 /// within this time even when the socket is idle.
 const MAX_WAIT: Duration = Duration::from_millis(10);
+/// The dependency descriptor's header extension id in the SFU's offers (the desktop client offers the same).
+pub const DD_EXTENSION_ID: u8 = 14;
 
 pub(crate) fn run(
     socket: UdpSocket,
@@ -330,6 +333,13 @@ fn new_client(
         .clear_codecs()
         .enable_opus(true, false)
         .enable_vp8(true)
+        // The desktop client marks its temporal layers in the dependency descriptor (`layers.rs`).
+        .set_extension(
+            DD_EXTENSION_ID,
+            Extension::with_serializer(dd::URI, dd::Serializer),
+        )
+        // Each viewer's receiver reports, every second, for the temporal layers it gets (`layers::Chooser`).
+        .set_stats_interval(Some(Duration::from_secs(1)))
         .build(Instant::now());
     for addr in advertised {
         match Candidate::host(*addr, "udp") {
@@ -383,7 +393,7 @@ fn propagate(
     stats: &Counters,
 ) {
     let origin = match propagated {
-        Propagated::TrackOpen(c, _) | Propagated::MediaData(c, _) => *c,
+        Propagated::TrackOpen(c, _) | Propagated::MediaData(c, ..) => *c,
         Propagated::KeyframeRequest(viewer, mid, kind) => {
             return forward_keyframe_request(clients, *viewer, *mid, *kind);
         }
@@ -393,7 +403,7 @@ fn propagate(
         return;
     };
     let mut video = false;
-    if let Propagated::MediaData(_, data) = propagated {
+    if let Propagated::MediaData(_, data, _) = propagated {
         let Some(track) = sender.tracks_in.iter().find(|t| t.mid == data.mid) else {
             return;
         };
@@ -420,14 +430,14 @@ fn propagate(
     {
         match propagated {
             Propagated::TrackOpen(_, track) => client.handle_track_open(track.clone()),
-            Propagated::MediaData(_, data) => {
+            Propagated::MediaData(_, data, layered) => {
                 if !video || client.watching.contains(&user) {
                     let kind = if video {
                         MediaKind::Video
                     } else {
                         MediaKind::Audio
                     };
-                    client.handle_media_data_out(origin, data, kind, stats);
+                    client.handle_media_data_out(origin, data, kind, layered.as_ref(), stats);
                 }
             }
             Propagated::KeyframeRequest(..) | Propagated::Noop | Propagated::Timeout(_) => {}

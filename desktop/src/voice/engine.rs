@@ -25,11 +25,14 @@ use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::format::Codec;
 use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
+use str0m::rtp::Extension;
+use str0m::rtp::dependency_descriptor::{self as dd, SharedStructure};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
 use super::denoise::{Capture, Late, Loaded, deep_filter, rnnoise};
 use super::echo::{self, Echo};
 use super::jitter::{Jitter, Pop};
+use super::layers;
 use super::mix::{Limiter, Meter, MutedSpeech, Speaking, mix_into, rms, volume_to_gain};
 use super::share::{Out, Sending};
 use super::video::Video;
@@ -105,6 +108,9 @@ struct Engine<'a> {
     link_kbps: Option<u32>,
     /// My share's encoder is on (someone watches).
     share_on: bool,
+    /// My share's temporal layers in the dependency descriptor, and the next frame's number in it.
+    l1t3: SharedStructure,
+    dd_number: u16,
     pending: Option<SdpPendingOffer>,
     answered: Option<Instant>,
     connected: bool,
@@ -213,6 +219,10 @@ impl<'a> Engine<'a> {
             .set_stats_interval(Some(Duration::from_secs(2)))
             // Reported as str0m's mean of the last 3 s (its default), so a moment of delay does not cut the share.
             .enable_bwe(Some(Rate::kbps(BWE_START_KBPS)))
+            .set_extension(
+                layers::DD_EXTENSION_ID,
+                Extension::with_serializer(dd::URI, dd::Serializer),
+            )
             .build(Instant::now());
         // One audio m-line both ways, as the browser's addTrack makes. Others' voices come on m-lines the SFU adds.
         // One send-only video m-line for my own share, as the web's: an offer with a video m-line also gets others'
@@ -231,6 +241,8 @@ impl<'a> Engine<'a> {
             sending: None,
             link_kbps: None,
             share_on: false,
+            l1t3: layers::structure(),
+            dd_number: 0,
             pending: Some(pending),
             answered: None,
             connected: false,
@@ -659,7 +671,11 @@ impl<'a> Engine<'a> {
         let outs: Vec<Out> = s.out.try_iter().collect();
         for o in outs {
             match o {
-                Out::Frame { data, rtp } => {
+                Out::Frame {
+                    data,
+                    rtp,
+                    since_key,
+                } => {
                     let Some(w) = self.rtc.writer(self.video_mid) else {
                         continue;
                     };
@@ -671,7 +687,12 @@ impl<'a> Engine<'a> {
                         continue;
                     };
                     let time = MediaTime::new(rtp, Frequency::NINETY_KHZ);
-                    let _ = w.write(pt, Instant::now(), time, data);
+                    // Each frame's temporal layer, for the SFU; dropped where the SFU did not take the extension.
+                    let dd = layers::descriptor(&self.l1t3, self.dd_number, since_key);
+                    self.dd_number = self.dd_number.wrapping_add(1);
+                    let _ = w
+                        .user_extension_value(dd)
+                        .write(pt, Instant::now(), time, data);
                 }
                 Out::Open => (self.emit)(VoiceEvent::ShareOpen),
                 Out::Figures {
