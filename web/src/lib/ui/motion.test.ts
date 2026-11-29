@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 // motion.ts in node: matchMedia, the computed tokens and waapi.animate are stubbed; timers are fake.
 const animate = vi.hoisted(() => vi.fn(() => ({ animations: [] as { finished: Promise<void> }[] })));
 vi.mock('animejs/waapi', () => ({ waapi: { animate } }));
-import { enter, exit, flash, ghost, glide, motion, motionReady, settle, slide } from './motion';
+import { enter, exit, flash, ghost, glide, member, motion, motionReady, settle, slide } from './motion';
 await motionReady; // anime loads lazily; these tests are about what it plays
 import { follows } from './timeline';
 
@@ -11,6 +11,7 @@ let reduce = false;
 const TOKENS: Record<string, string> = {
   '--dur-1': '100ms', '--dur-2': '160ms', '--dur-3': '220ms', '--dur-out': '120ms', '--dur-calm': '80ms',
   '--ease-out': 'cubic-bezier(0.2, 0, 0, 1)', '--ease-in': 'cubic-bezier(0.4, 0, 1, 1)', '--ease-pop': 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+  '--ease-glide': 'cubic-bezier(0.3, 1.25, 0.5, 1)',
 };
 let now = 10_000;
 
@@ -20,7 +21,7 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(prefers-reduced-motion: reduce)' && reduce }));
   body.length = 0;
   vi.stubGlobal('document', { documentElement: {}, body: { append: (n: Box) => body.push(n) }, createElement: box });
-  vi.stubGlobal('getComputedStyle', () => ({ ...LOOK, getPropertyValue: (n: string) => TOKENS[n] ?? '' }));
+  vi.stubGlobal('getComputedStyle', () => ({ ...LOOK, marginRight: '4px', marginBottom: '0px', getPropertyValue: (n: string) => TOKENS[n] ?? '' }));
   vi.stubGlobal('performance', { now: () => now });
 });
 afterEach(() => {
@@ -115,6 +116,71 @@ it('at_most_three_transitions_start_in_one_task', () => {
   expect(motion(el(), 'row', { direction: 'in' })).toEqual({ duration: 160 });
 });
 
+// A voice list row for member(): the browser's own animate, a 28 px row (24 px wide when folded) with one avatar.
+type Call = [Keyframe[] | PropertyIndexedKeyframes, KeyframeAnimationOptions];
+const voiceRow = () => {
+  const calls: Call[] = [];
+  const avCalls: Call[] = [];
+  const done = Promise.resolve();
+  const av = { animate: (k: Keyframe[], o: KeyframeAnimationOptions) => (avCalls.push([k, o]), { finished: done }) };
+  const r = {
+    style: { overflow: '' }, inert: false, offsetHeight: 28, offsetWidth: 24, getAnimations: () => [{ cancel }],
+    animate: (k: Keyframe[], o: KeyframeAnimationOptions) => (calls.push([k, o]), { finished: done }),
+    querySelectorAll: () => [av],
+  };
+  return { el: r as unknown as HTMLElement, calls, avCalls };
+};
+
+it('member_opens_the_row_then_slides_it_in_and_pops_the_avatar', () => {
+  const { el: h, calls, avCalls } = voiceRow();
+  expect(member(h, undefined, { direction: 'in' })).toEqual({ duration: 220 });
+  const [k, o] = calls[0] as [Keyframe[], KeyframeAnimationOptions];
+  expect(o.duration).toBe(220);
+  // height first (shut to open at the half), then the fade and the 8 px slide
+  expect(k.map((f) => [f.height, f.opacity, f.transform])).toEqual([['0px', 0, 'translateX(-8px)'], ['28px', 0, 'translateX(-8px)'], ['28px', 1, 'translateX(0)']]);
+  expect(k[1].offset).toBe(0.5);
+  expect(h.style.overflow).toBe('clip');
+  const [ak, ao] = avCalls[0] as [PropertyIndexedKeyframes, KeyframeAnimationOptions];
+  expect(ak.transform).toEqual(['scale(0.4)', 'scale(1)']);
+  expect(ao).toMatchObject({ duration: 160, delay: 110, easing: TOKENS['--ease-pop'], fill: 'backwards' });
+});
+
+it('member_greys_out_then_closes_and_is_inert_at_once', () => {
+  const { el: h, calls, avCalls } = voiceRow();
+  expect(member(h, undefined, { direction: 'out' })).toEqual({ duration: 220 });
+  expect(h.inert).toBe(true);
+  const [k, o] = calls[0] as [Keyframe[], KeyframeAnimationOptions];
+  expect(k.map((f) => [f.height, f.opacity, f.filter])).toEqual([['28px', 1, 'grayscale(0)'], ['28px', 0.4, 'grayscale(1)'], ['0px', 0, 'grayscale(1)']]);
+  expect(o.fill).toBe('forwards'); // holds shut until Svelte removes it
+  expect(avCalls).toHaveLength(0);
+});
+
+it('member_folded_opens_sideways_with_its_margin', () => {
+  const { el: h, calls } = voiceRow();
+  member(h, 'x', { direction: 'in' });
+  const k = calls[0][0] as Keyframe[];
+  expect([k[0].width, k[0].marginRight, k[2].width, k[2].marginRight]).toEqual(['0px', '0px', '24px', '4px']);
+  expect(k[0].height).toBeUndefined();
+});
+
+it('member_under_reduced_motion_only_fades_and_nothing_changes_size', () => {
+  reduce = true;
+  for (const direction of ['in', 'out'] as const) {
+    const { el: h, calls, avCalls } = voiceRow();
+    expect(member(h, undefined, { direction })).toEqual({ duration: 80 });
+    expect(Object.keys(calls[0][0])).toEqual(['opacity']);
+    expect(avCalls).toHaveLength(0);
+  }
+});
+
+it('member_does_nothing_while_the_app_settles', () => {
+  settle(1500);
+  const { el: h, calls } = voiceRow();
+  expect(member(h, undefined, { direction: 'in' })).toEqual({});
+  expect(calls).toHaveLength(0);
+  now += 1500;
+});
+
 it('flash_fades_in_holds_and_fades_out_a_fifth_each_way', () => {
   flash(el());
   const a = 'var(--accent-subtle)';
@@ -189,7 +255,7 @@ it('ghost_skips_a_layer_that_is_not_shown', () => {
   expect(animate).not.toHaveBeenCalled();
 });
 
-const row = (top: number, parent: unknown) => ({ offsetParent: parent, offsetTop: top, offsetLeft: 8, offsetWidth: 232, offsetHeight: 28, style: { backgroundColor: '' } }) as unknown as HTMLElement;
+const row = (top: number, parent: unknown) => ({ offsetParent: parent, offsetTop: top, offsetLeft: 8, offsetWidth: 232, offsetHeight: 28, style: { backgroundColor: '' }, dataset: {}, querySelector: () => null }) as unknown as HTMLElement;
 
 it('glide_slides_a_fill_from_the_old_row_to_the_new_one_then_gives_the_row_its_own_back', async () => {
   const finish = held();
@@ -199,15 +265,29 @@ it('glide_slides_a_fill_from_the_old_row_to_the_new_one_then_gives_the_row_its_o
   const g = nav.children[0] as Box;
   expect(g.style).toMatchObject({ position: 'absolute', zIndex: '-1', top: '100px', height: '28px', backgroundColor: 'var(--bg-selected)' });
   expect(to.style.backgroundColor).toBe('transparent');
-  expect(animate).toHaveBeenCalledWith(g, expect.objectContaining({ transform: ['translateY(-60px)', 'translateY(0)'] }));
+  // the pill: --dur-3 with a little overshoot on arrival
+  expect(animate).toHaveBeenCalledWith(g, expect.objectContaining({ transform: ['translateY(-60px)', 'translateY(0)'], duration: 220, ease: TOKENS['--ease-glide'] }));
   await finish();
   expect(g.removed).toBe(true);
   expect(to.style.backgroundColor).toBe('');
 });
 
+it('glide_carries_the_rows_marker_on_the_fill_and_hides_the_rows_own_until_it_lands', async () => {
+  const finish = held();
+  const nav = box();
+  const mark = { cloneNode: () => 'mark copy' };
+  const [from, to] = [row(40, nav), Object.assign(row(100, nav), { querySelector: (q: string) => (q === ':scope > .mark' ? mark : null) })];
+  glide(from, to);
+  const g = nav.children[0] as Box;
+  expect(g.children).toEqual(['mark copy']);
+  expect(to.dataset.gliding).toBe('');
+  await finish();
+  expect(to.dataset.gliding).toBeUndefined();
+});
+
 it('glide_sideways_moves_and_stretches_from_the_old_option', () => {
   const seg = box();
-  const opt = (left: number, width: number) => ({ offsetParent: seg, offsetTop: 2, offsetLeft: left, offsetWidth: width, offsetHeight: 24, style: { backgroundColor: '' } }) as unknown as HTMLElement;
+  const opt = (left: number, width: number) => ({ offsetParent: seg, offsetTop: 2, offsetLeft: left, offsetWidth: width, offsetHeight: 24, style: { backgroundColor: '' }, dataset: {}, querySelector: () => null }) as unknown as HTMLElement;
   glide(opt(2, 80), opt(82, 64));
   expect(animate).toHaveBeenCalledWith(seg.children[0], expect.objectContaining({ transform: ['translate(-80px, 0px) scaleX(1.25)', 'translate(0, 0) scaleX(1)'] }));
   expect((seg.children[0] as Box).style.transformOrigin).toBe('0 0');

@@ -4,14 +4,15 @@
   import { session } from '../lib/session.svelte';
   import { voice } from '../lib/voice.svelte';
   import { togglePerson } from '../lib/ui/person.svelte';
-  import { motion } from '../lib/ui/motion';
+  import { member } from '../lib/ui/motion';
   import Avatar from '../lib/ui/c/Avatar.svelte';
   import Icon from '../lib/ui/c/Icon.svelte';
   import Speaking from '../lib/ui/c/Speaking.svelte';
   import LinkIcon from '../lib/ui/c/LinkIcon.svelte';
   // The people in voice under a room row. Folded, it is a stack of avatars on one line. Speaking is known only for the call
   // you are in; other rooms send no level, so they show no ring. Each person is a button that opens their card. A person who
-  // joins or leaves slides in or out (the first and the last with the whole list); folding and speaking change at once.
+  // joins or leaves opens or closes its row and slides in or out (`member`; the first and the last with the whole list);
+  // folding and speaking change at once.
   let { roomId, roomName, peers, folded }: { roomId: number; roomName: string; peers: Peer[]; folded: boolean } = $props();
 
   const STACK = 8; // avatars drawn when folded; the rest is "+n"
@@ -21,12 +22,12 @@
   const state = (p: Peer) => (p.deafened ? 'deafened' : p.muted || p.force_muted ? 'muted' : null);
 </script>
 
-{#if peers.length}<div in:motion={'row'} out:motion={'row'}>
+{#if peers.length}<div in:member out:member>
 {#if folded}
   <ul class="flex h-7 items-center pr-2 pl-7" aria-label="In voice in {roomName}">
     {#each peers.slice(0, STACK) as p (p.user_id)}
       {@const s = speaking(p)}
-      <li class="stacked mr-1" class:speaking={s} data-speaking={s ? 'true' : 'false'} in:motion={'row'} out:motion={'row'}>
+      <li class="stacked mr-1" class:speaking={s} data-speaking={s ? 'true' : 'false'} in:member={'x'} out:member={'x'}>
         <button type="button" class="flex rounded-full" title={p.name} onclick={(e) => togglePerson(p.user_id, e.currentTarget)}>
           <Avatar user={user(p)} size={20} speaking={s} />
           <span class="sr-only">{p.name}{s ? ', speaking' : ''}{state(p) ? `, ${state(p)}` : ''}</span>
@@ -40,11 +41,11 @@
     {#each peers as p (p.user_id)}
       {@const s = speaking(p)}
       {@const st = state(p)}
-      <li class="flex min-w-0" class:speaking={s} data-speaking={s ? 'true' : 'false'} in:motion={'row'} out:motion={'row'}>
+      <li class="flex min-w-0" class:speaking={s} data-speaking={s ? 'true' : 'false'} in:member out:member>
         <button type="button" class="person flex h-7 min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 pl-7 text-left text-fg-2"
           onclick={(e) => togglePerson(p.user_id, e.currentTarget)}>
           <Avatar user={user(p)} size={20} speaking={s} />
-          <span class="min-w-0 truncate" title={p.name}>{p.name}</span>
+          <span class="name-bar min-w-0 truncate" title={p.name}>{p.name}</span>
           {#if s}<Speaking />{/if}
           {#if st}
             <span class="flex shrink-0 items-center text-danger" title={st === 'deafened' ? 'Deafened' : 'Muted'}>

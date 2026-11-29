@@ -7,6 +7,7 @@
   import PasswordInput from '../lib/ui/c/PasswordInput.svelte';
   import TextInput from '../lib/ui/c/TextInput.svelte';
   import AuthCard from './AuthCard.svelte';
+  import Face from '../lib/ui/c/Face.svelte';
   import { desktopOs, inviteLink } from '../lib/desktop';
   import type { Me } from '../lib/gen/Me';
 
@@ -60,6 +61,7 @@
 </script>
 
 <AuthCard>
+  {#if badLink}<div class="mb-3"><Face size={64} /></div>{/if}
   <h1 class="text-xl font-semibold text-fg">{badLink ? 'You cannot sign up with this link' : 'Create your account'}</h1>
   {#if badLink}
     <p role="alert" class="mt-3 text-fg-2" tabindex="-1" bind:this={badEl}>{API_MESSAGES.invite_invalid}</p>

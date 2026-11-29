@@ -6,8 +6,10 @@ import type { waapi as Waapi } from 'animejs/waapi';
 
 // anime is not in the first load: it loads right after, and until it arrives every preset is instant (the first paint
 // is calm anyway, see settle). A failed load leaves the app without motion until the next page load.
+// motion-late.ts comes in the same chunk: the motion that is too big for the first load and waits for anime anyway.
 let waapi: typeof Waapi | undefined;
-export const motionReady: Promise<void> = import('animejs/waapi').then((m) => void (waapi = m.waapi), () => {});
+let late: typeof import('./motion-late') | undefined;
+export const motionReady: Promise<void> = import('./motion-late').then((m) => void ([waapi, late] = [m.waapi, m]), () => {});
 
 export type Preset = 'pop' | 'rise' | 'swap' | 'row' | 'bump';
 
@@ -77,13 +79,19 @@ export const settle = (ms = 1500): void => void (calmUntil = performance.now() +
 const BATCH = 3;
 let batch = 0;
 
+// Whether a live transition may start now: anime has loaded, the first hello has settled, and this task has started
+// fewer than BATCH.
+function live(): boolean {
+  if (!waapi || performance.now() < calmUntil) return false;
+  if (batch++ === 0) setTimeout(() => (batch = 0));
+  return batch <= BATCH;
+}
+
 // A Svelte transition: in:motion={'row'} out:motion={'row'} (null: none). anime plays the preset; Svelte holds an outgoing element for
 // the returned duration, then removes it.
 export function motion(el: Element, p: Preset | null, { direction }: { direction: 'in' | 'out' | 'both' }): { duration?: number } {
   // Svelte passes {} for a null parameter.
-  if (typeof p !== 'string' || !waapi || performance.now() < calmUntil) return {};
-  if (batch++ === 0) setTimeout(() => (batch = 0));
-  if (batch > BATCH) return {};
+  if (typeof p !== 'string' || !live()) return {};
   const out = direction === 'out';
   if (out) void exit(el, p);
   else {
@@ -93,9 +101,15 @@ export function motion(el: Element, p: Preset | null, { direction }: { direction
   return { duration: frames(p, out).duration };
 }
 
-// The selection glides: a copy of the old selected row's fill slides to the new one, under the rows' text (the parent
-// is `isolate`), while the new row's own fill waits. Both rows share a positioned parent. Sideways (a segmented control)
-// the fill also stretches from the old option's width to the new one's.
+// A person joins or leaves the voice list (`member` in motion-late.ts): in:member out:member, in:member={'x'} for the
+// folded avatar stack. Instant until anime has loaded, and under the same guards as `motion` (settle, three per task).
+type Dir = { direction: 'in' | 'out' | 'both' };
+export const member = (el: Element, axis: 'x' | 'y' | undefined, o: Dir): { duration?: number } => (late && live() ? late.member(el, axis, o, { ms, token, reduced }) : {});
+
+// The selection pill: a copy of the old selected row's fill slides to the new one, under the rows' text (the parent
+// is `isolate`), while the new row's own fill waits, --dur-3 with a little overshoot (--ease-glide). Both rows share a
+// positioned parent. Sideways (a segmented control) the fill also stretches from the old option's width to the new one's.
+// A row's marker (a `.mark` child, the room list's amber bar) rides on the copy; the row hides its own (data-gliding).
 export function glide(from: HTMLElement, to: HTMLElement): void {
   const parent = to.offsetParent as HTMLElement | null;
   if (!parent || from.offsetParent !== parent || from === to) return;
@@ -104,15 +118,18 @@ export function glide(from: HTMLElement, to: HTMLElement): void {
   const g = document.createElement('div');
   g.setAttribute('aria-hidden', 'true');
   Object.assign(g.style, { position: 'absolute', zIndex: '-1', left: `${to.offsetLeft}px`, top: `${to.offsetTop}px`, width: `${to.offsetWidth}px`, height: `${to.offsetHeight}px`, borderRadius, backgroundColor, pointerEvents: 'none', transformOrigin: '0 0' });
+  const mark = to.querySelector(':scope > .mark');
+  if (mark) g.append(mark.cloneNode());
   parent.append(g);
   to.style.backgroundColor = 'transparent';
-  const done = () => { to.style.backgroundColor = ''; g.remove(); };
+  to.dataset.gliding = '';
+  const done = () => { to.style.backgroundColor = ''; delete to.dataset.gliding; g.remove(); };
   if (!waapi || reduced()) return void setTimeout(done);
   const dy = from.offsetTop - to.offsetTop;
   const dx = from.offsetLeft - to.offsetLeft || 0;
   const sx = from.offsetWidth / to.offsetWidth || 1;
   const transform = dx || sx !== 1 ? [`translate(${dx}px, ${dy}px) scaleX(${sx})`, 'translate(0, 0) scaleX(1)'] : [`translateY(${dy}px)`, 'translateY(0)'];
-  const a = waapi.animate(g, { transform, duration: ms('--dur-2'), ease: token('--ease-out'), persist: true });
+  const a = waapi.animate(g, { transform, duration: ms('--dur-3'), ease: token('--ease-glide'), persist: true });
   void Promise.all(a.animations.map((x) => x.finished)).then(done, done);
 }
 
