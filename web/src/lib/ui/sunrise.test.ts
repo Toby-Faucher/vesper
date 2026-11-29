@@ -13,6 +13,13 @@ it('the_band_breathes_while_connecting_and_rises_once_on_connect', () => {
   expect(sun(null, { connecting: false, joined: true })).toBeNull(); // then still: no second rise in the call
 });
 
+it('under_reduced_motion_the_call_comes_up_with_no_rise_and_nothing_animates', () => {
+  expect(sun('breathe', { connecting: false, joined: true, reduced: true })).toBeNull();
+  expect(sun(null, { connecting: true, joined: false, reduced: true })).toBe('breathe'); // a still band
+  expect(src).toMatch(/prefers-reduced-motion: reduce\) \{ \.sun \{ animation: none; \} \}/);
+  expect(src).toContain('reduced: reduced()');
+});
+
 it('a_failed_join_or_a_leave_just_stops', () => {
   expect(sun('breathe', { connecting: false, joined: false })).toBeNull();
   expect(sun('rise', { connecting: false, joined: false })).toBeNull();
