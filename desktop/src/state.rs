@@ -325,6 +325,7 @@ pub(crate) mod tests {
             attachments: vec![],
             mentions: vec![],
             pinned: false,
+            poll: None,
         }
     }
 

@@ -1441,6 +1441,7 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
                 body: body.clone(),
                 reply_to,
                 attachments: ids,
+                poll: None,
             };
             match api.send(room, msg).await {
                 Ok(m) => (

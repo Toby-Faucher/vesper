@@ -349,6 +349,14 @@ pub enum ServerMsg {
     SoundsChanged {
         sounds: Vec<Sound>,
     },
+    /// Someone voted, changed or took back a vote on a poll: the whole poll now. Sent to the sockets that can see the room.
+    PollUpdated {
+        #[ts(type = "number")]
+        room_id: i64,
+        #[ts(type = "number")]
+        message_id: i64,
+        poll: Poll,
+    },
 }
 
 pub(crate) fn protocol_unsaid() -> u16 {
@@ -390,6 +398,7 @@ impl ServerMsg {
             ServerMsg::SoundPlay { .. } | ServerMsg::SoundsChanged { .. } => {
                 Some(Feature::Soundboard)
             }
+            ServerMsg::PollUpdated { .. } => Some(Feature::Polls),
         }
     }
 }

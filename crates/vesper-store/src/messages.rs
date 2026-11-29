@@ -171,6 +171,7 @@ pub(crate) async fn load(c: &mut SqliteConnection, rows: Vec<MsgRow>) -> Result<
             updated_at: r.updated_at,
             deleted: r.deleted,
             pinned: r.pinned,
+            poll: None,
         })
         .collect())
 }
