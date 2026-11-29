@@ -14,6 +14,8 @@
   import Markdown from './Markdown.svelte';
   import { parse } from '../lib/markdown';
   import { emoji, emojiToken, emojiUrl, findEmoji } from '../lib/emoji.svelte';
+  import { isEmoji } from '../lib/twemoji';
+  import Emoji from '../lib/ui/c/Emoji.svelte';
   import { chat, edit, pin, react, remove } from '../lib/chat.svelte';
   import type { Message } from '../lib/gen/Message';
   import * as I from '../lib/ui/icons';
@@ -221,7 +223,7 @@
             {@const ce = t ? findEmoji(t) : undefined}
             <button type="button" class="pill" class:on aria-pressed={on} aria-label="React {r.emoji}, {r.user_ids.length}"
               title={names(r.user_ids)} onclick={() => toggle(r.emoji, !on)} in:motion={'bump'} out:motion={'bump'}>
-              {#if ce}<img class="cemo" src={emojiUrl(ce)} alt={r.emoji} draggable="false" />{:else}<span>{r.emoji}</span>{/if}{#key r.user_ids.length}<span class="inline-block tabular-nums" in:motion={'bump'}>{r.user_ids.length}</span>{/key}
+              {#if ce}<img class="cemo" src={emojiUrl(ce)} alt={r.emoji} draggable="false" />{:else if isEmoji(r.emoji)}<Emoji ch={r.emoji} class="cemo" />{:else}<span>{r.emoji}</span>{/if}{#key r.user_ids.length}<span class="inline-block tabular-nums" in:motion={'bump'}>{r.user_ids.length}</span>{/key}
             </button>
           {/each}
       </div>
@@ -255,7 +257,7 @@
     onopen={(el) => el.querySelector<HTMLElement>('button')?.focus()}>
     <div class="flex items-center gap-1">
       {#each EMOJIS as e (e)}
-        <button type="button" class="pick" aria-label="React {e}" aria-pressed={has(e)} onclick={() => pick(e)}>{e}</button>
+        <button type="button" class="pick" aria-label="React {e}" aria-pressed={has(e)} onclick={() => pick(e)}><Emoji ch={e} class="pemo" /></button>
       {/each}
     </div>
     {#if emoji.list.length}
@@ -398,8 +400,8 @@
   .pick { width: 32px; height: 32px; border-radius: var(--radius); font-size: 16px; }
   .pick:hover, .pick[aria-pressed='true'] { background: var(--bg-hover); }
   .pick { display: inline-flex; align-items: center; justify-content: center; }
-  .cemo { width: 16px; height: 16px; object-fit: contain; }
-  .pick .cemo { width: 22px; height: 22px; }
+  .cemo, .pill :global(.cemo) { width: 16px; height: 16px; object-fit: contain; }
+  .pick .cemo, .pick :global(.pemo) { width: 22px; height: 22px; }
   .ours { display: grid; grid-template-columns: repeat(6, 32px); gap: 4px; max-height: 144px; margin-top: 4px; padding-top: 4px; overflow-y: auto; border-top: 1px solid var(--line-subtle); }
   @media (prefers-reduced-motion: reduce) {
     .msg, .tools, .gtime, .quiet { transition: none; }

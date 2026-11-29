@@ -15,6 +15,7 @@
   import { session } from '../lib/session.svelte';
   import * as I from '../lib/ui/icons';
   import Icon from '../lib/ui/c/Icon.svelte';
+  import Emoji from '../lib/ui/c/Emoji.svelte';
   import AddEmoji from './AddEmoji.svelte';
 
   let { onpick }: { onpick: (text: string) => void } = $props();
@@ -55,7 +56,7 @@
       {/each}
     {:else}
       {#each SETS[current] as e (e)}
-        <button type="button" class="cell" aria-label={e} onclick={() => onpick(e)} onpointerenter={() => (hover = e)} onfocus={() => (hover = e)}>{e}</button>
+        <button type="button" class="cell" aria-label={e} onclick={() => onpick(e)} onpointerenter={() => (hover = e)} onfocus={() => (hover = e)}><Emoji ch={e} class="pemo" /></button>
       {/each}
     {/if}
   </div>
@@ -84,7 +85,7 @@
   .grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; height: 156px; margin-top: 8px; overflow-y: auto; align-content: start; }
   .cell { display: flex; width: 34px; height: 34px; align-items: center; justify-content: center; border-radius: var(--radius); font-size: 20px; }
   .cell:hover, .cell:focus-visible { background: var(--bg-hover); }
-  .cell img { width: 24px; height: 24px; object-fit: contain; }
+  .cell img, .cell :global(.pemo) { width: 24px; height: 24px; object-fit: contain; }
   .empty { grid-column: 1 / -1; padding: 16px 4px; color: var(--fg-3); }
   .foot { display: flex; height: 28px; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-subtle); box-sizing: content-box; }
   .add { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; border-radius: var(--radius-sm); color: var(--fg-2); white-space: nowrap; }

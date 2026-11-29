@@ -155,6 +155,8 @@ async fn cache_control_and_extension_paths_do_not_fall_back() {
     let web = site();
     std::fs::create_dir_all(web.join("dsp")).unwrap();
     std::fs::write(web.join("dsp/g.js"), "x").unwrap();
+    std::fs::create_dir_all(web.join("twemoji")).unwrap();
+    std::fs::write(web.join("twemoji/1f44d.svg"), "<svg/>").unwrap();
     let addr = start(web).await;
     let cc = |r: &str| r.to_ascii_lowercase().contains("cache-control: no-cache");
     for p in ["/", "/index.html", "/room/abc"] {
@@ -180,6 +182,17 @@ async fn cache_control_and_extension_paths_do_not_fall_back() {
         );
     }
     assert!(cc(&get(addr, "/dsp/g.js").await));
+    // Emoji pictures keep a week; a missing one is a plain 404 (the app shows the character).
+    let r = get(addr, "/twemoji/1f44d.svg").await;
+    assert!(
+        r.starts_with("HTTP/1.1 200") && header_has(&r, "cache-control: public, max-age=604800"),
+        "{r}"
+    );
+    let r = get(addr, "/twemoji/1f9ff-new.svg").await;
+    assert!(
+        r.starts_with("HTTP/1.1 404") && !r.contains("INDEX") && !header_has(&r, "max-age"),
+        "{r}"
+    );
     // API answers are per user: never stored by any cache.
     let r = get(addr, "/api/me").await;
     assert!(header_has(&r, "cache-control: no-store"), "{r}");

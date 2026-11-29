@@ -58,6 +58,15 @@ try {
   assert.ok(h >= 16 && h <= 26, `inline at text height, got ${h}px`);
   console.log('picked from Ours, sent, shown inline: ok');
 
+  // A standard emoji is its Twemoji picture (scripts/fetch-twemoji.sh), with the character as its alt.
+  await composer(a).fill('nice 👍🏽');
+  await composer(a).press('Enter');
+  const thumb = b.locator('article', { hasText: 'nice' }).locator('img[alt="👍🏽"]');
+  await thumb.waitFor();
+  assert.match(await thumb.getAttribute('src'), /\/twemoji\/1f44d-1f3fd\.svg$/);
+  await b.waitForFunction((el) => el.complete && el.naturalWidth > 0, await thumb.elementHandle());
+  console.log('a standard emoji as its Twemoji picture: ok');
+
   // Bob reacts with it: the pill shows the picture.
   await msg.hover();
   await msg.getByRole('button', { name: 'Add reaction' }).click();

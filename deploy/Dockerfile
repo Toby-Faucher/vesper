@@ -14,6 +14,8 @@ RUN cargo install wasm-bindgen-cli --locked \
       --version "$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/[^0-9.]/, "", $3); print $3; exit}' Cargo.lock)"
 # Fetches the DeepFilterNet3 model (sha256-checked) if missing, then builds into web/public/dsp/.
 RUN scripts/build-dsp.sh
+# Twemoji pictures (sha256-checked) into web/public/twemoji/.
+RUN scripts/fetch-twemoji.sh
 
 # --- 2. web app ---------------------------------------------------------------------------------
 FROM node:22-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da AS web
@@ -22,6 +24,7 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
 COPY --from=dsp /src/web/public/dsp ./public/dsp
+COPY --from=dsp /src/web/public/twemoji ./public/twemoji
 RUN npm run build
 
 # --- 3. server ----------------------------------------------------------------------------------
