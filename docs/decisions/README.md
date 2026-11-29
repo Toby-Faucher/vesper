@@ -21,6 +21,6 @@ To change a decision, add a new record that supersedes the old one and set the o
 | [0014](0014-opus-packets-stay-20-ms.md) | Opus packets stay at 20 ms, no 10 ms option | proposed |
 | [0015](0015-ice-restart.md) | A lost media connection is restarted, not rejoined | accepted |
 | [0016](0016-share-follows-the-link.md) | A screen share follows the sender's upload, and each viewer gets the temporal layers its link takes | accepted |
-| [0017](0017-protocol-contract.md) | Server and clients agree on a protocol version and a feature list; the server serves N-1 | proposed |
+| [0017](0017-protocol-contract.md) | Server and clients agree on a protocol version and a feature list; the server serves N-1 | accepted |
 
 The design itself is in [the spec](../superpowers/specs/2026-10-30-vesper-design.md).

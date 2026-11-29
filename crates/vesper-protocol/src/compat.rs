@@ -7,7 +7,10 @@
 //! When a message changes shape in protocol 3, its protocol 2 shape is frozen in [`v2`] and `adapt` converts to it.
 //! When protocol 2 is no longer served, `v2` goes.
 
-use crate::{ClientMsg, Feature, MIN_PROTOCOL, PROTOCOL, PROTOCOL_UNSAID, ServerBuild, ServerMsg};
+use crate::{
+    ClientMsg, Feature, MIN_PROTOCOL, Message, PROTOCOL, PROTOCOL_UNSAID, ServerBuild, ServerMsg,
+    emoji_token,
+};
 
 /// A set of [`Feature`]s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -135,6 +138,19 @@ impl Wire {
         })
     }
 
+    /// The wire of a REST request, from its `Vesper-Protocol` header. REST has no feature list: a client that says
+    /// protocol 3 or later gets every feature this build has (the web app asks for all of them, and the desktop app for
+    /// all it knows, which in 3.x is the same list). No header, or one that is not a number, is protocol 2.
+    pub fn rest(protocol: Option<&str>) -> Wire {
+        match protocol.and_then(|p| p.trim().parse::<u16>().ok()) {
+            Some(p) if p >= 3 => Wire::current(),
+            _ => Wire {
+                protocol: PROTOCOL_UNSAID,
+                features: Features::NONE,
+            },
+        }
+    }
+
     /// What a client learns from `hello`: the protocol and features the server picked.
     pub fn from_hello(protocol: u16, features: &[Feature]) -> Wire {
         Wire {
@@ -160,10 +176,28 @@ impl Wire {
         if msg.feature().is_some_and(|f| !self.has(f)) {
             return None;
         }
+        let msg = match msg {
+            ServerMsg::MessageNew { message } => ServerMsg::MessageNew {
+                message: self.message(message),
+            },
+            ServerMsg::MessageUpdated { message } => ServerMsg::MessageUpdated {
+                message: self.message(message),
+            },
+            m => m,
+        };
         match self.protocol {
             2 => v2::adapt(msg),
             _ => Some(msg),
         }
+    }
+
+    /// A message as this socket or request reads it: without what needs a feature it does not have. Without
+    /// `custom_emoji` the `:name:` reactions go (a `:name:` in the body is left as text).
+    pub fn message(&self, mut m: Message) -> Message {
+        if !self.has(Feature::CustomEmoji) {
+            m.reactions.retain(|r| emoji_token(&r.emoji).is_none());
+        }
+        m
     }
 
     /// Whether the server takes `msg` from this socket: not when it needs a feature the socket does not have.
@@ -386,7 +420,10 @@ mod tests {
             .filter(|t| !v2::SERVER_TYPES.contains(&t.as_str()))
             .collect();
         // Each new message, with the feature it needs. `unsupported` never goes through a socket's adapter.
-        let gated: [(&str, Option<Feature>); 1] = [("unsupported", None)];
+        let gated: [(&str, Option<Feature>); 2] = [
+            ("unsupported", None),
+            ("emoji_changed", Some(Feature::CustomEmoji)),
+        ];
         assert_eq!(
             new_server,
             gated.iter().map(|(t, _)| t.to_string()).collect::<Vec<_>>(),
@@ -404,6 +441,70 @@ mod tests {
             tags(&ServerMsg::decl()).len() > 20,
             "tags parse the declaration"
         );
+    }
+
+    fn message(reactions: &[&str]) -> Message {
+        Message {
+            id: 1,
+            room_id: 1,
+            author_id: "a".repeat(32),
+            body: "count me in :sambruh:".into(),
+            created_at: 1,
+            edited_at: None,
+            updated_at: 1,
+            deleted: false,
+            reply_to: None,
+            reactions: reactions
+                .iter()
+                .map(|e| crate::Reaction {
+                    emoji: e.to_string(),
+                    user_ids: vec!["b".repeat(32)],
+                })
+                .collect(),
+            attachments: vec![],
+            mentions: vec![],
+            pinned: false,
+        }
+    }
+
+    #[test]
+    fn a_socket_without_custom_emoji_gets_no_emoji_messages_and_no_emoji_reactions() {
+        let list = ServerMsg::EmojiChanged { emoji: vec![] };
+        assert_eq!(list.feature(), Some(Feature::CustomEmoji));
+        let m = message(&["👍", ":sambruh:", ":not a name:"]);
+        let plain = message(&["👍", ":not a name:"]);
+        for w in [
+            Wire::negotiate(None, None).unwrap(),
+            Wire::negotiate(Some("3"), Some("polls")).unwrap(),
+            Wire::rest(None),
+            Wire::rest(Some("2")),
+        ] {
+            assert_eq!(w.adapt(list.clone()), None, "{w:?}");
+            let got = w.adapt(ServerMsg::MessageUpdated { message: m.clone() });
+            assert_eq!(
+                got,
+                Some(ServerMsg::MessageUpdated {
+                    message: plain.clone()
+                }),
+                "{w:?}"
+            );
+            // The body is text, and stays.
+            assert_eq!(w.message(m.clone()).body, m.body);
+        }
+        let w3 = Wire::negotiate(Some("3"), Some("custom_emoji")).unwrap();
+        assert_eq!(w3.adapt(list.clone()), Some(list));
+        assert_eq!(w3.message(m.clone()), m);
+        assert_eq!(Wire::rest(Some("3")).message(m.clone()), m);
+    }
+
+    #[test]
+    fn a_rest_request_without_a_protocol_is_protocol_2() {
+        for h in [None, Some(""), Some("x"), Some("2")] {
+            assert_eq!(Wire::rest(h).protocol(), 2, "{h:?}");
+            assert_eq!(Wire::rest(h).features(), Features::NONE);
+        }
+        assert_eq!(Wire::rest(Some(" 3")), Wire::current());
+        assert_eq!(Wire::rest(Some("9")), Wire::current());
     }
 
     #[test]
