@@ -23,6 +23,9 @@
   const shown = $derived(findClips(sounds.list, query));
   const place = (s: Sound) => sounds.list.indexOf(s);
 
+  // A pad played from the keyboard goes down for a moment, as a click does with :active.
+  let down = $state<number | null>(null);
+  let upTimer: ReturnType<typeof setTimeout> | undefined;
   function onkey(e: KeyboardEvent) {
     if (!sounds.keys) return;
     const i = clipKey(e);
@@ -30,7 +33,11 @@
     if (!s) return;
     e.preventDefault();
     playSound(s.id);
+    down = s.id;
+    clearTimeout(upTimer);
+    upTimer = setTimeout(() => (down = null), 120);
   }
+  $effect(() => () => clearTimeout(upTimer));
 
   // Add clip: pick a file, name it (the file's name to start), send it. The server transcodes it and says no with a reason.
   let picker = $state<HTMLInputElement>();
@@ -84,14 +91,19 @@
     {:else if !shown.length}
       <p class="px-3 pb-3 text-fg-2">No clip is called that.</p>
     {:else}
-      <ul class="grid max-h-72 grid-cols-3 gap-1.5 overflow-y-auto px-3 pb-2.5">
+      <ul class="grid max-h-72 grid-cols-3 gap-x-2 gap-y-3 overflow-y-auto px-3 pt-1 pb-3">
         {#each shown as s (s.id)}
           {@const n = place(s)}
           {@const on = sounds.playing === s.id}
           <li>
-            <button type="button" class="clip" class:on onclick={() => playSound(s.id)} title={s.name}>
-              <b>{s.name}</b>
-              <span class="flex justify-between text-xs"><span class="tabular-nums">{clipLength(s.duration_ms)}</span>{#if on}<span>Playing</span>{:else if n < 9 && sounds.keys}<span class="tabular-nums">Alt+{n + 1}</span>{/if}</span>
+            <button type="button" class="clip" class:on class:down={down === s.id} onclick={() => playSound(s.id)} title={s.name}>
+              <span class="flex items-center justify-between text-xs">
+                <span class="tabular-nums">{#if n < 9 && sounds.keys}Alt+{n + 1}{:else}{clipLength(s.duration_ms)}{/if}</span>
+                <i class="led" aria-hidden="true"></i>
+              </span>
+              <b>{s.name}</b>{#if on}<span class="sr-only">, playing</span>{/if}
+              <!-- Fills once over the clip's length, from the server's play message; a new play starts it again. -->
+              {#if on}{#key sounds.playStart}<i class="bar" style:--clip="{sounds.playMs}ms" aria-hidden="true"></i>{/key}{/if}
             </button>
           </li>
         {/each}
@@ -124,12 +136,20 @@
 </Popover>
 
 <style>
-  .clip { display: flex; width: 100%; height: 100%; min-height: 50px; flex-direction: column; justify-content: space-between; gap: 2px; border: 1px solid var(--line-subtle);
-    border-radius: var(--radius); background: var(--bg-element); padding: 6px 9px; text-align: left; color: var(--fg-3);
-    transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out); }
+  /* Pads like the keys of an old radio (3.0 motion, idea 10): a floor under each that a press takes down, an LED lit for the
+     clip's length and a thin bar that fills once. Under reduced motion only the LED and the press position change. */
+  .clip { position: relative; display: flex; width: 100%; height: 100%; min-height: 54px; flex-direction: column; justify-content: space-between; gap: 2px; overflow: hidden;
+    border: 1px solid var(--line); border-radius: 10px; background: linear-gradient(var(--bg-hover), var(--bg-element)); padding: 6px 9px; text-align: left; color: var(--fg-3);
+    box-shadow: 0 5px 0 var(--pad-floor), 0 6px 10px var(--pad-shade), inset 0 1px 0 var(--pad-shine);
+    transition: transform var(--dur-press) var(--ease-out), box-shadow var(--dur-press) var(--ease-out), border-color var(--dur-1) var(--ease-out); }
   .clip b { overflow-wrap: anywhere; font-weight: 500; font-size: 12.5px; line-height: 17px; color: var(--fg); }
-  .clip:hover { background: var(--bg-hover); }
-  .clip.on { border-color: var(--accent-line); background: var(--accent-subtle); }
+  .clip:hover { border-color: var(--line-strong); }
+  .clip:active, .clip.down { transform: translateY(4px); box-shadow: 0 1px 0 var(--pad-floor), 0 2px 4px var(--pad-shade), inset 0 1px 0 var(--pad-shine); }
   .clip.on b { color: var(--accent-fg); }
+  .led { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--led-off); transition: background-color var(--dur-1), box-shadow var(--dur-1); }
+  .on .led { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--accent); transform-origin: left; transform: scaleX(0); animation: fill var(--clip) linear 1 forwards; }
+  @keyframes fill { to { transform: scaleX(1); } }
+  @media (prefers-reduced-motion: reduce) { .bar { display: none; } }
   .add:hover { color: var(--accent-fg); }
 </style>

@@ -88,6 +88,10 @@
   /* Mute and deafen draw their slash over --dur-slash; talking while muted shakes the mic once (--dur-shake). */
   --dur-slash: 180ms; --dur-shake: 320ms;
   --danger-line: #5a2420;
+  /* Soundboard pads (Soundboard.svelte), keys of an old radio: a 5 px floor under each that a press takes down to 1 px
+     (--dur-press), a faint top edge of light, and an LED lit while the clip plays. */
+  --pad-floor: #070605; --pad-shade: rgb(0 0 0 / 0.4); --pad-shine: rgb(255 255 255 / 0.06); --led-off: #3b3732;
+  --dur-press: 70ms;
 }
 
 /* Light scheme (Vesper only; a style that is dark or light by nature sets its own and the scheme choice does not apply).
@@ -114,4 +118,5 @@ html[data-scheme='light'] {
   --on-avatar: #ffffff;
   --syn-kw: #6f4fb8; --syn-str: #3f7a22; --syn-num: #b0346f; --syn-ty: #1f6aae;
   --shadow-float: 0 4px 16px rgb(40 30 20 / 0.16);
+  --pad-floor: #bdb9b2; --pad-shade: rgb(40 30 20 / 0.12); --pad-shine: rgb(255 255 255 / 0.7); --led-off: #d3cfc8;
 }
