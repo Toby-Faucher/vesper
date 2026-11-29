@@ -10,7 +10,7 @@ import { applyServerMsg, emptyState, type AppState } from './state';
 import type { Me } from './gen/Me';
 import type { MessagePage } from './gen/MessagePage';
 import type { Feature } from './gen/Feature';
-import { CLOSE_UNSUPPORTED, wireQuery } from './protocol';
+import { CLOSE_UNSUPPORTED, WIRE_QUERY } from './protocol';
 
 /** The current path, without the query and the fragment. App.svelte renders from it. */
 export const route = $state({ path: location.pathname });
@@ -47,7 +47,7 @@ export function takeInvite(): string {
   return code;
 }
 
-export const wsUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?${wireQuery()}`;
+export const wsUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?${WIRE_QUERY}`;
 
 // Retry n waits a random 50 to 100% of min(30 s, 2 s * 2^n), so tabs do not retry in step after a restart.
 export const backoffMs = (n: number) => Math.min(30000, 2000 * 2 ** n) * (0.5 + Math.random() / 2);

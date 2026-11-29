@@ -1,5 +1,5 @@
 import type { ApiErrorCode } from './gen/ApiErrorCode';
-import { PROTOCOL_HEADER } from './protocol';
+import { PROTOCOL, PROTOCOL_HEADER } from './protocol';
 
 export class ApiFailure extends Error {
   constructor(
@@ -18,7 +18,7 @@ export async function api<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
     signal,
     credentials: 'same-origin',
     // A Blob goes as the raw body (a profile picture); anything else as JSON.
-    headers: body === undefined ? { ...PROTOCOL_HEADER } : { ...PROTOCOL_HEADER, 'content-type': body instanceof Blob ? body.type : 'application/json' },
+    headers: { [PROTOCOL_HEADER]: `${PROTOCOL}`, ...(body !== undefined && { 'content-type': body instanceof Blob ? body.type : 'application/json' }) },
     body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
   });
   if (!r.ok) {
