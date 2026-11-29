@@ -47,6 +47,8 @@ pub struct Side {
     pub fold: HashMap<i64, bool>,
     /// How much of the sidebar is out: 1 shown, 0 hidden.
     slide: Option<Tween>,
+    /// The glow band's strength: 1 in a call, 0 out of one, fading between.
+    glow: Option<Tween>,
     /// The selected fill's glide: from this row top, since then.
     glide: Option<(Pixels, Instant)>,
     /// Row tops of the last frame, by room id, and the list's top.
@@ -80,6 +82,12 @@ impl Side {
     #[cfg(test)]
     pub fn unsettle(&mut self) {
         self.calm_until = Some(Instant::now());
+    }
+
+    /// Where the glow band is heading: 1 in a call, 0 out of one (none before the first frame).
+    #[cfg(test)]
+    pub fn glow_target(&self) -> Option<f32> {
+        self.glow.as_ref().map(Tween::target)
     }
 
     /// How much of the sidebar shows now (0 to 1).
@@ -133,6 +141,20 @@ impl Vesper {
         let width = window.viewport_size().width;
         let target = self.side.slide.as_ref().map_or(1., |t| t.target());
         let t = tokens(cx).clone();
+        // The glow band shows only in a call: it fades in on join and out on leave (none under reduced motion). The
+        // first frame takes the state as it is.
+        let joined = self.model.call.phase == Phase::Joined;
+        let (to, dur) = if joined {
+            (1., t.motion.dur_glow)
+        } else {
+            (0., t.motion.dur_glow_out)
+        };
+        let fade = self.side.glow.get_or_insert_with(|| Tween::new(to));
+        fade.go(to, now, t.motion.or(dur, Duration::ZERO), t.motion.ease_out);
+        let glow = fade.at(now);
+        if fade.running(now) {
+            window.request_animation_frame();
+        }
         // Horizon (3.0): the sidebar and the main pane are inset panels on the canvas, a gutter around and between them.
         // Hidden, the sidebar sits wholly off the left edge and the pane takes its width and gutter.
         let g = f32::from(t.gutter);
@@ -155,7 +177,7 @@ impl Vesper {
                     .w(main_w)
                     .flex()
                     .child(
-                        panel(&t, t.bg_app)
+                        panel(&t, t.bg_app, glow)
                             // A row of one, as the pane was before the panels: a column would size the header's
                             // text before it knew its width, and the room name shrank to nothing.
                             .child(div().flex().flex_1().min_h_0().child(main))
@@ -171,7 +193,9 @@ impl Vesper {
                         .left(px(g + step * (shown - 1.)))
                         .w(t.sidebar_w)
                         .flex()
-                        .child(panel(&t, t.bg_sidebar).child(self.render_sidebar(window, cx))),
+                        .child(
+                            panel(&t, t.bg_sidebar, glow).child(self.render_sidebar(window, cx)),
+                        ),
                 )
             })
     }

@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { HTMLButtonAttributes } from 'svelte/elements';
-  // Primary is the amber fill: at most one per view. The rest of the attributes (aria-*, data-*) pass through.
+  // Primary is the amber fill: at most one per view. Call is the primary for Join voice: the accent as a gradient, a
+  // heavier icon, and a soft glow on hover. The rest of the attributes (aria-*, data-*) pass through.
   // `loading`: a spinner over the hidden label (same width), aria-busy, and clicks do nothing. It stays focusable (not
   // disabled), so keyboard focus is not lost while a send or a save runs. aria-disabled="true" looks disabled and ignores
   // clicks the same way, for a button that must stay focusable (Join voice while offline).
@@ -15,7 +16,7 @@
     onclick,
     ...rest
   }: {
-    variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-ghost';
+    variant?: 'primary' | 'call' | 'secondary' | 'ghost' | 'danger' | 'danger-ghost';
     size?: 'sm' | 'md';
     loading?: boolean;
     el?: HTMLButtonElement | null; // bind:el to anchor a Popover or Menu
@@ -61,6 +62,10 @@
   .sm { height: 28px; padding: 0 8px; }
   .primary { background: var(--accent); color: var(--on-accent); }
   .primary:hover:enabled { background: var(--accent-hover); }
+  /* Both ends pass the accent's text rule (--on-accent on --accent and on --accent-hover), so every point between does. */
+  .call { background: linear-gradient(135deg, var(--accent-hover), var(--accent)); color: var(--on-accent); transition-property: background-color, border-color, color, transform, box-shadow; transition-duration: var(--dur-2); }
+  .call :global(svg) { stroke-width: 2.25; }
+  .call:hover:enabled:not([aria-disabled='true']) { box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent), 0 0 16px 2px color-mix(in oklab, var(--accent) 45%, transparent); }
   .secondary { background: var(--bg-element); border-color: var(--line); color: var(--fg); }
   .secondary:hover:enabled { background: var(--bg-hover); border-color: var(--line-strong); }
   .ghost { color: var(--fg-2); }

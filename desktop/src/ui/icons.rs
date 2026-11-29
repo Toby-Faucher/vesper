@@ -41,9 +41,14 @@ pub fn all() -> &'static [(&'static str, &'static str)] {
 
 /// The SVG file of one icon, as `c/Icon.svelte` draws it (24 px box, stroke 1.5, round caps and joins).
 pub fn svg_of(name: &str) -> Option<String> {
+    svg_stroked(name, "1.5")
+}
+
+/// [`svg_of`] at another stroke width (the Join voice icon is 2.25, as `.call` in `Button.svelte`).
+fn svg_stroked(name: &str, width: &str) -> Option<String> {
     let d = all().iter().find(|i| i.0 == name)?.1;
     Some(format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="{d}"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round"><path d="{d}"/></svg>"##
     ))
 }
 
@@ -62,7 +67,11 @@ impl AssetSource for Assets {
             return Ok(Some(Cow::Borrowed(SPINNER.as_bytes())));
         }
         let name = file.strip_suffix(".svg").unwrap_or(file);
-        Ok(svg_of(name).map(|s| Cow::Owned(s.into_bytes())))
+        let svg = match name.strip_suffix(".bold") {
+            Some(name) => svg_stroked(name, "2.25"),
+            None => svg_of(name),
+        };
+        Ok(svg.map(|s| Cow::Owned(s.into_bytes())))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
@@ -83,6 +92,15 @@ pub fn icon(name: &'static str) -> Svg {
     debug_assert!(all().iter().any(|i| i.0 == name), "no icon {name}");
     svg()
         .path(format!("vesper/{name}.svg"))
+        .size(px(16.))
+        .flex_none()
+}
+
+/// [`icon`] with a heavier stroke (2.25), for the Join voice button.
+pub fn icon_bold(name: &'static str) -> Svg {
+    debug_assert!(all().iter().any(|i| i.0 == name), "no icon {name}");
+    svg()
+        .path(format!("vesper/{name}.bold.svg"))
         .size(px(16.))
         .flex_none()
 }
@@ -123,6 +141,12 @@ mod tests {
                 .contains(r#"<path d="M12 2a3"#)
         );
         assert!(Assets.load("vesper/nope.svg").unwrap().is_none());
+        let bold = Assets.load("vesper/headphones.bold.svg").unwrap().unwrap();
+        assert!(
+            std::str::from_utf8(&bold)
+                .unwrap()
+                .contains(r#"stroke-width="2.25""#)
+        );
         assert!(Assets.load("vesper/spinner.svg").unwrap().is_some());
         assert_eq!(
             Assets.list("vesper").unwrap().len(),

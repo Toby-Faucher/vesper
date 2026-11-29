@@ -25,7 +25,8 @@
   import TextInput from '../../lib/ui/c/TextInput.svelte';
 
   const variants = [
-    ['primary', 'Join voice'],
+    ['call', 'Join voice'],
+    ['primary', 'Save'],
     ['secondary', 'Copy link'],
     ['ghost', 'Skip for now'],
     ['danger', 'Leave'],

@@ -1,6 +1,9 @@
 /* Design tokens. This base block is the Vesper look, dark; the light scheme is html[data-scheme='light'] at the end of this
    file (src/lib/ui/scheme.ts).
    Raw steps are hex so src/lib/ui/tokens.test.ts can check contrast; components use only the roles. */
+/* --glow-on: the glow band's strength, 0 out of a call and 1 in one. Registered so a change transitions. */
+@property --glow-on { syntax: '<number>'; inherits: true; initial-value: 0; }
+:root[data-call] { --glow-on: 1; transition-duration: var(--dur-glow); }
 :root {
   color-scheme: dark;
   /* warm grey, the 3.0 Horizon steps (docs/design/3.0-refresh-mockups.html). 0 is the canvas the panels sit on; the
@@ -31,8 +34,13 @@
   /* the band as a background, mixed in Oklab: the tail under, the edge over it. A component sets it on a
      pointer-events: none layer --glow-h tall at the foot of a panel. */
   --glow-band:
-    linear-gradient(to top in oklab, rgb(var(--glow-rgb) / calc((var(--glow-peak) - var(--glow-tail)) / (1 - var(--glow-tail)))), transparent var(--glow-edge)),
-    linear-gradient(to top in oklab, rgb(var(--glow-rgb) / var(--glow-tail)), transparent);
+    linear-gradient(to top in oklab, rgb(var(--glow-rgb) / calc(var(--glow-on) * (var(--glow-peak) - var(--glow-tail)) / (1 - var(--glow-tail)))), transparent var(--glow-edge)),
+    linear-gradient(to top in oklab, rgb(var(--glow-rgb) / calc(var(--glow-on) * var(--glow-tail))), transparent);
+  /* The band shows only in a call: Shell.svelte sets data-call on <html> while voice is joined, and --glow-on (a
+     registered number, so it can transition) fades it in over --dur-glow and out over --dur-glow-out. Under reduced
+     motion app.css zeroes every transition, so it switches at once. */
+  --glow-on: 0;
+  transition: --glow-on var(--dur-glow-out) var(--ease-out);
   /* text selection, everywhere (page, inputs, the composer): the accent at 30% over whatever is under it, so it follows
      a custom accent and both schemes. docs/ui-design.md has the value for the desktop app. */
   --selection: color-mix(in srgb, var(--accent) 30%, transparent);
@@ -64,6 +72,8 @@
   /* exits are shorter and ease in; --dur-calm is every preset under reduced motion; --ease-pop overshoots a little;
      --dur-reveal is the theme switch, a whole window and rare */
   --dur-out: 120ms; --dur-calm: 80ms; --dur-reveal: 400ms;
+  /* the glow band fading in on joining a call and out on leaving (theme.rs Motion::dur_glow, dur_glow_out) */
+  --dur-glow: 600ms; --dur-glow-out: 400ms;
   --ease-in: cubic-bezier(0.4, 0, 1, 1); --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
