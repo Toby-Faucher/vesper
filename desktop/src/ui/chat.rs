@@ -186,7 +186,7 @@ impl Tl {
     }
 }
 
-/// The composer picker's common emoji after Ours (`EmojiPicker.svelte` SETS): enough for a group chat without a full
+/// The composer picker's common emoji after Ours (the web has more, with search words, in `web/src/lib/emoji-sets.ts`): enough for a group chat without a full
 /// emoji table.
 const EMOJI_SETS: [(&str, &str); 4] = [
     (

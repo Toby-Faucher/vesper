@@ -17,6 +17,10 @@ static EMOJI: LazyLock<Regex> = LazyLock::new(|| {
     .expect("emoji pattern")
 });
 
+/// A pictograph that is an emoji by default (✋ ☕ ⚡ ⭐), with no FE0F needed.
+static PRESENTATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\p{Emoji_Presentation}$").expect("presentation pattern"));
+
 /// Twemoji's file name for an emoji: its code points in hex, joined by `-`; without a ZWJ the FE0F selectors go.
 pub fn file_name(e: &str) -> String {
     let zwj = e.contains('\u{200d}');
@@ -39,12 +43,14 @@ pub fn split(text: &str) -> Vec<Piece<'_>> {
     let mut out = vec![];
     let mut at = 0;
     for m in EMOJI.find_iter(text) {
-        // A bare pictograph in the old symbol range (©, ®, ‼ to ㊙) needs FE0F to be an emoji.
+        // A bare pictograph in the old symbol range (©, ®, ‼ to ㊙) needs FE0F to be an emoji, unless it is one by
+        // default (✋ ☕ ⚡ ⭐).
         let s = m.as_str();
         let mut cs = s.chars();
         if let (Some(c), None) = (cs.next(), cs.next())
             && ('\u{a9}'..='\u{3299}').contains(&c)
             && (c == '\u{a9}' || c == '\u{ae}' || c >= '\u{203c}')
+            && !PRESENTATION.is_match(s)
         {
             continue;
         }
@@ -114,6 +120,12 @@ mod tests {
         // © and ® without FE0F are text.
         assert_eq!(split("© 2026 ®"), [Text("© 2026 ®")]);
         assert_eq!(split("©️"), [Emoji("©️")]);
+        // Emoji by default in that range need no FE0F; ↔ and ✔ do.
+        assert_eq!(
+            split("✋☕⚡⭐"),
+            [Emoji("✋"), Emoji("☕"), Emoji("⚡"), Emoji("⭐")]
+        );
+        assert_eq!(split("↔ ✔"), [Text("↔ ✔")]);
         assert_eq!(split(""), []);
         assert!(is_emoji("👍🏽") && !is_emoji("👍 ") && !is_emoji("a"));
     }

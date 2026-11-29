@@ -26,7 +26,7 @@
   import { isGenericPaste, pastedName } from '../lib/ui/attachments';
   import { tray } from '../lib/ui/tray.svelte';
   import UploadTray from './UploadTray.svelte';
-  import EmojiPicker from './EmojiPicker.svelte';
+  import EmojiPicker, { PICKER_POPOVER_WIDTH, preloadPicker } from './EmojiPicker.svelte';
   import NewPoll from './NewPoll.svelte';
 
   let { roomId, replyTo = $bindable(null) }: { roomId: number; replyTo?: Message | null } = $props();
@@ -325,7 +325,7 @@
         <span class="count" class:over={over > 0}>{count}/{MAX}</span>
       {/if}
       {#if polls}<IconButton icon={I.poll} label="New poll" onclick={() => (poll = { mounted: true, open: true })} />{/if}
-      <IconButton icon={I.smile} label="Emoji" bind:el={emojiEl} onclick={() => (emojiPop = { mounted: true, open: !emojiPop.open })} />
+      <IconButton icon={I.smile} label="Emoji" bind:el={emojiEl} onpointerenter={preloadPicker} onfocus={preloadPicker} onclick={() => (emojiPop = { mounted: true, open: !emojiPop.open })} />
       <IconButton icon={I.help} label="Formatting help" bind:el={helpEl} onclick={() => (help = { mounted: true, open: !help.open })} />
       <button type="submit" class="send" aria-label="Send" aria-disabled={!canSend} aria-busy={sending || undefined} data-tip={busy ? UI_MESSAGES.waitUploads : 'Send'} data-tip-up>
         <Icon d={I.send} />
@@ -356,7 +356,7 @@
 </div>
 
 {#if emojiPop.mounted}
-  <Popover anchor={emojiEl} open={emojiPop.open} side="top" label="Emoji" onclose={() => (emojiPop.open = false)}
+  <Popover anchor={emojiEl} open={emojiPop.open} side="top" label="Emoji" width={PICKER_POPOVER_WIDTH} onclose={() => (emojiPop.open = false)}
     onopen={(p) => p.querySelector<HTMLElement>('input')?.focus()}>
     <EmojiPicker onpick={(t) => { emojiPop.open = false; void insert(t); }} />
   </Popover>

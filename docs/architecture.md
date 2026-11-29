@@ -578,9 +578,12 @@ new URL. It is served with the uploads' headers: the sniffed type, `nosniff`, `d
 `Cross-Origin-Resource-Policy: same-origin`. Tests: `tests/avatars.rs`, `avatars.rs` `avatar_mime_rules`.
 
 On the web (`lib/emoji.svelte.ts`, `lib/emoji-edit.ts`, in the chat chunk) the list loads after a `hello` that has the feature and follows
-`emoji_changed` (the session keeps only the last list, so the first load carries none of this). The composer's emoji button opens `EmojiPicker.svelte`: Ours first, then four small sets of common emoji, a
-search by name, and Add emoji in the foot (`AddEmoji.svelte`, which scales the picture to fit 128 px). The reaction picker lists the
-group's emoji under the three quick ones. Admin > Emoji (moderators and the owner) lists them with who added each, and deletes.
+`emoji_changed` (the session keeps only the last list, so the first load carries none of this). The composer's emoji button and a message's Add reaction both open `EmojiPicker.svelte`: Ours first, then Recent
+(the last 24 picks on this device, `lib/emoji-recent.ts`; six quick ones before any) and six tabs of common emoji with search
+words (`lib/emoji-sets.ts`, about 480, in the chat chunk). The search matches names and words across tabs, and a single symbol typed
+there can be used as is. Add emoji is in the foot (`AddEmoji.svelte`, which scales the picture to fit 128 px). Hovering or focusing
+either button starts fetching the pictures the picker opens on (`preloadPicker`); the other tabs follow at idle once it is open.
+The desktop reaction picker still lists the group's emoji under the three quick ones. Admin > Emoji (moderators and the owner) lists them with who added each, and deletes.
 
 Custom emoji (`api_emoji.rs`, store `emoji.rs`, migration `0016_custom_emoji.sql`, feature `custom_emoji`): the same checks as a
 profile picture, plus at most 128 px a side and no animation (a png `acTL` chunk, the webp animation flag, or an `ANIM` or `ANMF`

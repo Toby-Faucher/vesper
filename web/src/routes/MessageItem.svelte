@@ -13,12 +13,13 @@
   import Attachments from './Attachments.svelte';
   import Markdown from './Markdown.svelte';
   import { parse } from '../lib/markdown';
-  import { emoji, emojiToken, emojiUrl, findEmoji } from '../lib/emoji.svelte';
+  import { emojiToken, emojiUrl, findEmoji } from '../lib/emoji.svelte';
   import { isEmoji } from '../lib/twemoji';
   import Emoji from '../lib/ui/c/Emoji.svelte';
   import { chat, edit, pin, react, remove } from '../lib/chat.svelte';
   import { vote } from '../lib/polls';
   import PollCard from './PollCard.svelte';
+  import EmojiPicker, { PICKER_POPOVER_WIDTH, preloadPicker } from './EmojiPicker.svelte';
   import type { Message } from '../lib/gen/Message';
   import * as I from '../lib/ui/icons';
   import { namesOnly } from '../lib/ui/attachments';
@@ -63,7 +64,6 @@
     onview: (id: string) => void;
   } = $props();
 
-  const EMOJIS = ['👍', '😂', '❤️'];
   const author = $derived(user(m.author_id));
   const mine = $derived(m.author_id === myId);
   const mentioned = $derived(!m.deleted && m.mentions.includes(myId));
@@ -89,7 +89,6 @@
   let menu = $state({ mounted: false, open: false });
   let picker = $state({ mounted: false, open: false });
   let confirm = $state({ mounted: false, open: false });
-  let symbol = $state('');
 
   const toggle = (e: string, on: boolean) => act(() => react(m.id, e, on));
   const has = (e: string) => m.reactions.find((r) => r.emoji === e)?.user_ids.includes(myId) ?? false;
@@ -132,13 +131,6 @@
   function pick(e: string) {
     picker.open = false;
     void toggle(e, !has(e));
-  }
-  function pickTyped(e: SubmitEvent) {
-    e.preventDefault();
-    const s = symbol.trim();
-    if (!s) return;
-    symbol = '';
-    pick([...new Intl.Segmenter().segment(s)][0].segment); // one symbol, as typed
   }
   const copy = (text: string) => copyText(text).then((ok) => ok || onsay(UI_MESSAGES.copyFailed));
 
@@ -240,7 +232,7 @@
     <span id="m{m.id}-by" hidden>{author.display_name}, {hm(m.created_at)}</span>
     <div class="tools" role="toolbar" aria-label="Message actions" bind:this={toolsEl}
       onfocusin={(e) => { const i = tbs().indexOf(e.target as HTMLButtonElement); if (i >= 0) tool = i; }}>
-      <button type="button" class="tb" aria-label="Add reaction" aria-describedby="m{m.id}-by" tabindex={tool === 0 ? 0 : -1} bind:this={reactEl} onclick={() => (picker = { mounted: true, open: !picker.open })}><Icon d={I.smile} /></button>
+      <button type="button" class="tb" aria-label="Add reaction" aria-describedby="m{m.id}-by" tabindex={tool === 0 ? 0 : -1} bind:this={reactEl} onpointerenter={preloadPicker} onfocus={preloadPicker} onclick={() => (picker = { mounted: true, open: !picker.open })}><Icon d={I.smile} /></button>
       <button type="button" class="tb" aria-label="Reply" aria-describedby="m{m.id}-by" tabindex={tool === 1 ? 0 : -1} onclick={() => onreply(m)}><Icon d={I.reply} /></button>
       <button type="button" class="tb" aria-label={m.pinned ? 'Unpin' : 'Pin'} aria-describedby="m{m.id}-by" tabindex={tool === 2 ? 0 : -1} onclick={() => act(() => pin(m.id, !m.pinned), UI_MESSAGES.pinsFull)}><Icon d={I.pin} /></button>
       <button type="button" class="tb" aria-label="More" aria-describedby="m{m.id}-by" tabindex={tool === 3 ? 0 : -1} aria-haspopup="menu" bind:this={moreEl} onclick={() => (menu = { mounted: true, open: !menu.open })}><Icon d={I.more} /></button>
@@ -258,26 +250,9 @@
 {/if}
 
 {#if picker.mounted}
-  <Popover anchor={reactEl} open={picker.open} onclose={() => (picker.open = false)} label="Add reaction"
-    onopen={(el) => el.querySelector<HTMLElement>('button')?.focus()}>
-    <div class="flex items-center gap-1">
-      {#each EMOJIS as e (e)}
-        <button type="button" class="pick" aria-label="React {e}" aria-pressed={has(e)} onclick={() => pick(e)}><Emoji ch={e} class="pemo" /></button>
-      {/each}
-    </div>
-    {#if emoji.list.length}
-      <!-- The group's own emoji, by name. -->
-      <div class="ours" role="group" aria-label="Ours">
-        {#each emoji.list as e (e.name)}
-          <button type="button" class="pick" aria-label="React :{e.name}:" title=":{e.name}:" aria-pressed={has(`:${e.name}:`)}
-            onclick={() => pick(`:${e.name}:`)}><img class="cemo" src={emojiUrl(e)} alt="" draggable="false" /></button>
-        {/each}
-      </div>
-    {/if}
-    <form class="mt-1 flex gap-1" onsubmit={pickTyped}>
-      <input class="control h-8 min-w-0 flex-1 px-2" aria-label="Any symbol" placeholder="Any symbol" maxlength="16" bind:value={symbol} />
-      <Button size="sm" type="submit">Add</Button>
-    </form>
+  <Popover anchor={reactEl} open={picker.open} onclose={() => (picker.open = false)} label="Add reaction" width={PICKER_POPOVER_WIDTH}
+    onopen={(el) => el.querySelector<HTMLElement>('input')?.focus()}>
+    <EmojiPicker verb="React" pressed={has} onpick={pick} />
   </Popover>
 {/if}
 
@@ -311,16 +286,18 @@
   .msg:focus-visible { outline-offset: -2px; } /* inside the list, which clips the sides */
   /* A mention of me: a 2 px amber bar and a faint amber wash. */
   .msg.mentioned { background: color-mix(in oklab, var(--accent-subtle) 55%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
-  .msg:hover, .msg:focus-within, .msg.editing { background: var(--bg-hover); transition-duration: var(--dur-2); }
+  /* Keyboard focus only: a mouse click leaves focus on the button it pressed, and :focus-within kept the row lit, its
+     toolbar up, after the pointer had left. */
+  .msg:hover, .msg:is(:focus-visible, :has(:focus-visible)), .msg.editing { background: var(--bg-hover); transition-duration: var(--dur-2); }
   .msg.editing { scroll-margin-bottom: 16px; } /* the list's bottom padding: an edit of the last row ends at the bottom */
-  .msg.mentioned:hover, .msg.mentioned:focus-within { background: var(--accent-subtle); }
+  .msg.mentioned:hover, .msg.mentioned:is(:focus-visible, :has(:focus-visible)) { background: var(--accent-subtle); }
   .quote, .content { grid-column: 2; }
   .gutter { grid-column: 1; }
   .face { display: flex; cursor: pointer; }
   .quote + .gutter { grid-row: 2; }
   /* Tertiary text: --fg-3 on the app background, --fg-2 once the row has a hover, selected or amber background. */
   .quiet { color: var(--fg-3); transition: color var(--dur-3) var(--ease-out); }
-  .msg:hover .quiet, .msg:focus-within .quiet, .msg.mentioned .quiet, .msg.editing .quiet { color: var(--fg-2); }
+  .msg:hover .quiet, .msg:is(:focus-visible, :has(:focus-visible)) .quiet, .msg.mentioned .quiet, .msg.editing .quiet { color: var(--fg-2); }
   .quote {
     display: flex;
     min-width: 0;
@@ -346,8 +323,8 @@
     opacity: 0;
     transition: opacity var(--dur-3) var(--ease-out);
   }
-  .msg:hover :is(.gtime, .tools, .quiet), .msg:focus-within :is(.gtime, .tools, .quiet) { transition-duration: var(--dur-2); }
-  .msg:hover .gtime, .msg:focus-within .gtime { opacity: 1; }
+  .msg:hover :is(.gtime, .tools, .quiet), .msg:is(:focus-visible, :has(:focus-visible)) :is(.gtime, .tools, .quiet) { transition-duration: var(--dur-2); }
+  .msg:hover .gtime, .msg:is(:focus-visible, :has(:focus-visible)) .gtime { opacity: 1; }
   .clamp {
     max-height: calc(20 * var(--lh-chat)); /* 20 lines */
     overflow: hidden;
@@ -389,7 +366,7 @@
     transition: opacity var(--dur-3) var(--ease-out);
   }
   .msg.head .tools { top: 4px; }
-  .msg:hover .tools, .msg:focus-within .tools, .tools:has(:global([aria-expanded='true'])) { opacity: 1; }
+  .msg:hover .tools, .msg:is(:focus-visible, :has(:focus-visible)) .tools, .tools:has(:global([aria-expanded='true'])) { opacity: 1; }
   .tb {
     display: inline-flex;
     width: 24px;
@@ -402,12 +379,7 @@
   .tb:hover { background: var(--bg-hover); color: var(--fg); }
   .tb:focus-visible { outline-offset: -2px; }
   .tb:global([aria-expanded='true']) { background: var(--bg-selected); color: var(--fg); }
-  .pick { width: 32px; height: 32px; border-radius: var(--radius); font-size: 16px; }
-  .pick:hover, .pick[aria-pressed='true'] { background: var(--bg-hover); }
-  .pick { display: inline-flex; align-items: center; justify-content: center; }
   .cemo, .pill :global(.cemo) { width: 16px; height: 16px; object-fit: contain; }
-  .pick .cemo, .pick :global(.pemo) { width: 22px; height: 22px; }
-  .ours { display: grid; grid-template-columns: repeat(6, 32px); gap: 4px; max-height: 144px; margin-top: 4px; padding-top: 4px; overflow-y: auto; border-top: 1px solid var(--line-subtle); }
   @media (prefers-reduced-motion: reduce) {
     .msg, .tools, .gtime, .quiet { transition: none; }
   }
