@@ -294,7 +294,12 @@ mod tests {
             Wire::negotiate(Some("1"), None),
             Err(Refusal::TooOld(TooOld { asked: Some(1) }))
         );
-        assert!(Wire::negotiate(Some(&MIN_PROTOCOL.to_string()), None).is_ok());
+        assert_eq!(
+            Wire::negotiate(Some(&MIN_PROTOCOL.to_string()), None)
+                .unwrap()
+                .protocol(),
+            MIN_PROTOCOL
+        );
     }
 
     #[test]
@@ -317,7 +322,8 @@ mod tests {
     #[test]
     fn a_too_old_client_that_did_not_say_gets_a_hello_it_cannot_read() {
         let f = TooOld { asked: None }.frame(build());
-        assert!(serde_json::from_str::<ServerMsg>(&f).is_err());
+        let e = serde_json::from_str::<ServerMsg>(&f).unwrap_err();
+        assert!(e.to_string().contains("missing field `me`"), "{e}");
         let v: serde_json::Value = serde_json::from_str(&f).unwrap();
         assert_eq!(v["type"], "hello");
         assert_eq!(v["unsupported"]["min_protocol"], MIN_PROTOCOL);
