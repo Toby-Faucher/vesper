@@ -39,7 +39,18 @@ async fn connect(
     origin: Option<&str>,
     small_buffer: bool,
 ) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
-    let mut req = format!("ws://{addr}/ws").into_client_request().unwrap();
+    connect_to(addr, "/ws", cookie, origin, small_buffer).await
+}
+
+/// [`connect`] to `path`, which may carry the protocol query (`/ws?protocol=3`).
+async fn connect_to(
+    addr: SocketAddr,
+    path: &str,
+    cookie: Option<&str>,
+    origin: Option<&str>,
+    small_buffer: bool,
+) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
+    let mut req = format!("ws://{addr}{path}").into_client_request().unwrap();
     if let Some(c) = cookie {
         req.headers_mut().insert("cookie", c.parse().unwrap());
     }
@@ -74,6 +85,8 @@ struct Conn {
     thaw: Option<oneshot::Sender<()>>,
     /// The code of the server's close frame, once one arrived.
     close_code: Arc<Mutex<Option<u16>>>,
+    /// The `type` of every text frame the server sent, offers too, in order.
+    types: Arc<Mutex<Vec<String>>>,
     hello: ServerMsg,
     /// The call number from the last `Joined`, for `Resume`.
     session: u64,
@@ -97,17 +110,36 @@ impl Conn {
         small_buffer: bool,
         client: Arc<FakeClient>,
     ) -> Conn {
-        let ws = connect(server.addr, Some(&s.cookie), Some(ORIGIN), small_buffer)
-            .await
-            .expect("websocket connects");
+        Conn::open_at(server, s, "/ws", small_buffer, client).await
+    }
+
+    /// A socket opened at `path`, which may say the protocol (`/ws?protocol=3&features=polls`).
+    async fn open_at(
+        server: &TestServer,
+        s: &Session,
+        path: &str,
+        small_buffer: bool,
+        client: Arc<FakeClient>,
+    ) -> Conn {
+        let ws = connect_to(
+            server.addr,
+            path,
+            Some(&s.cookie),
+            Some(ORIGIN),
+            small_buffer,
+        )
+        .await
+        .expect("websocket connects");
         let (out, mut out_rx) = mpsc::unbounded_channel::<Message>();
         let (msgs_tx, mut msgs) = mpsc::unbounded_channel();
         let (freeze, mut frozen) = oneshot::channel::<()>();
         let (thaw, mut thawed) = oneshot::channel::<()>();
         let close_code = Arc::new(Mutex::new(None));
+        let types = Arc::new(Mutex::new(Vec::new()));
         let task = {
             let client = client.clone();
             let close_code = close_code.clone();
+            let types = types.clone();
             tokio::spawn(async move {
                 let (mut sink, mut stream) = ws.split();
                 let mut was_frozen = false;
@@ -133,6 +165,8 @@ impl Conn {
                                 Some(Err(_)) | None => return,
                                 Some(Ok(_)) => continue,
                             };
+                            let v: Value = serde_json::from_str(&text).expect("JSON");
+                            types.lock().unwrap().push(v["type"].as_str().unwrap_or("").to_string());
                             let msg: ServerMsg = serde_json::from_str(&text).expect("valid ServerMsg");
                             match &msg {
                                 ServerMsg::Offer { sdp } => {
@@ -169,6 +203,7 @@ impl Conn {
             freeze: Some(freeze),
             thaw: Some(thaw),
             close_code,
+            types,
             hello,
             session: 0,
         }
@@ -3002,4 +3037,227 @@ async fn restart_ice_needs_a_call() {
     let mut a = Conn::open(&server, &alice).await;
     a.send(&ClientMsg::RestartIce);
     a.expect_error(ErrorCode::BadMessage).await;
+}
+
+// The protocol contract (ADR 0017): a desktop app from before 3.0 opens `/ws` with no protocol and must keep working.
+
+const V3_PATH: &str = "/ws?protocol=3&features=custom_emoji,polls,soundboard";
+
+fn hello_wire(c: &Conn) -> (u16, Vec<vesper_protocol::Feature>) {
+    let ServerMsg::Hello {
+        protocol, features, ..
+    } = &c.hello
+    else {
+        unreachable!()
+    };
+    (*protocol, features.clone())
+}
+
+/// A message to `room` over REST, as both apps send one.
+async fn say(server: &TestServer, room: i64, body: &str, s: &Session) {
+    let (status, _, v) = server
+        .call(post(
+            &format!("/api/rooms/{room}/messages"),
+            json!({ "body": body, "reply_to": null, "attachments": [] }),
+            s,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+}
+
+fn says(body: &'static str) -> impl Fn(&ServerMsg) -> bool {
+    move |m| matches!(m, ServerMsg::MessageNew { message } if message.body == body)
+}
+
+/// Audio packets `tx` sent from `from` on that `rx` received.
+fn heard(rx: &FakeClient, tx: &FakeClient, from: usize) -> usize {
+    let sent = tx.sent();
+    let sent = &sent[from.min(sent.len())..];
+    rx.received().iter().filter(|p| sent.contains(p)).count()
+}
+
+#[tokio::test]
+async fn a_protocol_2_app_makes_a_full_call_with_a_protocol_3_app() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    // Alice is a 2.x desktop app: no protocol in the URL. She shares her screen, so her client sends video.
+    let a_client = Arc::new(FakeClient::with_video().expect("fake client"));
+    let a = Conn::open_at(&server, &alice, "/ws", false, a_client).await;
+    let b = Conn::open_at(
+        &server,
+        &bob,
+        V3_PATH,
+        false,
+        // VP8 on, so the SFU can offer bob alice's screen.
+        Arc::new(FakeClient::with_video().expect("fake client")),
+    )
+    .await;
+    assert_eq!(hello_wire(&a), (2, vec![]));
+    assert_eq!(hello_wire(&b), (3, vesper_protocol::Feature::ALL.to_vec()));
+
+    // Join, and voice both ways.
+    let (mut a, a_id, _) = a.join_as(room).await;
+    let (mut b, b_id, _) = b.join_as(room).await;
+    wait_until("media up", || {
+        a.client.is_connected()
+            && b.client.is_connected()
+            && a.client.remote_tracks() >= 1
+            && b.client.remote_tracks() >= 1
+    })
+    .await;
+    let (a_from, b_from) = (a.client.sent().len(), b.client.sent().len());
+    a.client.send_audio(100);
+    b.client.send_audio(100);
+    wait_until("bob hears alice", || {
+        heard(&b.client, &a.client, a_from) >= 20
+    })
+    .await;
+    wait_until("alice hears bob", || {
+        heard(&a.client, &b.client, b_from) >= 20
+    })
+    .await;
+    a.mute(true);
+    b.until(
+        "alice's mute",
+        |m| matches!(m, ServerMsg::PeerState { user_id, muted: true, .. } if *user_id == a_id),
+    )
+    .await;
+    b.mute(true);
+    a.until(
+        "bob's mute",
+        |m| matches!(m, ServerMsg::PeerState { user_id, muted: true, .. } if *user_id == b_id),
+    )
+    .await;
+
+    // Chat both ways.
+    say(&server, room, "from the old app", &alice).await;
+    b.until("alice's message", says("from the old app")).await;
+    say(&server, room, "from the new app", &bob).await;
+    a.until("bob's message", says("from the new app")).await;
+
+    // Alice shares, Bob watches and gets her video.
+    share_start(&a, 30, 2000);
+    b.until("alice's share", is_share).await;
+    b.send(&ClientMsg::Watch {
+        user_id: a_id.clone(),
+        on: true,
+    });
+    // The count after the start may come first and say 0.
+    a.until("one watcher", |m| {
+        matches!(m, ServerMsg::Watchers { count: 1 })
+    })
+    .await;
+    a.client.send_video(300, 1000);
+    wait_until("bob gets alice's screen", || {
+        !b.client.received_video().is_empty()
+    })
+    .await;
+
+    b.send(&ClientMsg::Leave);
+    a.until(
+        "bob leaves",
+        |m| matches!(m, ServerMsg::PeerLeft { user_id } if *user_id == b_id),
+    )
+    .await;
+
+    // Everything alice got is a message a 2.x app knows.
+    let types = a.types.lock().unwrap().clone();
+    let unknown: Vec<_> = types
+        .iter()
+        .filter(|t| !vesper_protocol::compat::v2::SERVER_TYPES.contains(&t.as_str()))
+        .collect();
+    assert!(unknown.is_empty(), "{unknown:?} in {types:?}");
+    for t in [
+        "hello",
+        "joined",
+        "offer",
+        "peer_state",
+        "message_new",
+        "peer_left",
+        "watchers",
+    ] {
+        assert!(types.iter().any(|x| x == t), "{t} in {types:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_newer_app_gets_the_servers_protocol_and_only_the_features_it_has() {
+    let server = TestServer::new().await;
+    let alice = server.account("alice", Role::Member).await;
+    let c = Conn::open_at(
+        &server,
+        &alice,
+        "/ws?protocol=9&features=polls,threads",
+        false,
+        Arc::new(FakeClient::new().expect("fake client")),
+    )
+    .await;
+    assert_eq!(
+        hello_wire(&c),
+        (
+            vesper_protocol::PROTOCOL,
+            vec![vesper_protocol::Feature::Polls]
+        )
+    );
+    let ServerMsg::Hello { me, .. } = &c.hello else {
+        unreachable!()
+    };
+    assert_eq!(
+        (me.server.protocol, me.server.min_protocol),
+        (vesper_protocol::PROTOCOL, vesper_protocol::MIN_PROTOCOL)
+    );
+}
+
+#[tokio::test]
+async fn an_app_older_than_n_minus_1_is_told_and_closed() {
+    let server = TestServer::new().await;
+    let alice = server.account("alice", Role::Member).await;
+    let mut ws = connect_to(
+        server.addr,
+        "/ws?protocol=1",
+        Some(&alice.cookie),
+        Some(ORIGIN),
+        false,
+    )
+    .await
+    .expect("upgrades");
+    let Some(Ok(Message::Text(t))) = tokio::time::timeout(WAIT, ws.next()).await.unwrap() else {
+        panic!("a text frame first")
+    };
+    let m: ServerMsg = serde_json::from_str(&t).unwrap();
+    let ServerMsg::Unsupported {
+        protocol,
+        min_protocol,
+        server: build,
+    } = m
+    else {
+        panic!("{m:?}")
+    };
+    assert_eq!((protocol, min_protocol), (1, vesper_protocol::MIN_PROTOCOL));
+    assert_eq!(build.version, env!("CARGO_PKG_VERSION"));
+    let Some(Ok(Message::Close(Some(f)))) = tokio::time::timeout(WAIT, ws.next()).await.unwrap()
+    else {
+        panic!("then a close")
+    };
+    assert_eq!(u16::from(f.code), vesper_protocol::CLOSE_UNSUPPORTED);
+}
+
+#[tokio::test]
+async fn a_protocol_that_is_not_a_number_is_400_and_needs_a_session_first() {
+    let server = TestServer::new().await;
+    let alice = server.account("alice", Role::Member).await;
+    let r = connect_to(
+        server.addr,
+        "/ws?protocol=three",
+        Some(&alice.cookie),
+        Some(ORIGIN),
+        false,
+    )
+    .await;
+    assert_eq!(http_status(r), 400);
+    // Without a session the protocol is never looked at.
+    let r = connect_to(server.addr, "/ws?protocol=1", None, Some(ORIGIN), false).await;
+    assert_eq!(http_status(r), 401);
 }

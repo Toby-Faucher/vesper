@@ -5,15 +5,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
+use vesper_protocol::compat::{Refusal, TooOld, Wire};
 use vesper_protocol::{
-    CLOSE_SESSION_ENDED, CLOSE_STALLED, ClientMsg, ErrorCode, MAX_MSG_BYTES, Me, ServerMsg,
-    ShareInfo, UserInfo,
+    CLOSE_SESSION_ENDED, CLOSE_STALLED, CLOSE_UNSUPPORTED, ClientMsg, ErrorCode, MAX_MSG_BYTES, Me,
+    ServerMsg, ShareInfo, UserInfo,
 };
 use vesper_store::{StoreError, now_ms};
 
@@ -21,7 +22,7 @@ use crate::AppState;
 use crate::api_accounts::ApiError;
 use crate::api_rooms::{listed, visible_room};
 use crate::auth::{cookie_token, hash_token};
-use crate::hub::{CLOSE_TOO_SLOW, Inbox, Outbox, outbox};
+use crate::hub::{CLOSE_TOO_SLOW, Inbox, Outbox, outbox_for};
 use crate::limits::{Bucket, Kind};
 use crate::voice::JoinResult;
 
@@ -97,14 +98,20 @@ pub enum Refused {
     Full,
     /// The store failed while checking the session.
     Error,
+    /// 400: `protocol` is not a number.
+    BadProtocol,
+    /// Upgraded, then closed with 4005: the client's protocol is older than `MIN_PROTOCOL`.
+    TooOld,
 }
 
 impl Refused {
-    pub const ALL: [Refused; 4] = [
+    pub const ALL: [Refused; 6] = [
         Refused::Origin,
         Refused::Auth,
         Refused::Full,
         Refused::Error,
+        Refused::BadProtocol,
+        Refused::TooOld,
     ];
 
     pub fn label(self) -> &'static str {
@@ -113,8 +120,17 @@ impl Refused {
             Refused::Auth => "auth",
             Refused::Full => "full",
             Refused::Error => "error",
+            Refused::BadProtocol => "bad_protocol",
+            Refused::TooOld => "too_old",
         }
     }
+}
+
+/// The upgrade URL's query: what the client speaks (ADR 0017). Both missing is a client from before the contract.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct WireQuery {
+    protocol: Option<String>,
+    features: Option<String>,
 }
 
 /// Why an open socket ended, for the log and `/metrics`.
@@ -179,6 +195,9 @@ impl End {
 pub struct WsStats {
     open: AtomicU64,
     opened: AtomicU64,
+    /// Opened per protocol, from `MIN_PROTOCOL` up.
+    by_protocol:
+        [AtomicU64; (vesper_protocol::PROTOCOL - vesper_protocol::MIN_PROTOCOL + 1) as usize],
     refused: [AtomicU64; Refused::ALL.len()],
     ended: [AtomicU64; End::ALL.len()],
 }
@@ -192,6 +211,14 @@ impl WsStats {
     /// Sockets opened since start.
     pub fn opened(&self) -> u64 {
         self.opened.load(Ordering::Relaxed)
+    }
+
+    /// Sockets opened since start that speak `protocol`; 0 for one this server does not serve.
+    pub fn opened_with(&self, protocol: u16) -> u64 {
+        protocol
+            .checked_sub(vesper_protocol::MIN_PROTOCOL)
+            .and_then(|i| self.by_protocol.get(i as usize))
+            .map_or(0, |n| n.load(Ordering::Relaxed))
     }
 
     pub fn refused(&self, why: Refused) -> u64 {
@@ -211,8 +238,15 @@ impl WsStats {
 struct Open(Arc<WsStats>);
 
 impl Open {
-    fn new(stats: Arc<WsStats>) -> Open {
+    fn new(stats: Arc<WsStats>, wire: Wire) -> Open {
         stats.opened.fetch_add(1, Ordering::Relaxed);
+        if let Some(n) = wire
+            .protocol()
+            .checked_sub(vesper_protocol::MIN_PROTOCOL)
+            .and_then(|i| stats.by_protocol.get(i as usize))
+        {
+            n.fetch_add(1, Ordering::Relaxed);
+        }
         stats.open.fetch_add(1, Ordering::Relaxed);
         Open(stats)
     }
@@ -229,7 +263,12 @@ impl Drop for Open {
     }
 }
 
-pub async fn upgrade(ws: WebSocketUpgrade, State(st): State<WsState>, h: HeaderMap) -> Response {
+pub async fn upgrade(
+    ws: WebSocketUpgrade,
+    State(st): State<WsState>,
+    Query(q): Query<WireQuery>,
+    h: HeaderMap,
+) -> Response {
     // Browsers send Origin on every upgrade; another site's page must not ride our cookie.
     if !crate::auth::origin_ok(&h, &st.app.cfg.origin) {
         st.stats.refuse(Refused::Origin);
@@ -255,14 +294,48 @@ pub async fn upgrade(ws: WebSocketUpgrade, State(st): State<WsState>, h: HeaderM
         st.stats.refuse(Refused::Full);
         return (StatusCode::SERVICE_UNAVAILABLE, "too many connections").into_response();
     };
+    // The protocol is picked after the session check, so only a signed-in client learns the server's version.
+    let wire = match Wire::negotiate(q.protocol.as_deref(), q.features.as_deref()) {
+        Ok(w) => w,
+        Err(Refusal::BadProtocol) => {
+            st.stats.refuse(Refused::BadProtocol);
+            return (StatusCode::BAD_REQUEST, "protocol is not a number").into_response();
+        }
+        Err(Refusal::TooOld(old)) => {
+            st.stats.refuse(Refused::TooOld);
+            let frame = old.frame(st.app.cfg.server_build());
+            return ws
+                .on_upgrade(move |socket| too_old(socket, frame, old, permit))
+                .into_response();
+        }
+    };
     // Bigger messages make recv() fail, which ends (and closes) this socket only.
     ws.max_message_size(MAX_MSG_BYTES)
         .max_frame_size(MAX_MSG_BYTES)
-        .on_upgrade(move |socket| handle(socket, st, user, session_id, hash, permit))
+        .on_upgrade(move |socket| handle(socket, st, user, session_id, hash, wire, permit))
 }
 
-/// `Hello` for `user`: everyone, the rooms in this user's list, and their voice presence.
-async fn hello(st: &WsState, user: &UserInfo, session_id: i64) -> Result<ServerMsg, StoreError> {
+/// A client older than `MIN_PROTOCOL`: one frame that says so in words it reads, then the close (ADR 0017).
+async fn too_old(mut socket: WebSocket, frame: String, old: TooOld, _permit: OwnedSemaphorePermit) {
+    tracing::info!(
+        "socket refused: protocol {:?} is older than {}",
+        old.asked,
+        vesper_protocol::MIN_PROTOCOL
+    );
+    let sent =
+        tokio::time::timeout(Duration::from_secs(5), socket.send(Message::text(frame))).await;
+    if matches!(sent, Ok(Ok(()))) {
+        close_handshake(&mut socket, CLOSE_UNSUPPORTED).await;
+    }
+}
+
+/// `Hello` for `user`: everyone, the rooms in this user's list, their voice presence, and what this socket speaks.
+async fn hello(
+    st: &WsState,
+    user: &UserInfo,
+    session_id: i64,
+    wire: Wire,
+) -> Result<ServerMsg, StoreError> {
     let users = st.app.store.users().await?;
     let mut rooms = st.app.store.rooms().await?;
     rooms.retain(|r| listed(user, r));
@@ -280,8 +353,8 @@ async fn hello(st: &WsState, user: &UserInfo, session_id: i64) -> Result<ServerM
         rooms,
         voice,
         unread,
-        protocol: vesper_protocol::PROTOCOL_UNSAID,
-        features: vec![],
+        protocol: wire.protocol(),
+        features: wire.features().list(),
     })
 }
 
@@ -311,7 +384,8 @@ async fn greet(
     // A logout or ban between the upgrade's check and `add` found no socket to close, so check
     // again now that later ones will. Nothing queued meanwhile is sent: the close wins.
     match st.app.store.session_user(token_hash, now_ms()).await {
-        Ok(Some((id, _))) if id == session_id => match hello(st, user, session_id).await {
+        Ok(Some((id, _))) if id == session_id => match hello(st, user, session_id, tx.wire()).await
+        {
             Ok(h) => {
                 let text = serde_json::to_string(&h).expect("ServerMsg serialises");
                 if !send(socket, close, Message::text(text)).await {
@@ -338,17 +412,18 @@ async fn handle(
     user: UserInfo,
     session_id: i64,
     token_hash: [u8; 32],
+    wire: Wire,
     _permit: OwnedSemaphorePermit,
 ) {
     // Counted before `Hello`, so a client that read it sees itself in `/metrics`.
-    let open = Open::new(st.stats.clone());
+    let open = Open::new(st.stats.clone(), wire);
     let (
         tx,
         Inbox {
             mut queue,
             mut close,
         },
-    ) = outbox();
+    ) = outbox_for(wire);
     // Added before Hello is read, so no event in between is lost. Events queued meanwhile go
     // out after Hello, which is written straight to the socket.
     st.app.hub.wait_gate().await;
@@ -411,6 +486,14 @@ async fn handle(
                 };
                 last_seen = Instant::now();
                 let parsed = serde_json::from_str::<ClientMsg>(&text);
+                // A message for a feature this socket did not get is as bad as one that does not parse.
+                let parsed = parsed.and_then(|m| match m.feature() {
+                    Some(f) if !wire.accept(&m) => Err(serde::de::Error::custom(format_args!(
+                        "this socket does not have the {} feature",
+                        f.name()
+                    ))),
+                    _ => Ok(m),
+                });
                 if matches!(parsed, Ok(ClientMsg::Ping)) {
                     idle = idle.min(APP_IDLE);
                 }

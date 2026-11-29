@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, watch};
+use vesper_protocol::compat::Wire;
 use vesper_protocol::{RoomInfo, ServerMsg, UserInfo};
 
 use crate::api_rooms::{can_see, listed};
@@ -18,11 +19,13 @@ pub const QUEUE: usize = 256;
 /// Close code for a socket whose queue filled up (1013, "try again later").
 pub const CLOSE_TOO_SLOW: u16 = 1013;
 
-/// The sending side of one socket. Cheap to clone; every clone feeds the same socket.
+/// The sending side of one socket. Cheap to clone; every clone feeds the same socket. It knows the socket's
+/// [`Wire`], so every message is adapted to what the socket reads, or dropped, before it is queued (ADR 0017).
 #[derive(Clone, Debug)]
 pub struct Outbox {
     queue: mpsc::Sender<ServerMsg>,
     close: Arc<watch::Sender<Option<u16>>>,
+    wire: Wire,
 }
 
 /// The socket task's side of an [`Outbox`].
@@ -32,13 +35,19 @@ pub struct Inbox {
     pub close: watch::Receiver<Option<u16>>,
 }
 
+/// An outbox for a socket that speaks the current protocol with every feature.
 pub fn outbox() -> (Outbox, Inbox) {
+    outbox_for(Wire::current())
+}
+
+pub fn outbox_for(wire: Wire) -> (Outbox, Inbox) {
     let (queue, queue_rx) = mpsc::channel(QUEUE);
     let (close, close_rx) = watch::channel(None);
     (
         Outbox {
             queue,
             close: Arc::new(close),
+            wire,
         },
         Inbox {
             queue: queue_rx,
@@ -48,11 +57,19 @@ pub fn outbox() -> (Outbox, Inbox) {
 }
 
 impl Outbox {
-    /// Queue `msg`, or close the socket if its queue is full.
+    /// Queue `msg` as this socket reads it, or close the socket if its queue is full. A message the socket must not
+    /// get (a feature it does not have) is dropped.
     pub fn send(&self, msg: ServerMsg) {
+        let Some(msg) = self.wire.adapt(msg) else {
+            return;
+        };
         if let Err(mpsc::error::TrySendError::Full(_)) = self.queue.try_send(msg) {
             self.close(CLOSE_TOO_SLOW);
         }
+    }
+
+    pub fn wire(&self) -> Wire {
+        self.wire
     }
 
     /// Both feed the same socket.
@@ -254,6 +271,34 @@ mod tests {
         // A later close keeps the first code.
         hub.close_session(1, vesper_protocol::CLOSE_SESSION_ENDED);
         assert_eq!(*slow_rx.close.borrow(), Some(CLOSE_TOO_SLOW));
+    }
+
+    #[test]
+    fn each_socket_gets_messages_as_its_protocol_reads_them() {
+        let hub = Hub::default();
+        let old = Wire::negotiate(None, None).unwrap();
+        let (tx2, mut rx2) = outbox_for(old);
+        let (tx3, mut rx3) = outbox();
+        hub.add(user('a', Role::Member), 1, tx2);
+        hub.add(user('b', Role::Member), 2, tx3);
+        // `unsupported` is not a protocol 2 message: the adapter drops it for that socket only.
+        hub.broadcast(ServerMsg::Unsupported {
+            protocol: 1,
+            min_protocol: 2,
+            server: vesper_protocol::ServerBuild {
+                version: "3.0.0".into(),
+                build: "b".into(),
+                protocol: 3,
+                min_protocol: 2,
+            },
+        });
+        hub.broadcast(ServerMsg::Pong);
+        assert_eq!(rx2.queue.try_recv(), Ok(ServerMsg::Pong));
+        assert!(matches!(
+            rx3.queue.try_recv(),
+            Ok(ServerMsg::Unsupported { .. })
+        ));
+        assert_eq!(rx3.queue.try_recv(), Ok(ServerMsg::Pong));
     }
 
     #[test]

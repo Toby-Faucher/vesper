@@ -145,8 +145,14 @@ Server to client: `hello { me, users, rooms, voice, unread, protocol, features }
 `read { room_id, last_read_id }`, `ring_start { room_id, user_id }`, `ring_stop { room_id }`, `error { code, message }`. `unread` in `hello` has one `Unread` per room the user can see.
 Error codes: `room_full`, `bad_message`, `forbidden`, `rate_limited`, `share_cap`, `internal`.
 
-1. The client opens `/ws` with its session cookie. The upgrade gets 403 unless `Origin` equals `VESPER_ORIGIN`, 401 unless the
-   cookie names a live session, and 503 past `VESPER_MAX_SOCKETS` (`ws.rs` `upgrade`).
+1. The client opens `/ws?protocol=3&features=custom_emoji,polls,soundboard` with its session cookie. The upgrade gets 403 unless `Origin` equals `VESPER_ORIGIN`, 401 unless the
+   cookie names a live session, and 503 past `VESPER_MAX_SOCKETS` (`ws.rs` `upgrade`). Then the server picks the socket's
+   protocol and features ([ADR 0017](decisions/0017-protocol-contract.md), `compat.rs` `Wire::negotiate`): `min(protocol, PROTOCOL)` and the features both list.
+   No `protocol` is protocol 2 with no features (a desktop app before 3.0). A `protocol` that is not a number is 400. One below
+   `MIN_PROTOCOL` gets one `unsupported` (or, with no `protocol` at all, a `hello` holding only `unsupported`, which an app before
+   3.0 reads as "cannot talk to this server") and a 4005 close. The socket's `Outbox` keeps its `Wire`: every message to it goes
+   through `Wire::adapt` (dropped when it needs a feature the socket lacks, converted when protocol 2 reads another shape), and a
+   client message whose feature the socket lacks is `bad_message`. Nothing else in the server checks a version.
 2. The server writes `hello` first: the user and session, every user, the rooms this user can see, and who is in voice in them.
    The socket joins the hub before `hello` is read, so no change in between is lost; changes queued meanwhile follow `hello`.
    Right after it joins the hub, the server checks the session again: a logout, ban or expiry that landed after the upgrade
@@ -734,7 +740,8 @@ Origin check. Every value is read at scrape time: atomics, a count under the voi
 | `vesper_sfu_keyframe_requests_total{result}` | counter | Keyframe requests (PLI or FIR) to sharers, from `SfuHandle::keyframe_stats`: `forwarded` (sent on) or `suppressed` (merged into a forwarded one by the 500 ms limit). |
 | `vesper_ws_connections` | gauge | Signaling WebSockets open now. |
 | `vesper_ws_connections_opened_total` | counter | WebSockets opened since start. |
-| `vesper_ws_refused_total{reason}` | counter | Upgrades refused: `origin` (403), `auth` (401), `full` (503, `VESPER_MAX_SOCKETS`), `error` (the store failed). |
+| `vesper_ws_protocol_opened_total{protocol}` | counter | WebSockets opened since start, by the protocol they speak (`2`, `3`). When `2` stops growing, no app from before 3.0 is left. |
+| `vesper_ws_refused_total{reason}` | counter | Upgrades refused: `origin` (403), `auth` (401), `full` (503, `VESPER_MAX_SOCKETS`), `error` (the store failed), `bad_protocol` (400), `too_old` (upgraded, then closed with 4005). |
 | `vesper_ws_closed_total{reason}` | counter | Open sockets that ended: `server`, `client`, `gone`, `idle`, `before_hello`, and the errors `read_failed`, `write_failed`, `ping_failed`. |
 | `vesper_push_sends_total{result}` | counter | Web Push sends: `ok`, `gone` (the subscription was deleted), `failed` (the same count as Admin > Server, without the 24 h window). |
 | `vesper_push_dropped_total`, `vesper_push_pending` | counter, gauge | Pushes dropped at the queue cap, and pushes waiting or in flight. |
