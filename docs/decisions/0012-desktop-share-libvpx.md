@@ -109,6 +109,15 @@ until it changes (`Shot::same_picture`) or a viewer asks for a keyframe. A still
 figures read 0 fps. Measured with the real send path and a still 1080p page at 60 pictures a second (load 27 to 30, two runs
 each): the process used 85% of a core before, 12% after, most of it the test screen copying each picture.
 
-Not changed: damage-driven capture (Windows, most Wayland compositors) sends no picture while nothing changes, so there the
-encoder stopped at once, before the picture was sharp. A text page that stops after a scroll stays at its first frame's
-quality until something changes. Not measured on a real Windows or Wayland share.
+Damage-driven capture (Windows, most Wayland compositors) sends no picture while nothing changes, so before this the encoder
+stopped at once, before the picture was sharp: a text page that stopped after a scroll stayed at about 25 to 29 dB, blurry,
+until something changed. Now the encoder takes the picture it holds again at the frame rate until `SETTLE`, converted once.
+Measured with the real send path and a fake damage-driven screen that scrolls a text page for 1 s, then sends nothing (load
+27 to 30, two runs each; the viewer's decoder, luma PSNR of the picture the viewer keeps against the last one shown):
+
+| Preset | Before | After | Frames after the scroll | CPU for them |
+|---|---|---|---|---|
+| Smooth, 1080p60 | 25.3 dB | 48.8 to 52.6 dB | 175 to 178, about 3 s | 2.35 to 2.76 s |
+| Sharp, 1440p15 | 25.3 to 29.3 dB | 51.5 to 53.0 dB | 177 to 178, about 12 s | 4.5 to 4.7 s |
+
+Not measured on a real Windows or Wayland share.
