@@ -98,6 +98,7 @@ impl<'s> Writer<'s> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
     use std::time::Duration;
 
     use super::*;
@@ -114,7 +115,11 @@ mod tests {
         let mut buf = [0u8; 16];
         w.send(vec![1], to, PacketKind::Other, &stats);
         rx.set_nonblocking(true).unwrap();
-        assert!(rx.recv(&mut buf).is_err(), "queued, not sent");
+        assert_eq!(
+            rx.recv(&mut buf).unwrap_err().kind(),
+            ErrorKind::WouldBlock,
+            "queued, not sent"
+        );
         rx.set_nonblocking(false).unwrap();
         w.flush(&stats);
         assert_eq!(rx.recv(&mut buf).unwrap(), 1);
@@ -129,7 +134,11 @@ mod tests {
             assert_eq!(buf[0], i as u8, "in order");
         }
         rx.set_nonblocking(true).unwrap();
-        assert!(rx.recv(&mut buf).is_err(), "the last one waits");
+        assert_eq!(
+            rx.recv(&mut buf).unwrap_err().kind(),
+            ErrorKind::WouldBlock,
+            "the last one waits"
+        );
         w.flush(&stats);
         rx.set_nonblocking(false).unwrap();
         assert_eq!(rx.recv(&mut buf).unwrap(), 2);
