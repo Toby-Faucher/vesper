@@ -145,6 +145,10 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   to the system's app. A download goes to `<name>.part` and is renamed when whole; it is capped at the server's upload limit.
   A pasted picture is first written to `Vesper/paste/` in the cache folder and deleted once uploaded (one never sent goes
   after a day).
+- Pictures kept between runs (`desktop/src/media.rs`): profile pictures and inline pictures go to `Vesper/media/<server>/`
+  in the cache folder, an inline one at the size it is drawn. On the next start the profile pictures are read while the
+  session is checked, so the user list shows with them. Sign out deletes that server's folder. Past 256 MiB the files
+  used least recently go, at start.
 - Voice uses the microphone and speakers chosen in Settings, by name, or the system defaults (cpal: ALSA on Linux, WASAPI on
   Windows). Echo cancellation is `sonora` (pure Rust AEC3), so neither Linux nor Windows needs a system package for it.
 - Other apps (Settings > Voice, off by default): while someone you can hear speaks in the call, or you speak, as the

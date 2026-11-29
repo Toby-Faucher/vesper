@@ -74,6 +74,30 @@ pub fn decode_within(bytes: &[u8], max: (u32, u32)) -> Option<Picture> {
     })
 }
 
+/// A still picture encoded again at its decoded size, to keep on disk (`media.rs`): read back with
+/// [`decode_picture`], it needs no resize, so a kept 12 MP photo comes back as a small, quick picture. JPEG when every
+/// pixel is opaque, else PNG. `None` for an animated one (kept as it came).
+pub fn kept_form(p: &Picture) -> Option<Vec<u8>> {
+    if !p.delays.is_empty() {
+        return None;
+    }
+    let mut rgba = p.bgra.clone();
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+    let img = image::RgbaImage::from_raw(p.width, p.height, rgba)?;
+    let mut out = std::io::Cursor::new(vec![]);
+    if img.pixels().all(|px| px[3] == 255) {
+        let rgb = image::DynamicImage::ImageRgba8(img).into_rgb8();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+            .encode_image(&rgb)
+            .ok()?;
+    } else {
+        img.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    }
+    Some(out.into_inner())
+}
+
 /// `img` made `w` x `h`, its colours averaged weighted by their alpha (premultiplied), so the clear pixels, black
 /// with no alpha, do not darken the edges next to them.
 fn shrink(img: &image::RgbaImage, w: u32, h: u32) -> image::RgbaImage {
@@ -320,6 +344,42 @@ pub fn valid_id(id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_kept_picture_comes_back_at_its_size() {
+        // Opaque: JPEG, close in colour. With a clear pixel: PNG, exact.
+        let mut img = image::RgbaImage::from_pixel(720, 360, image::Rgba([0, 128, 255, 255]));
+        let mut png = std::io::Cursor::new(vec![]);
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let p = decode_picture(png.get_ref()).unwrap();
+        let kept = kept_form(&p).unwrap();
+        assert_eq!(
+            image::guess_format(&kept).unwrap(),
+            image::ImageFormat::Jpeg
+        );
+        let back = decode_picture(&kept).unwrap();
+        assert_eq!((back.width, back.height), (720, 360));
+        assert!(
+            back.bgra[..4]
+                .iter()
+                .zip([255u8, 128, 0, 255])
+                .all(|(a, b)| a.abs_diff(b) <= 2)
+        );
+
+        img.put_pixel(0, 0, image::Rgba([0, 0, 0, 0]));
+        let mut png = std::io::Cursor::new(vec![]);
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let p = decode_picture(png.get_ref()).unwrap();
+        let kept = kept_form(&p).unwrap();
+        assert_eq!(image::guess_format(&kept).unwrap(), image::ImageFormat::Png);
+        assert_eq!(decode_picture(&kept).unwrap(), p);
+
+        let anim = Picture {
+            delays: vec![100, 100],
+            ..p
+        };
+        assert_eq!(kept_form(&anim), None);
+    }
     use super::*;
 
     #[test]
