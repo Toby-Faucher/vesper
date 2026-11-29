@@ -324,9 +324,10 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         let kbps = follow
             .get_or_insert_with(|| Follow::new(setup.kbps, now))
             .next(setup.kbps, link, now);
-        // Only a new size starts a new encoder (and a keyframe); a new bitrate is set in place.
+        // Only a new size starts a new encoder (and a keyframe); a new bitrate is set in place. A new frame rate keeps
+        // the encoder's threads.
         if !enc.as_ref().is_some_and(|e| (e.w, e.h) == (w, h)) {
-            enc = Vp8::new(w, h, kbps);
+            enc = Vp8::new(w, h, kbps, threads(w, h, setup.fps));
         }
         let Some(e) = enc.as_mut() else {
             continue;
@@ -382,11 +383,19 @@ struct Vp8 {
     since_key: Option<u64>,
 }
 
+/// libvpx's encoder threads for `w` x `h` at `fps`: one up to 1080p at 60 fps (both presets), else two. Each thread
+/// more costs CPU for little time saved, and far more on a busy machine (ADR 0012, "one encoder thread"): at 1080p60 on a
+/// quiet 4-core runner 8.0 ms of CPU a frame with one, 16.5 with four.
+fn threads(w: u32, h: u32, fps: u32) -> u32 {
+    let rate = u64::from(w) * u64::from(h) * u64::from(fps);
+    if rate <= 1920 * 1080 * 60 { 1 } else { 2 }
+}
+
 /// Each temporal layer's share of the bitrate, with the layers below (libwebrtc's for three layers: 40, 20, 40 %).
 const LAYER_PERCENT: [u32; 3] = [40, 60, 100];
 
 impl Vp8 {
-    fn new(w: u32, h: u32, kbps: u32) -> Option<Vp8> {
+    fn new(w: u32, h: u32, kbps: u32, threads: u32) -> Option<Vp8> {
         use super::layers::PATTERN;
         use vpx_rs::enc::ctrl::{EncoderControlSet as Set, Vp8ScreenContentMode};
         use vpx_rs::enc::{
@@ -408,9 +417,7 @@ impl Vp8 {
             .collect();
         c.temporal_periodicity = PATTERN.map(u32::from).to_vec();
         c.layer_target_bitrate[..3].copy_from_slice(&layer_kbps(kbps));
-        // Half the cores, up to 8 (WebRTC's most for 1080p): the call and the app keep the rest.
-        let cores = std::thread::available_parallelism().map_or(2, |n| n.get() as u32);
-        c.threads = (cores / 2).clamp(1, 8);
+        c.threads = threads;
         c.error_resilient = ErrorResilient::DEFAULT;
         c.lag_in_frames = 0;
         c.kf_mode = KeyFrameMode::Disabled;
@@ -681,6 +688,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_encoder_thread_up_to_1080p60() {
+        assert_eq!(threads(1920, 1080, 60), 1);
+        assert_eq!(threads(2560, 1440, 15), 1, "Sharp");
+        assert_eq!(threads(2560, 1440, 60), 2);
+        assert_eq!(threads(3840, 2160, 30), 2);
+    }
+
+    #[test]
     fn big_screens_are_scaled_to_the_size() {
         assert_eq!(fit(1920, 1080, Size::P1080), (1920, 1080));
         assert_eq!(fit(1280, 720, Size::P1440), (1280, 720));
@@ -714,7 +729,7 @@ mod tests {
         let mut p = Pattern::new(64, 16, 1000);
         let shot = p.next().unwrap().unwrap();
         let i420 = to_i420(&shot, 64, 16);
-        let mut enc = Vp8::new(64, 16, 2_000).unwrap();
+        let mut enc = Vp8::new(64, 16, 2_000, 1).unwrap();
         let (f, _) = enc.encode(&i420, 0, 3000, true).unwrap();
         // libvpx's VP8, read by the viewers' decoder.
         let mut dec = vp8_decoder::Decoder::new();
@@ -880,7 +895,7 @@ mod tests {
     #[test]
     fn a_new_bitrate_is_taken_in_place_without_a_keyframe() {
         let (w, h, fps) = (320, 180, 30u64);
-        let mut enc = Vp8::new(w as u32, h as u32, 2_000).unwrap();
+        let mut enc = Vp8::new(w as u32, h as u32, 2_000, 1).unwrap();
         let mut seed = 1u64;
         let is_key = |d: &[u8]| d[0] & 1 == 0;
         // Bytes of the second second at each bitrate (the first lets the rate control settle), and the keyframes.
@@ -924,7 +939,7 @@ mod tests {
     fn a_viewer_without_the_top_layers_decodes_the_same_pictures() {
         // Moving bars, so each frame differs and a wrong reference shows. 40 frames: keyframe, then L1T3.
         let mut p = Pattern::new(64, 32, 1000);
-        let mut enc = Vp8::new(64, 32, 1_000).unwrap();
+        let mut enc = Vp8::new(64, 32, 1_000, 1).unwrap();
         let frames: Vec<(Vec<u8>, u64)> = (0..40u64)
             .map(|i| {
                 let i420 = to_i420(&p.next().unwrap().unwrap(), 64, 32);
@@ -1039,7 +1054,7 @@ mod tests {
                 // Scrolling 8 px a frame, or still but for a blinking block.
                 for (motion, step) in [("scroll", 8usize), ("still", 0)] {
                     let (w, h) = fit(sw, sh, size);
-                    let mut enc = Vp8::new(w, h, kbps).unwrap();
+                    let mut enc = Vp8::new(w, h, kbps, threads(w, h, u32::from(fps))).unwrap();
                     let mut dec = vp8_decoder::Decoder::new();
                     let ticks = 90_000 / u64::from(fps);
                     let frames = usize::from(fps) * 4; // 4 s of the share

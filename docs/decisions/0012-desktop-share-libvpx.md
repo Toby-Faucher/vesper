@@ -12,8 +12,8 @@ a 4K screen near 20. The wire stays VP8: the SFU and the web viewers must not ch
 Decision:
 
 - **Encoder: libvpx 1.17.0** through `vpx-rs` (BSD-2-Clause, a safe API; libvpx is BSD-3-Clause) in realtime mode: one pass, no lag,
-  constant bitrate, cpu-used -6 (a fixed speed 6, WebRTC's VP8 setting), screen content mode, error resilient, up to 8 threads (half
-  the cores), no automatic keyframes (a viewer's PLI or a new encoder makes one). Times are on the 90 kHz RTP clock, so a new frame
+  constant bitrate, cpu-used -6 (a fixed speed 6, WebRTC's VP8 setting), screen content mode, error resilient, one thread up to 1080p at 60
+  fps and two above (up to 8, half the cores, until 2026-11-29; see below), no automatic keyframes (a viewer's PLI or a new encoder makes one). Times are on the 90 kHz RTP clock, so a new frame
   rate needs nothing. The rate buffer starts full (libvpx's default starts it at 4 s of an optimal 5 and underspends until it
   fills). A new bitrate starts a new encoder (vpx-rs cannot change it in place), which costs one keyframe when the share dialog's
   bitrate is changed.
@@ -68,3 +68,31 @@ with `vp8-decoder` and checks the colours; `desktop/tests/share.rs` and the othe
 desktop app on Linux and Windows, and the `desktop-package` run builds the four packages. Not verified: a real share from a real
 Windows PC or from Toby's Framework 12 laptop (slower cores, so the timings above will be higher there), across a real network,
 or the packages started on another distro.
+
+## 2026-11-29: one encoder thread
+
+The encoder had half the cores, up to 8 threads. Each thread more costs CPU, and on a busy machine a lot more: libvpx's
+threads likely spin while they wait for each other's rows. `share_bench` (release, a page of text, 4 s at the preset's
+frame rate) with a thread count forced for the run, CPU time of the process per encoded frame, and the wall time:
+
+| Machine | Threads | 1080p60 scrolling: CPU, wall | 1440p15 scrolling: CPU, wall | 1080p60 bitrate sent (of 4 Mbps) |
+|---|---|---|---|---|
+| GitHub runner, 4 vCPU (Xeon 6975P-C), quiet, 2 runs | 1 | 8.0 to 8.5 ms, 8.1 ms | 15.1 to 15.3 ms, 15.2 to 15.4 ms | |
+| | 2 | 11.8 to 11.9 ms, 6.7 ms | 16.4 to 17.5 ms, 9.8 ms | |
+| | 4 or 8 | 16.3 to 16.6 ms, 5.2 to 5.4 ms | 25.4 to 27.0 ms, 9.2 to 9.3 ms | |
+| bawn (i7-12700, 20 threads), load 9 | 1 | 7.7 ms, 7.9 ms | 29.2 ms, 30.3 ms | 3785 kbps |
+| | 8 | 23.4 ms, 5.1 ms | 25.9 ms, 6.0 ms | 5146 kbps |
+| bawn, load 20 to 42 | 1 | 14.7 to 15.3 ms, 15.0 to 15.5 ms | 28.3 to 30.2 ms, 28.4 to 29.8 ms | 3785 kbps |
+| | 2 | 28.2 to 35.0 ms, 21.3 to 29.0 ms | 43.4 to 51.7 ms, 32.6 to 42.0 ms | 4727 kbps |
+| | 4 | 135.5 to 148.6 ms, 50.4 to 61.8 ms | 128.6 to 168.8 ms, 49.1 to 66.8 ms | 4908 kbps |
+| | 8 | 283 to 480 ms, 59 to 129 ms | 399 to 427 ms, 80 to 94 ms | 5146 kbps |
+
+So the encoder takes one thread up to 1080p at 60 fps (both presets) and two above it (`threads` in
+`desktop/src/voice/share.rs`). A share at 1080p60 then takes about half a core on these machines instead of one to many.
+Quality is the same or better on bawn: at 1080p60 luma PSNR is within 0.4 dB at every count (26.3 to 26.6 dB scrolling,
+48.4 to 49.7 dB still); at 1440p15 scrolling one thread gave 31.3 dB and eight 29.3 dB. With more
+threads libvpx also sent more than its target (5146 kbps of 4000 at 8 threads, 3785 at one). A new frame rate keeps the
+encoder's threads; only a new size picks them again.
+
+Not verified: a slow laptop (the Framework 12) at 1080p60 on one thread, where 8 ms a frame may be 15 or more; it then
+sends fewer frames rather than falling behind (the encode loop takes the newest picture).
