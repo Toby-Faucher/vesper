@@ -213,6 +213,36 @@ pub const BUMP: Preset = Preset {
     ease: |m| m.ease_pop,
 };
 
+/// `grow`: the reaction picker, from the button you clicked: 6 px up (GPUI has no element scale, so not the web's
+/// 0.92), `--dur-2`, `--ease-pop`.
+pub const GROW: Preset = Preset {
+    dur: |m| m.dur_2,
+    ease: |m| m.ease_pop,
+};
+
+/// The reaction sparks (`sparks` in reaction-motion.ts): five 4 px accent dots thrown from a pill's middle when you add
+/// your reaction, over `--dur-3` plus `--dur-2`, ease-out, shrinking to 0.4 as they fade. Each dot's offset from the
+/// middle, its size and its opacity; `None` once over, and always under reduced motion.
+pub fn sparks(m: &Motion, start: Instant, now: Instant) -> Option<[(f32, f32, f32, f32); 5]> {
+    if m.reduced {
+        return None;
+    }
+    let x = fraction(start, now, m.dur_3 + m.dur_2);
+    if x >= 1. {
+        return None;
+    }
+    let e = ease(m.ease_out)(x);
+    Some(std::array::from_fn(|i| {
+        let a = (-150. + 30. * i as f32).to_radians();
+        (
+            16. * a.cos() * e,
+            16. * a.sin() * e,
+            4. * (1. - 0.6 * e),
+            1. - e,
+        )
+    }))
+}
+
 /// `rise`: a new message (and the web's timeline pills), 6 px up, `--dur-3`.
 pub const RISE: Preset = Preset {
     dur: |m| m.dur_3,
@@ -572,6 +602,25 @@ impl<K: Hash + Eq + Clone, V: Clone> Roster<K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparks_fan_out_over_the_top_and_are_gone_after_dur_3_plus_dur_2() {
+        let m = Motion::default();
+        let t0 = Instant::now();
+        let mid = sparks(&m, t0, t0 + Duration::from_millis(190)).unwrap();
+        assert!(mid.iter().all(|s| s.1 < 0.), "all upwards: {mid:?}");
+        assert!(
+            (mid[0].0 + mid[4].0).abs() < 1e-3 && mid[2].0.abs() < 1e-3,
+            "symmetric: {mid:?}"
+        );
+        assert!(mid[2].2 < 4. && mid[2].3 < 1.);
+        assert_eq!(sparks(&m, t0, t0 + m.dur_3 + m.dur_2), None);
+        let calm = Motion {
+            reduced: true,
+            ..Motion::default()
+        };
+        assert_eq!(sparks(&calm, t0, t0), None);
+    }
 
     #[test]
     fn matches_css_cubic_bezier() {

@@ -142,6 +142,10 @@ pub struct Tl {
     /// whether the whole pill came (else only its count changed).
     reacts: HashMap<i64, Vec<(String, usize)>>,
     bumps: HashMap<(i64, String), (Instant, bool)>,
+    /// Sparks from the pill of a reaction I just added (message, emoji): since when. A pick in the picker waits for its
+    /// pill (`spark_due`).
+    sparks: HashMap<(i64, String), Instant>,
+    spark_due: Option<(i64, String)>,
     /// The New row: its room and the read marker when the room opened, and when the room was read since.
     read_at: Option<(i64, i64)>,
     read_done: Option<Instant>,
@@ -398,6 +402,8 @@ impl Vesper {
         let keep = Duration::from_secs(1);
         tl.rose.retain(|_, at| now.duration_since(*at) < keep);
         tl.bumps.retain(|_, (at, _)| now.duration_since(*at) < keep);
+        tl.sparks
+            .retain(|_, at| now.duration_since(*at) < Duration::from_secs(1));
         // Read since it opened: the New row goes FADE_AFTER later, so a room read at once still shows it for a while.
         if let (Some((r, at)), None, Some(last)) = (tl.read_at, tl.read_done, msgs.last()) {
             let read = m.state.unread.get(&r).map_or(0, |u| u.last_read_id);
@@ -1361,7 +1367,14 @@ impl Vesper {
     fn picker(&mut self, msg: &Message, now: Instant, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
         let at = self.tl.shown_since(format!("picker-{}", msg.id), now);
-        let o = self.tl.pop(&t.motion, at, now);
+        // It grows from the React button: 6 px up with a little overshoot (`grow`), fading in.
+        let (o, rise) = match motion::pose(&t.motion, motion::GROW, false, at, now) {
+            Some(p) => {
+                self.tl.moving = true;
+                (p.opacity, 6. * (1. - p.t))
+            }
+            None => (1., 0.),
+        };
         let id = msg.id;
         let me = self.model.state.my_id().to_string();
         let given: HashSet<String> = msg
@@ -1385,6 +1398,8 @@ impl Vesper {
                                 .id(SharedString::from(format!("picker-{id}")))
                                 .debug_selector(move || format!("picker-{id}"))
                                 .max_w(px(PICKER_W + 10.))
+                                .relative()
+                                .top(px(rise))
                                 .opacity(o)
                                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                                     this.model.picking = None;
@@ -1494,6 +1509,16 @@ impl Vesper {
                         motion::pose(&t.motion, motion::BUMP, false, *at, now).map(|p| (p, *whole))
                     });
                 moving |= bump.is_some();
+                if on && self.tl.spark_due.as_ref() == Some(&(id, r.emoji.clone())) {
+                    self.tl.spark_due = None;
+                    self.tl.sparks.insert((id, r.emoji.clone()), now);
+                }
+                let spark = self
+                    .tl
+                    .sparks
+                    .get(&(id, r.emoji.clone()))
+                    .and_then(|at| motion::sparks(&t.motion, *at, now));
+                moving |= spark.is_some();
                 let (border, bg, fg) = if on {
                     (t.accent_line, t.accent_subtle, t.accent_fg)
                 } else {
@@ -1545,9 +1570,26 @@ impl Vesper {
                     .relative()
                     .flex_none()
                     .cursor_pointer()
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.act(|m| m.react(id, &pick), cx)),
-                    );
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !on {
+                            this.tl.sparks.insert((id, pick.clone()), Instant::now());
+                        }
+                        this.act(|m| m.react(id, &pick), cx);
+                    }))
+                    .when_some(spark, |d, dots| {
+                        d.children(dots.into_iter().map(|(dx, dy, size, o)| {
+                            div()
+                                .absolute()
+                                .left(gpui::relative(0.5))
+                                .top(gpui::relative(0.5))
+                                .ml(px(dx - size / 2.))
+                                .mt(px(dy - size / 2.))
+                                .size(px(size))
+                                .rounded(px(size / 2.))
+                                .bg(t.accent)
+                                .opacity(o)
+                        }))
+                    });
                 match bump {
                     Some((p, true)) => el
                         .child(pill(1., 1., 0.).invisible())
@@ -2803,16 +2845,23 @@ impl Vesper {
                     PickFor::React(id) => format!("pick-{id}-{i}"),
                 };
                 let pressed = given.contains(&e);
-                let look = match custom(&e) {
-                    Some(img) => md::emoji_img(img, 26.).into_any_element(),
-                    None => glyph(&e, 26., cx),
-                };
                 let name = match custom(&e) {
                     Some(_) => e.clone(),
                     None => format!("{e} {}", emoji_sets::word_of(&e).unwrap_or_default())
                         .trim_end()
                         .to_string(),
                 };
+                // The emoji under the pointer lifts a little: 2 px up and 1.15 times its size (30 px).
+                let lift = self.tl.emoji_hover == name;
+                let size = if lift { 30. } else { 26. };
+                let look =
+                    div()
+                        .relative()
+                        .when(lift, |d| d.top(px(-2.)))
+                        .child(match custom(&e) {
+                            Some(img) => md::emoji_img(img, size).into_any_element(),
+                            None => glyph(&e, size, cx),
+                        });
                 div()
                     .id(SharedString::from(sel.clone()))
                     .debug_selector(move || sel)
@@ -2841,7 +2890,12 @@ impl Vesper {
                                 this.tl.emoji = false;
                                 this.insert_emoji(&e, window, cx);
                             }
-                            PickFor::React(id) => this.act(|m| m.react(id, &e), cx),
+                            PickFor::React(id) => {
+                                if !pressed {
+                                    this.tl.spark_due = Some((id, e.clone()));
+                                }
+                                this.act(|m| m.react(id, &e), cx);
+                            }
                         }
                     }))
                     .child(look)

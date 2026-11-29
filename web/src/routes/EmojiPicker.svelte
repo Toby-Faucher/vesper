@@ -154,7 +154,9 @@
   .cell { display: flex; width: 36px; height: 36px; align-items: center; justify-content: center; border-radius: var(--radius); font-size: 22px; }
   .cell:hover, .cell:focus-visible, .cell[aria-pressed='true'] { background: var(--bg-hover); }
   .cell[aria-pressed='true'] { box-shadow: inset 0 0 0 1px var(--accent-line); }
-  .cell img, .cell :global(.pemo) { width: 26px; height: 26px; object-fit: contain; }
+  .cell img, .cell :global(.pemo) { width: 26px; height: 26px; object-fit: contain; transition: transform var(--dur-2) var(--ease-pop); }
+  /* The emoji under the pointer (or keyboard focus) lifts a little; instant under reduced motion (app.css). */
+  .cell:hover img, .cell:hover :global(.pemo), .cell:focus-visible img, .cell:focus-visible :global(.pemo) { transform: translateY(-2px) scale(1.15); }
   .empty { grid-column: 1 / -1; padding: 16px 4px; color: var(--fg-3); }
   .foot { display: flex; height: 28px; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-subtle); box-sizing: content-box; }
   .add { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; border-radius: var(--radius-sm); color: var(--fg-2); white-space: nowrap; }

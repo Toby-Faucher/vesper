@@ -142,7 +142,7 @@ is the instant change it has under reduced motion).
 | `rise` | 6 px up, 220 ms (under the timeline's 8 px bottom margin, so it keeps following) | the call bar, a new message, the timeline pills |
 | `swap` | 4 px up, 160 ms | the timeline when another room opens, a settings or admin section, the connection bar |
 | `row` | 8 px from the left, 160 ms | a person joining or leaving voice |
-| `bump` | scale 0.6 with a small overshoot, 160 ms | a reaction coming, going or changing its count; a sidebar unread count |
+| `bump` | scale 0.6 with a small overshoot, 160 ms | a reaction coming or going; a sidebar unread count |
 
 Enter eases out (`--ease-out`, `--ease-pop` for `bump`); exit runs the pose backwards in 120 ms, easing in.
 
@@ -164,6 +164,14 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   (`morph`: size and corners, `--dur-3` ease-out, content fading in over `--dur-2`); size moves here because the bar floats
   over the pane, so only its own box lays out again. Popovers and menus scale from the middle of their anchor's facing
   edge (`transform-origin`); dialogs stay centred. The desktop's popovers fade only (GPUI has no element scale).
+
+**The reaction pop** (`reaction-motion.ts`, in the chat chunk): the reaction picker grows out of the React button (6 px
+up and from scale 0.92, `--dur-2` with `--ease-pop`) instead of the plain `pop`. The emoji under the pointer in any emoji
+picker lifts (2 px up, scale 1.15, a CSS transition with `--ease-pop`). A pill's count rolls like the other counts (`Roll`).
+When you add your reaction, by a tap on its pill or a pick in the picker, five 4 px accent dots fly out over the pill's top
+and fade (`--dur-3` plus `--dur-2`). Only your own reaction sparks; someone else's only bumps. Reduced motion: no grow move
+and no sparks; the lift is instant and the count fades. The desktop does the same with a 6 px rise for the grow (no element scale), a 30 px emoji for the lift,
+and the count's existing bump.
 
 Also: the fold chevron of a room's people turns over `--dur-2` (one icon rotated, not two swapped), and the reply bar
 comes in with `swap`. An unpinned row leaves with `row`. The call timer counts from when the bar appeared on this
