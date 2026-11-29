@@ -290,6 +290,53 @@ mod tests {
             .collect()
     }
 
+    /// One message of each new `type`, for the guard test.
+    fn server_sample(t: &str) -> ServerMsg {
+        match t {
+            "unsupported" => ServerMsg::Unsupported {
+                protocol: 1,
+                min_protocol: MIN_PROTOCOL,
+                server: build(),
+            },
+            "sound_play" => ServerMsg::SoundPlay {
+                sound_id: 1,
+                user_id: "a".repeat(32),
+            },
+            "emoji_changed" => ServerMsg::EmojiChanged { emoji: vec![] },
+            "sounds_changed" => ServerMsg::SoundsChanged { sounds: vec![] },
+            _ => panic!("no sample for server message {t}: add one"),
+        }
+    }
+
+    fn client_sample(t: &str) -> ClientMsg {
+        match t {
+            "play_sound" => ClientMsg::PlaySound { sound_id: 1 },
+            _ => panic!("no sample for client message {t}: add one"),
+        }
+    }
+
+    /// N-1: a 2.x app never gets a soundboard message, and the server never takes one from it. A protocol 3 socket
+    /// without the feature is treated the same.
+    #[test]
+    fn only_a_socket_with_the_soundboard_gets_its_messages() {
+        let play = server_sample("sound_play");
+        let changed = server_sample("sounds_changed");
+        let ask = client_sample("play_sound");
+        for w in [
+            Wire::negotiate(None, Some("soundboard")).unwrap(),
+            Wire::negotiate(Some("2"), Some("soundboard")).unwrap(),
+            Wire::negotiate(Some("3"), Some("custom_emoji,polls")).unwrap(),
+        ] {
+            assert_eq!(w.adapt(play.clone()), None, "{w:?}");
+            assert_eq!(w.adapt(changed.clone()), None, "{w:?}");
+            assert!(!w.accept(&ask), "{w:?}");
+        }
+        let w3 = Wire::negotiate(Some("3"), Some("soundboard")).unwrap();
+        assert_eq!(w3.adapt(play.clone()), Some(play));
+        assert_eq!(w3.adapt(changed.clone()), Some(changed));
+        assert!(w3.accept(&ask));
+    }
+
     #[test]
     fn a_client_that_does_not_say_speaks_protocol_2_without_features() {
         let w = Wire::negotiate(None, Some("polls")).unwrap();
@@ -420,23 +467,40 @@ mod tests {
             .filter(|t| !v2::SERVER_TYPES.contains(&t.as_str()))
             .collect();
         // Each new message, with the feature it needs. `unsupported` never goes through a socket's adapter.
-        let gated: [(&str, Option<Feature>); 2] = [
+        let gated: [(&str, Option<Feature>); 4] = [
             ("unsupported", None),
             ("emoji_changed", Some(Feature::CustomEmoji)),
+            ("sound_play", Some(Feature::Soundboard)),
+            ("sounds_changed", Some(Feature::Soundboard)),
         ];
         assert_eq!(
             new_server,
             gated.iter().map(|(t, _)| t.to_string()).collect::<Vec<_>>(),
             "a server message protocol 2 does not know: add it here with its feature"
         );
+        for (t, f) in gated {
+            assert_eq!(server_sample(t).feature(), f, "{t}: the feature it needs");
+        }
         let new_client: Vec<_> = tags(&ClientMsg::decl())
             .into_iter()
             .filter(|t| !v2::CLIENT_TYPES.contains(&t.as_str()))
             .collect();
-        assert!(
-            new_client.is_empty(),
-            "a client message protocol 2 does not know: give it a feature in ClientMsg::feature and list it here: {new_client:?}"
+        let gated_client: [(&str, Feature); 1] = [("play_sound", Feature::Soundboard)];
+        assert_eq!(
+            new_client,
+            gated_client
+                .iter()
+                .map(|(t, _)| t.to_string())
+                .collect::<Vec<_>>(),
+            "a client message protocol 2 does not know: give it a feature in ClientMsg::feature and list it here"
         );
+        for (t, f) in gated_client {
+            assert_eq!(
+                client_sample(t).feature(),
+                Some(f),
+                "{t}: the feature it needs"
+            );
+        }
         assert!(
             tags(&ServerMsg::decl()).len() > 20,
             "tags parse the declaration"

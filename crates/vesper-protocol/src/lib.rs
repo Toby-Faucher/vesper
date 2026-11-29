@@ -4,6 +4,8 @@ pub mod api;
 pub use api::*;
 pub mod passkeys;
 pub use passkeys::*;
+pub mod sounds;
+pub use sounds::*;
 pub mod compat;
 
 use serde::{Deserialize, Serialize};
@@ -165,6 +167,12 @@ pub enum ClientMsg {
     /// Answer it as any offer. The call, its tracks and its DTLS session stay. A session that does not connect again
     /// within 15 s of that answer ends, as a lost one does.
     RestartIce,
+    /// Play a soundboard clip for everyone in this socket's call. Needs `soundboard`. Answered with `sound_play` to the
+    /// whole call, or `error` (`rate_limited`, or `bad_message` for a clip that is gone or when not in a call).
+    PlaySound {
+        #[ts(type = "number")]
+        sound_id: i64,
+    },
 }
 
 impl ClientMsg {
@@ -186,6 +194,7 @@ impl ClientMsg {
             | ClientMsg::Ping
             | ClientMsg::Resume { .. }
             | ClientMsg::RestartIce => None,
+            ClientMsg::PlaySound { .. } => Some(Feature::Soundboard),
         }
     }
 }
@@ -329,6 +338,17 @@ pub enum ServerMsg {
     EmojiChanged {
         emoji: Vec<CustomEmoji>,
     },
+    /// To everyone in a call, the player too: play this clip now ([ADR 0018](../../../docs/decisions/0018-soundboard-plays-on-each-client.md)).
+    /// `user_id` is who played it.
+    SoundPlay {
+        #[ts(type = "number")]
+        sound_id: i64,
+        user_id: String,
+    },
+    /// To every socket: the clips after one was added, renamed or removed. Oldest first.
+    SoundsChanged {
+        sounds: Vec<Sound>,
+    },
 }
 
 pub(crate) fn protocol_unsaid() -> u16 {
@@ -367,6 +387,9 @@ impl ServerMsg {
             | ServerMsg::RingStart { .. }
             | ServerMsg::RingStop { .. } => None,
             ServerMsg::EmojiChanged { .. } => Some(Feature::CustomEmoji),
+            ServerMsg::SoundPlay { .. } | ServerMsg::SoundsChanged { .. } => {
+                Some(Feature::Soundboard)
+            }
         }
     }
 }
