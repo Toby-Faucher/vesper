@@ -18,11 +18,12 @@
 //! as a leave would. The SFU ending the session (ICE lost) ends a held call at once, as always.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
 use tracing::warn;
 use vesper_protocol::{ErrorCode, Peer, RoomInfo, RoomKind, ServerMsg, ShareInfo, UserInfo};
 use vesper_sfu::{JoinError, SfuEvent, SfuHandle};
@@ -72,9 +73,8 @@ struct Inner {
     next_session: AtomicU64,
     /// [`CALL_GRACE`], shorter in tests.
     grace: Mutex<Duration>,
-    /// Serialises joins, so a rejoin finishes closing the old session before anyone else joins
-    /// and the room-size check cannot race another join.
-    join_lock: tokio::sync::Mutex<()>,
+    /// Serialises joins per user and per room (see [`JoinLocks`]).
+    join_locks: JoinLocks,
     state: Mutex<State>,
 }
 
@@ -221,6 +221,39 @@ fn sfu_error(who: &str, e: JoinError) -> ErrorCode {
     ErrorCode::BadMessage
 }
 
+/// The locks a join holds: the user's, so a rejoin finishes closing the old session before the same user joins again,
+/// then the room's, so the room-size check cannot race another join into that room. Always in that order, and nothing
+/// takes a user's lock while it holds a room's, so two joins cannot wait on each other. A slow rejoin (up to
+/// [`REPLACE_TIMEOUT`]) holds up only joins to its own room. One entry per user and room that ever joined: the
+/// accounts and rooms of one server, so the maps stay small.
+#[derive(Default)]
+struct JoinLocks {
+    users: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    rooms: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl JoinLocks {
+    async fn lock(&self, user_id: &str, room: i64) -> [OwnedMutexGuard<()>; 2] {
+        let user = Self::entry(&self.users, user_id.to_owned())
+            .lock_owned()
+            .await;
+        let room = Self::entry(&self.rooms, room).lock_owned().await;
+        [user, room]
+    }
+
+    /// The map only hands out locks, so a panic elsewhere cannot leave it half changed: recover from poison.
+    fn entry<K: Hash + Eq>(
+        map: &Mutex<HashMap<K, Arc<tokio::sync::Mutex<()>>>>,
+        key: K,
+    ) -> Arc<tokio::sync::Mutex<()>> {
+        map.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key)
+            .or_default()
+            .clone()
+    }
+}
+
 impl Voice {
     pub fn new(sfu: SfuHandle, hub: Hub, max_room_size: usize, ring_timeout: Duration) -> Voice {
         Voice(Arc::new(Inner {
@@ -230,7 +263,7 @@ impl Voice {
             ring_timeout,
             next_session: AtomicU64::new(1),
             grace: Mutex::new(CALL_GRACE),
-            join_lock: tokio::sync::Mutex::new(()),
+            join_locks: JoinLocks::default(),
             state: Mutex::default(),
         }))
     }
@@ -265,9 +298,9 @@ impl Voice {
             return Err(ErrorCode::Forbidden);
         }
         let user_id = &user.user_id;
-        let _serial = self.0.join_lock.lock().await;
+        let _serial = self.0.join_locks.lock(user_id, room.id).await;
 
-        // Under the join lock the room can only shrink until the insert below.
+        // Under the room's join lock the room can only shrink until the insert below.
         if self.room_size_without(room.id, user_id) >= self.0.max_room_size {
             return Err(ErrorCode::RoomFull);
         }
@@ -1006,6 +1039,33 @@ impl Voice {
 mod tests {
     use super::*;
     use vesper_sfu::{Sfu, SfuConfig};
+
+    /// Polls the join once: `Some` if it got its locks at once, `None` if it waits.
+    fn try_join(locks: &JoinLocks, user: &str, room: i64) -> Option<[OwnedMutexGuard<()>; 2]> {
+        use futures_util::FutureExt;
+        locks.lock(user, room).now_or_never()
+    }
+
+    #[tokio::test]
+    async fn a_join_waits_only_for_its_own_room_and_user() {
+        let locks = JoinLocks::default();
+        let held = try_join(&locks, "a", 1).expect("free locks");
+        assert!(
+            try_join(&locks, "b", 2).is_some(),
+            "another room and user waited"
+        );
+        assert!(
+            try_join(&locks, "b", 1).is_none(),
+            "a join into the same room did not wait"
+        );
+        assert!(
+            try_join(&locks, "a", 2).is_none(),
+            "a second join by the same user did not wait"
+        );
+        drop(held);
+        assert!(try_join(&locks, "b", 1).is_some(), "the room stayed locked");
+        assert!(try_join(&locks, "a", 2).is_some(), "the user stayed locked");
+    }
 
     fn member(tx: Outbox, share: Option<ShareInfo>, session: u64) -> Member {
         Member {
