@@ -280,6 +280,8 @@ async fn hello(st: &WsState, user: &UserInfo, session_id: i64) -> Result<ServerM
         rooms,
         voice,
         unread,
+        protocol: vesper_protocol::PROTOCOL_UNSAID,
+        features: vec![],
     })
 }
 

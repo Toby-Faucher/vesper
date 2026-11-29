@@ -4,6 +4,7 @@ pub mod api;
 pub use api::*;
 pub mod passkeys;
 pub use passkeys::*;
+pub mod compat;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -14,6 +15,14 @@ pub const MAX_MSG_BYTES: usize = 64 * 1024;
 /// app compares it with the server's to say when the server is newer.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The wire protocol this build speaks ([ADR 0017](../../../docs/decisions/0017-protocol-contract.md)). It goes up only in
+/// a MAJOR release, and only when a message changes shape or goes away. Everything before 3.0 is protocol 2.
+pub const PROTOCOL: u16 = 3;
+/// The oldest protocol a server still serves: the one before [`PROTOCOL`] (N-1).
+pub const MIN_PROTOCOL: u16 = PROTOCOL - 1;
+/// The protocol of a client or server that does not say: every build before the protocol contract.
+pub const PROTOCOL_UNSAID: u16 = 2;
+
 /// WebSocket close code: the session is over (logout, revoked device, password change, ban).
 /// The client should go back to the login page instead of reconnecting.
 pub const CLOSE_SESSION_ENDED: u16 = 4001;
@@ -22,6 +31,37 @@ pub const CLOSE_DISCONNECTED: u16 = 4003;
 /// WebSocket close code a client sends when it gives up on a silent socket. The server keeps the client's call for
 /// a `resume`, as after a drop. Any other close by the client ends the call at once.
 pub const CLOSE_STALLED: u16 = 4004;
+/// WebSocket close code: the client's protocol is older than the server's `MIN_PROTOCOL`. It follows one `unsupported`
+/// (or, for a client that did not say its protocol, a `hello` it cannot read). The client should not reconnect.
+pub const CLOSE_UNSUPPORTED: u16 = 4005;
+
+/// Something a client and server use only when both list it. A socket's features are those both sides list; a
+/// protocol 2 socket has none. A message that needs one names it in `ServerMsg::feature` or `ClientMsg::feature`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum Feature {
+    CustomEmoji,
+    Polls,
+    Soundboard,
+}
+
+impl Feature {
+    pub const ALL: [Feature; 3] = [Feature::CustomEmoji, Feature::Polls, Feature::Soundboard];
+
+    /// The name on the wire and in the upgrade URL.
+    pub fn name(self) -> &'static str {
+        match self {
+            Feature::CustomEmoji => "custom_emoji",
+            Feature::Polls => "polls",
+            Feature::Soundboard => "soundboard",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Feature> {
+        Feature::ALL.into_iter().find(|f| f.name() == s)
+    }
+}
 
 /// A running screen share: the frame rate and video bitrate its sender chose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -127,17 +167,53 @@ pub enum ClientMsg {
     RestartIce,
 }
 
+impl ClientMsg {
+    /// The feature a socket must have for the server to take this message. No catch-all: a new message names one, or
+    /// `None` when protocol 2 clients may send it too ([ADR 0017](../../../docs/decisions/0017-protocol-contract.md)).
+    pub fn feature(&self) -> Option<Feature> {
+        match self {
+            ClientMsg::Join { .. }
+            | ClientMsg::Answer { .. }
+            | ClientMsg::SetVoiceState { .. }
+            | ClientMsg::ShareStart { .. }
+            | ClientMsg::ShareStop
+            | ClientMsg::Watch { .. }
+            | ClientMsg::Point { .. }
+            | ClientMsg::Leave
+            | ClientMsg::Check { .. }
+            | ClientMsg::Typing { .. }
+            | ClientMsg::DeclineRing { .. }
+            | ClientMsg::Ping
+            | ClientMsg::Resume { .. }
+            | ClientMsg::RestartIce => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
 pub enum ServerMsg {
     /// The first message on every socket. `rooms` and `voice` hold only what this user can see.
+    /// `protocol` and `features` are what the server picked for this socket; a server from before the protocol contract
+    /// sends neither (protocol 2, no features).
     Hello {
         me: Me,
         users: Vec<UserInfo>,
         rooms: Vec<RoomInfo>,
         voice: Vec<Peer>,
         unread: Vec<Unread>,
+        #[serde(default = "protocol_unsaid")]
+        protocol: u16,
+        #[serde(default)]
+        features: Vec<Feature>,
+    },
+    /// The client's protocol is too old for this server. The socket closes with `CLOSE_UNSUPPORTED` next.
+    Unsupported {
+        /// The protocol the client asked for.
+        protocol: u16,
+        min_protocol: u16,
+        server: ServerBuild,
     },
     Joined {
         user_id: String,
@@ -249,6 +325,45 @@ pub enum ServerMsg {
         #[ts(type = "number")]
         room_id: i64,
     },
+}
+
+pub(crate) fn protocol_unsaid() -> u16 {
+    PROTOCOL_UNSAID
+}
+
+impl ServerMsg {
+    /// The feature a socket must have to get this message; without it the socket's adapter drops it. No catch-all: a
+    /// new message names one, or `None` when a protocol 2 client can read it
+    /// ([ADR 0017](../../../docs/decisions/0017-protocol-contract.md)).
+    pub fn feature(&self) -> Option<Feature> {
+        match self {
+            ServerMsg::Hello { .. }
+            | ServerMsg::Unsupported { .. }
+            | ServerMsg::Joined { .. }
+            | ServerMsg::Resumed { .. }
+            | ServerMsg::ResumeFailed
+            | ServerMsg::Pong
+            | ServerMsg::Offer { .. }
+            | ServerMsg::PeerJoined { .. }
+            | ServerMsg::PeerLeft { .. }
+            | ServerMsg::PeerState { .. }
+            | ServerMsg::PeerShare { .. }
+            | ServerMsg::Watchers { .. }
+            | ServerMsg::Point { .. }
+            | ServerMsg::RoomsChanged { .. }
+            | ServerMsg::UserUpdated { .. }
+            | ServerMsg::UserCreated { .. }
+            | ServerMsg::ForceMuted { .. }
+            | ServerMsg::ShareStopped
+            | ServerMsg::MessageNew { .. }
+            | ServerMsg::MessageUpdated { .. }
+            | ServerMsg::Typing { .. }
+            | ServerMsg::Read { .. }
+            | ServerMsg::Error { .. }
+            | ServerMsg::RingStart { .. }
+            | ServerMsg::RingStop { .. } => None,
+        }
+    }
 }
 
 #[cfg(test)]

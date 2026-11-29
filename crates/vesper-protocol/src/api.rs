@@ -198,6 +198,12 @@ pub struct Me {
 pub struct ServerBuild {
     pub version: String,
     pub build: String,
+    /// The newest protocol this server speaks, and the oldest it still serves. 2 and 2 from a server before the
+    /// protocol contract.
+    #[serde(default = "crate::protocol_unsaid")]
+    pub protocol: u16,
+    #[serde(default = "crate::protocol_unsaid")]
+    pub min_protocol: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

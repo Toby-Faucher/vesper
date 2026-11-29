@@ -97,6 +97,7 @@ impl AppState {
                 rooms,
                 voice,
                 unread,
+                ..
             } => {
                 *self = AppState {
                     me: Some(me.clone()),
@@ -335,6 +336,8 @@ pub(crate) mod tests {
                 server: ServerBuild {
                     version: "1".into(),
                     build: "b".into(),
+                    protocol: vesper_protocol::PROTOCOL,
+                    min_protocol: vesper_protocol::MIN_PROTOCOL,
                 },
                 upload_max: 1,
             },

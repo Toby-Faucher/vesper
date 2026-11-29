@@ -4,4 +4,9 @@
  * The running server: `version` is the release number, `build` tells two builds of it apart
  * (the git commit, else the version). In `Me` (so in `hello` too) and in `/health`.
  */
-export type ServerBuild = { version: string, build: string, };
+export type ServerBuild = { version: string, build: string, 
+/**
+ * The newest protocol this server speaks, and the oldest it still serves. 2 and 2 from a server before the
+ * protocol contract.
+ */
+protocol: number, min_protocol: number, };

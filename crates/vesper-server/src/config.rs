@@ -176,6 +176,9 @@ impl Config {
         vesper_protocol::ServerBuild {
             version: crate::VERSION.into(),
             build: self.build.clone(),
+            // Until sockets negotiate (ADR 0017), this server speaks only protocol 2.
+            protocol: vesper_protocol::PROTOCOL_UNSAID,
+            min_protocol: vesper_protocol::PROTOCOL_UNSAID,
         }
     }
 }
