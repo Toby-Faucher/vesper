@@ -222,8 +222,9 @@ fn handle_command(
                     return;
                 }
             };
-            if let Some(old) = clients.iter_mut().find(|c| c.user == user) {
-                // Superseded: the retain at the top of the loop closes and removes it.
+            // Superseded: the retain at the top of the loop closes and removes them. Every one, not the
+            // first: two re-joins in one command drain leave an ended session ahead of a live one.
+            for old in clients.iter_mut().filter(|c| c.user == user) {
                 old.rtc.disconnect();
             }
             // Subscribe the newcomer to everyone already in the room.
