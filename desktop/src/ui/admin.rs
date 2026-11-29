@@ -1,4 +1,4 @@
-//! The admin pages (`web/src/routes/admin/`): Invites and Members for moderators, Rooms, Disk use and Server for the
+//! The admin pages (`web/src/routes/admin/`): Invites, Members and Emoji for moderators, Rooms, Disk use and Server for the
 //! owner too, through the same `/api` routes. The server enforces the same rules; this only keeps a member from pages
 //! that would answer 403. A new invite or reset link is shown once and lives in this state only: never stored, never
 //! logged (`Json`'s `Debug` hides it), gone with Done or when the session ends.
@@ -15,8 +15,8 @@ use gpui_component::{h_flex, v_flex};
 use reqwest::Method;
 use serde_json::{Value, json};
 use vesper_protocol::{
-    ApiErrorCode, DiskUse, InviteCreated, InviteInfo, ResetCreated, ResetInfo, Role, RoomInfo,
-    ServerStatus, UserInfo,
+    ApiErrorCode, CustomEmoji, DiskUse, EmojiAdders, Feature, InviteCreated, InviteInfo,
+    ResetCreated, ResetInfo, Role, RoomInfo, ServerStatus, UserInfo,
 };
 
 use super::Vesper;
@@ -27,12 +27,13 @@ use super::c::{
 };
 use super::settings::{At, fail_text, h3, on_bool, section, sections, text};
 use super::theme;
-use crate::net::Fail;
+use crate::net::{Cmd, Fail, Png};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Invites,
     Members,
+    Emoji,
     Rooms,
     Disk,
     Server,
@@ -43,6 +44,7 @@ impl Section {
         match self {
             Section::Invites => "Invites",
             Section::Members => "Members",
+            Section::Emoji => "Emoji",
             Section::Rooms => "Rooms",
             Section::Disk => "Disk use",
             Section::Server => "Server",
@@ -57,6 +59,7 @@ impl Section {
         [
             Section::Invites,
             Section::Members,
+            Section::Emoji,
             Section::Rooms,
             Section::Disk,
             Section::Server,
@@ -72,11 +75,12 @@ pub fn sections_for(role: Role) -> &'static [Section] {
         Role::Owner => &[
             Section::Invites,
             Section::Members,
+            Section::Emoji,
             Section::Rooms,
             Section::Disk,
             Section::Server,
         ],
-        Role::Moderator => &[Section::Invites, Section::Members],
+        Role::Moderator => &[Section::Invites, Section::Members, Section::Emoji],
         Role::Member => &[],
     }
 }
@@ -186,6 +190,8 @@ pub enum Ask {
     Reset(UserInfo),
     Revoke(InviteInfo),
     Archive(RoomInfo),
+    /// Delete a custom emoji, by name.
+    DeleteEmoji(String),
     Members(RoomInfo, Vec<String>),
 }
 
@@ -300,7 +306,7 @@ impl Vesper {
                 a.loading = true;
                 self.http("admin:server", Method::GET, "/api/admin/server", None);
             }
-            Section::Rooms => {}
+            Section::Emoji | Section::Rooms => {}
         }
     }
 
@@ -439,6 +445,24 @@ impl Vesper {
                 a.loading = false;
                 a.disk = Load::from(r);
             }
+            "emoji-add" => {
+                self.emoji_note = match r.map(serde_json::from_value::<CustomEmoji>) {
+                    Ok(Ok(e)) => format!("Added :{}:.", e.name),
+                    Ok(Err(_)) => String::new(),
+                    Err(f) => emoji_error(f),
+                };
+            }
+            "emoji-delete" => {
+                a.ask_busy = false;
+                match r {
+                    Ok(_) => {
+                        // emoji_changed brings the new list too; this shows it at once.
+                        self.model.emoji.retain(|e| e.name != arg);
+                        a.ask = None;
+                    }
+                    Err(f) => a.ask_error = fail_text(f),
+                }
+            }
             "server" => {
                 a.loading = false;
                 a.server = Load::from(r);
@@ -557,6 +581,7 @@ impl Vesper {
         let body = match s {
             Section::Invites => self.render_invites(window, cx),
             Section::Members => self.render_members(cx),
+            Section::Emoji => self.render_emoji(window, cx),
             Section::Rooms => self.render_rooms(window, cx),
             Section::Disk => self.render_disk(cx),
             Section::Server => self.render_server(cx),
@@ -1020,6 +1045,177 @@ impl Vesper {
                 .map_or_else(String::new, |d| d.format("%b %-d").to_string())
         };
         format!("Password reset {by} on {day} ({status})")
+    }
+
+    /// Admin > Emoji (`Emoji.svelte`): how many of the most, who may add, Add emoji (a name and a picture), then each
+    /// emoji with who added it and when, and Delete.
+    fn render_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let t = theme::tokens(cx).clone();
+        if !self.model.features.has(Feature::CustomEmoji) {
+            return section().child(text(
+                "This server does not have custom emoji.",
+                t.fg_2,
+                false,
+            ));
+        }
+        let name = self.page_input("emoji-name", false, window, cx);
+        let m = &self.model;
+        let who = if m.emoji_adders == EmojiAdders::Members {
+            "Anyone can add one."
+        } else {
+            "Moderators and the owner can add one."
+        };
+        let add = section().child(h3("Add emoji", cx)).child(
+            v_flex()
+                .max_w(px(480.))
+                .gap(px(12.))
+                .child(text(
+                    format!(
+                        "{} of {}. {who} Use one as :name: in a message.",
+                        m.emoji.len(),
+                        m.emoji_max
+                    ),
+                    t.fg_2,
+                    false,
+                ))
+                .child(
+                    Field::new("Name")
+                        .help("2 to 32 lowercase letters, digits or _. Empty: from the file name.")
+                        .child(
+                            h_flex()
+                                .gap(px(8.))
+                                .child(v_flex().flex_1().min_w_0().child(text_input(&name, cx)))
+                                .child(
+                                    div().debug_selector(|| "emoji-pick".into()).child(
+                                        Button::new("emoji-pick", "Choose a picture")
+                                            .primary()
+                                            .disabled(!m.can_add_emoji())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.pick_emoji_file(cx)
+                                            })),
+                                    ),
+                                ),
+                        ),
+                )
+                .when(!self.emoji_note.is_empty(), |d| {
+                    d.child(text(self.emoji_note.clone(), t.fg_2, false).mt(px(-4.)))
+                }),
+        );
+        let pics = super::chat::emoji_pictures(cx);
+        let cols = [
+            (Some(56.), ""),
+            (None, "Name"),
+            (Some(176.), "Added by"),
+            (Some(128.), "Added"),
+            (Some(96.), ""),
+        ];
+        let mut rows = vec![];
+        for e in &m.emoji {
+            let pic = pics
+                .get(&e.name)
+                .map(|i| super::md::emoji_img(i.clone(), 28.).into_any_element())
+                .unwrap_or_else(|| div().into_any_element());
+            let by = m
+                .state
+                .users
+                .get(&e.added_by)
+                .map_or("Someone".to_string(), |u| u.display_name.clone());
+            let ename = e.name.clone();
+            let sel = format!("emoji-delete-{}", e.name);
+            let del = div().debug_selector(move || sel.clone()).child(
+                Button::new(
+                    SharedString::from(format!("emoji-delete-{}", e.name)),
+                    "Delete",
+                )
+                .small()
+                .variant(Variant::DangerGhost)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let a = &mut this.page.admin;
+                    (a.ask, a.ask_error) = (Some(Ask::DeleteEmoji(ename.clone())), String::new());
+                    cx.notify();
+                })),
+            );
+            rows.push(row(
+                vec![
+                    (Some(56.), pic),
+                    (
+                        None,
+                        div()
+                            .font_family(t.font_mono.clone())
+                            .child(format!(":{}:", e.name))
+                            .into_any_element(),
+                    ),
+                    (Some(176.), div().ellipsis().child(by).into_any_element()),
+                    (
+                        Some(128.),
+                        div().child(day(e.created_at)).into_any_element(),
+                    ),
+                    (Some(96.), del.into_any_element()),
+                ],
+                cx,
+            ));
+        }
+        let list = section().child(h3("All emoji", cx)).map(|d| {
+            if m.emoji.is_empty() {
+                d.child(text("No emoji yet. Add the first one.", t.fg_2, false))
+            } else {
+                d.child(v_flex().child(head(&cols, cx)).children(rows))
+            }
+        });
+        sections(vec![add, list], cx)
+    }
+
+    /// Picks a picture for a new custom emoji, scales it to fit 128 px off the UI thread, and sends it. The name is
+    /// the one typed on Admin > Emoji, else made from the file name. How it went shows as `emoji_note`.
+    pub(super) fn pick_emoji_file(&mut self, cx: &mut Context<Self>) {
+        let typed = self.input_text("emoji-name", cx).trim().to_string();
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        self.emoji_note.clear();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let name = if typed.is_empty() {
+                emoji_name(
+                    &path
+                        .file_name()
+                        .map(|f| f.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                )
+            } else {
+                typed
+            };
+            let picture = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes =
+                        std::fs::read(&path).map_err(|_| super::account::PICTURE_UNREADABLE)?;
+                    emoji_picture(&bytes)
+                })
+                .await;
+            let _ = this.update(cx, |v, cx| {
+                match (vesper_protocol::valid_emoji_name(&name), picture) {
+                    (false, _) => v.emoji_note = EMOJI_NAME.into(),
+                    (true, Err(e)) => v.emoji_note = e.into(),
+                    (true, Ok(png)) => {
+                        let _ = v.cmds.send(Cmd::PutEmoji {
+                            name,
+                            picture: Png(png),
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn render_rooms(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -1559,6 +1755,25 @@ impl Vesper {
                         }),
                     )))
             }
+            Ask::DeleteEmoji(name) => Dialog::new(format!("Delete :{name}:?"))
+                .child(text(
+                    "It goes from the picker for everyone. Messages and reactions that use it show its name instead.",
+                    t.fg_2,
+                    false,
+                ))
+                .footer(h_flex().gap_2().child(cancel).child(go(
+                    "Delete",
+                    Variant::Danger,
+                    cx,
+                    Box::new(move |this, _, _| {
+                        this.http(
+                            format!("admin:emoji-delete:{name}"),
+                            Method::DELETE,
+                            format!("/api/emoji/{name}"),
+                            None,
+                        )
+                    }),
+                ))),
             Ask::Archive(r) => {
                 let id = r.id;
                 Dialog::new(format!("Archive {}?", r.name))
@@ -1714,6 +1929,83 @@ impl State {
 }
 
 /// A 400 on a room name is the name rule.
+/// Why a new custom emoji was refused, in words.
+fn emoji_error(f: Fail) -> String {
+    match f {
+        Fail::Api { status: 409, .. } => {
+            "An emoji with that name exists, or the server holds 200 already.".into()
+        }
+        Fail::Api { status: 400, .. } => {
+            "The server did not take that picture. Use a still PNG, JPEG or WebP.".into()
+        }
+        f => fail_text(f),
+    }
+}
+
+/// The text for a name that is not one.
+pub const EMOJI_NAME: &str = "Use 2 to 32 lowercase letters, digits or _ for the name.";
+
+/// `emojiName`: a name from a file name: lower case, other characters as `_`, at most 32.
+pub fn emoji_name(file: &str) -> String {
+    let stem = file
+        .rsplit_once('.')
+        .map_or(file, |(s, _)| s)
+        .to_lowercase();
+    let mut out = String::new();
+    for c in stem.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' {
+            out.push(c);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').chars().take(32).collect()
+}
+
+/// `fitSize`: the size a w x h picture is drawn at for an emoji: at most 128 a side, never larger, at least 1.
+pub fn emoji_fit(w: u32, h: u32) -> (u32, u32) {
+    let side = vesper_protocol::EMOJI_SIDE;
+    let k = (side as f64 / w.max(h).max(1) as f64).min(1.);
+    let f = |v: u32| ((v as f64 * k).round() as u32).max(1);
+    (f(w), f(h))
+}
+
+/// `emojiPicture`: a PNG, JPEG, WebP or GIF (its first frame) scaled to fit 128 px, aspect kept, as a still PNG.
+pub fn emoji_picture(file: &[u8]) -> Result<Vec<u8>, &'static str> {
+    use super::account::{PICTURE_TOO_LARGE, PICTURE_TYPE, PICTURE_UNREADABLE};
+    use image::ImageFormat as F;
+    if !matches!(
+        image::guess_format(file),
+        Ok(F::Png | F::Jpeg | F::WebP | F::Gif)
+    ) {
+        return Err(PICTURE_TYPE);
+    }
+    let img = image::load_from_memory(file).map_err(|_| PICTURE_UNREADABLE)?;
+    let (w, h) = emoji_fit(img.width(), img.height());
+    let mut rgba = img.into_rgba8();
+    crate::files::premultiply(&mut rgba);
+    let mut out_img = image::imageops::resize(&rgba, w, h, image::imageops::FilterType::Lanczos3);
+    crate::files::unpremultiply(&mut out_img);
+    let mut out = std::io::Cursor::new(vec![]);
+    out_img
+        .write_to(&mut out, F::Png)
+        .map_err(|_| PICTURE_UNREADABLE)?;
+    let out = out.into_inner();
+    if out.len() > vesper_protocol::EMOJI_MAX_BYTES {
+        return Err(PICTURE_TOO_LARGE);
+    }
+    Ok(out)
+}
+
+/// "Nov 29, 2026" in the system's words for the month.
+fn day(ms: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map_or_else(String::new, |d| d.format("%b %-d, %Y").to_string())
+}
+
 fn room_name_error(f: Fail) -> String {
     match f {
         Fail::Api {
@@ -1731,4 +2023,31 @@ fn date_time(ms: i64) -> String {
         .timestamp_millis_opt(ms)
         .single()
         .map_or_else(String::new, |d| d.format("%b %-d, %-I:%M %p").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emoji_names_and_pictures_like_the_web() {
+        assert_eq!(emoji_name("Sam Bruh!.PNG"), "sam_bruh");
+        assert_eq!(emoji_name("__x__.webp"), "x");
+        assert_eq!(emoji_name(&format!("{}.png", "a".repeat(40))).len(), 32);
+        assert_eq!(emoji_fit(512, 512), (128, 128));
+        assert_eq!(emoji_fit(1000, 250), (128, 32));
+        assert_eq!(emoji_fit(64, 40), (64, 40));
+        assert_eq!(emoji_fit(10000, 1), (128, 1));
+        let mut src = std::io::Cursor::new(vec![]);
+        image::RgbaImage::from_pixel(300, 150, image::Rgba([200, 100, 50, 255]))
+            .write_to(&mut src, image::ImageFormat::Png)
+            .unwrap();
+        let out = emoji_picture(&src.into_inner()).unwrap();
+        let img = image::load_from_memory(&out).unwrap();
+        assert_eq!((img.width(), img.height()), (128, 64));
+        assert_eq!(
+            emoji_picture(b"<svg/>"),
+            Err(super::super::account::PICTURE_TYPE)
+        );
+    }
 }

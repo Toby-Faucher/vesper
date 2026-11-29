@@ -21,6 +21,8 @@ pub enum Md {
     /// The parsed href, which is also the text shown.
     Link(String),
     Mention(String),
+    /// A custom emoji's `:name:` (feature `custom_emoji`): its picture when the server has it, else the name as text.
+    Emoji(String),
 }
 
 const MAX_DEPTH: usize = 4;
@@ -63,6 +65,16 @@ fn ws(c: Option<char>) -> bool {
 
 fn word(c: Option<char>) -> bool {
     c.is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Where a `:name:` that starts at `i` ends (after its closing colon): 2 to 32 of `a-z`, `0-9` and `_`.
+fn emoji_at(s: &[char], i: usize) -> Option<usize> {
+    let n = s[i + 1..]
+        .iter()
+        .take(33)
+        .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || **c == '_')
+        .count();
+    ((2..=32).contains(&n) && s.get(i + 1 + n) == Some(&':')).then_some(i + n + 2)
 }
 
 fn name_char(c: Option<char>) -> bool {
@@ -204,6 +216,10 @@ fn inline(src: &str) -> Vec<Md> {
                 Some(href) => emit(Md::Link(href), j, &mut i, &mut start),
                 None => i = j,
             }
+        } else if ch == ':' && !word(prev) && emoji_at(&s, i).is_some() {
+            // Not after a word character, so a time like 10:30:45 stays text.
+            let j = emoji_at(&s, i).expect("checked");
+            emit(Md::Emoji(text(i + 1, j - 1)), j, &mut i, &mut start);
         } else if ch == '@' && !name_char(prev) && prev != Some('@') {
             let mut j = i + 1;
             while name_char(at(j)) {
@@ -414,6 +430,11 @@ pub fn plain(nodes: &[Md]) -> String {
                     out.push('@');
                     out.push_str(u);
                 }
+                Md::Emoji(n) => {
+                    out.push(':');
+                    out.push_str(n);
+                    out.push(':');
+                }
                 Md::Quote(c) | Md::H(_, c) | Md::Li(c) => {
                     out.push(' ');
                     walk(c, out);
@@ -457,6 +478,28 @@ mod tests {
             B(c) | I(c) | S(c) | Quote(c) | Li(c) | H(_, c) | Ul(c) | Ol(_, c) => c,
             _ => &[],
         }
+    }
+
+    #[test]
+    fn custom_emoji_at_a_word_start_never_in_a_time_or_a_word() {
+        assert_eq!(
+            parse("count me in :sambruh: :a_1:!"),
+            [
+                t("count me in "),
+                Emoji("sambruh".into()),
+                t(" "),
+                Emoji("a_1".into()),
+                t("!")
+            ]
+        );
+        assert_eq!(parse("**:pog:**"), [B(vec![Emoji("pog".into())])]);
+        let long = format!(":{}:", "z".repeat(33));
+        for s in [
+            "10:30:45", "a:pog:", ":Pog:", ":a:", ":pog", ": pog :", ":<img>:", &long,
+        ] {
+            assert_eq!(parse(s), [t(s)], "{s}");
+        }
+        assert_eq!(plain(&parse("hi :pog:")), "hi :pog:");
     }
 
     #[test]
@@ -619,6 +662,9 @@ mod tests {
             "_".repeat(big),
             "~".repeat(big),
             "`".repeat(big),
+            ":".repeat(big),
+            ":ab:".repeat(big / 4),
+            ":ab".repeat(big / 3),
             "**a".repeat(big / 3),
             "*a ".repeat(big / 3),
             "> ".repeat(big / 2),

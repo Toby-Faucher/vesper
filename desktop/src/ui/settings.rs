@@ -361,6 +361,13 @@ impl Vesper {
             self.account_answer(t, result, window, cx);
         } else if let Some(t) = tag.strip_prefix("admin:") {
             self.admin_answer(t, result, cx);
+        } else if tag == crate::model::EMOJI_LIST {
+            if let Ok(list) =
+                result.and_then(|v| serde_json::from_value(v).map_err(|_| Fail::NotVesper))
+            {
+                self.model.emoji_loaded(list);
+            }
+            self.sync_pictures(window, cx);
         } else if tag == "accent" {
             self.accent_answer(result);
         }

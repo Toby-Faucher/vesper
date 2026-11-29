@@ -584,6 +584,14 @@ chunk). Clients scale a picture down before they send it; the server never decod
 the bytes in the `custom_emoji` table like avatars. A message uses one as `:name:` in its body; a reaction stores the token.
 A deleted emoji leaves its reactions, and clients show the name. Tests: `tests/emoji.rs`, `avatars.rs` `emoji_are_small_and_still`.
 
+In the desktop app (`model.rs`, `ui/chat.rs`, `ui/md.rs`, `ui/admin.rs`) the list loads after a `hello` that has the feature and
+follows `emoji_changed`; each picture is fetched like a profile picture and kept in `c::EmojiPictures`. A text run cannot hold an
+image, so a paragraph with a loaded `:name:` is drawn as its texts and 20 px pictures in a row that wraps. The composer's emoji
+button opens a picker (Ours first, then four small sets); its Add emoji takes the name from the file name. Admin > Emoji (moderators
+and the owner) lists, adds with a typed name, and deletes. A picture is scaled to fit 128 px and sent as PNG (`admin::emoji_picture`).
+Tests: `desktop/tests/chat.rs` `a_custom_emoji_is_added_seen_and_used_as_a_reaction`, the view test
+`custom_emoji_show_in_messages_reactions_and_the_picker`.
+
 Uploads (`uploads.rs`, store `uploads.rs`): one file per request, sent as the raw body (no multipart). Rules:
 
 - **Size.** At most `VESPER_UPLOAD_MAX_MB` ([env.md](env.md), 100 MiB by default). `Me.upload_max` tells the client, which

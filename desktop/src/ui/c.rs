@@ -750,6 +750,13 @@ impl Pictures {
     }
 }
 
+/// Custom emoji pictures by name, each with its version: the same cache as [`Pictures`], kept in step with
+/// `Model::emoji` (`Vesper::sync_pictures`).
+#[derive(Default)]
+pub struct EmojiPictures(pub Pictures);
+
+impl Global for EmojiPictures {}
+
 /// `Avatar.svelte`: initials on the user's slot colour in `--on-avatar`, `--weight-ui`; 16 (the 20 scaled to 0.8), 20, 32 or 40 px
 /// (12/16, 13/20, 16/24 text; one letter at 16 and 20). `speaking` draws a 2 px `--bg-sidebar` gap and a 2 px accent ring; muted or deafened
 /// a danger glyph at the bottom right at 32 and 40. The user's picture ([`Pictures`]), once loaded, covers the

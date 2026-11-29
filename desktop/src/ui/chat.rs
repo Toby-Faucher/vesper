@@ -152,6 +152,10 @@ pub struct Tl {
     copied: Option<(i64, usize, Instant)>,
     /// The formatting help is open.
     pub help: bool,
+    /// The composer's emoji picker is open, its tab, and the emoji under the pointer (its foot names it).
+    pub emoji: bool,
+    emoji_tab: usize,
+    emoji_hover: String,
     /// When each popup (menu, picker, @ list, typing mark) showed, by name: this frame's and the last frame's.
     pops: HashMap<String, Instant>,
     pops_last: HashMap<String, Instant>,
@@ -177,6 +181,63 @@ impl Tl {
             None => 1.,
         }
     }
+}
+
+/// The composer picker's common emoji after Ours (`EmojiPicker.svelte` SETS): enough for a group chat without a full
+/// emoji table.
+const EMOJI_SETS: [(&str, &str); 4] = [
+    (
+        "People",
+        "😀 😂 🙂 😉 😍 🥰 😎 🤔 😅 😭 😤 😴 🙃 😬 🤯 🥳 👍 👎 👏 🙌 🙏 💪 👀 🤝 👋 ✌️ 🤞 🫡 💀 🤡 🫠 🙈",
+    ),
+    (
+        "Nature",
+        "🐶 🐱 🦊 🐻 🐼 🐸 🐙 🦄 🐝 🌱 🌵 🌲 🌸 🌻 🍄 🌙 ⭐ ☀️ 🌈 ⚡ ❄️ 🔥 🌊 💧",
+    ),
+    (
+        "Food",
+        "🍕 🍔 🍟 🌮 🍣 🍜 🍩 🍪 🎂 🍫 🍿 🍎 🍌 🍓 🥑 🌶️ ☕ 🍵 🍺 🍷 🥤 🧃",
+    ),
+    (
+        "Things",
+        "❤️ 💔 ✨ 🎉 🎮 🎲 🎧 🎵 📷 💻 📱 🔔 💡 📌 ✅ ❌ ❓ ❗ 💯 🚀 🏆 🎯 ⏰ 🗓️",
+    ),
+];
+
+/// How many of the custom emoji a message uses (in its text or as reactions) have their picture here: a row is drawn
+/// again when one comes or goes.
+pub(super) fn emoji_shown(m: &Message, pics: &HashMap<String, Arc<RenderImage>>) -> usize {
+    if pics.is_empty() {
+        return 0;
+    }
+    let reactions = m
+        .reactions
+        .iter()
+        .filter(|r| vesper_protocol::emoji_token(&r.emoji).is_some_and(|n| pics.contains_key(n)))
+        .count();
+    let text = if m.body.contains(':') {
+        pics.keys()
+            .filter(|n| m.body.contains(&format!(":{n}:")))
+            .count()
+    } else {
+        0
+    };
+    reactions + text
+}
+
+/// The custom emoji pictures loaded so far, by name, for drawing a message.
+pub(super) fn emoji_pictures(cx: &App) -> HashMap<String, Arc<RenderImage>> {
+    cx.try_global::<c::EmojiPictures>()
+        .map(|p| {
+            p.0.0
+                .iter()
+                .filter_map(|(name, (_, pic))| match pic {
+                    c::Pic::Ready(i) => Some((name.clone(), i.clone())),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -757,7 +818,7 @@ impl Vesper {
             let nodes = parse(&msg.body);
             inline = md::ends_inline(&nodes);
             let this = cx.weak_entity();
-            let ctx = self.md_ctx(
+            let mut ctx = self.md_ctx(
                 id,
                 t,
                 Rc::new(move |block, code, _, cx| {
@@ -773,6 +834,7 @@ impl Vesper {
                     });
                 }),
             );
+            ctx.emoji = emoji_pictures(cx);
             text = md::render(&nodes, &ctx);
         }
         if let Some(n) = note {
@@ -872,6 +934,7 @@ impl Vesper {
                 .filter(|c| c.0 == id && c.2.elapsed() < Duration::from_secs(2))
                 .map(|c| c.1),
             on_copy,
+            emoji: HashMap::new(),
         }
     }
 
@@ -945,7 +1008,8 @@ impl Vesper {
                 continue;
             }
             if !filler(msg) {
-                let ctx = self.md_ctx(id, tokens(cx), Rc::new(|_, _, _, _| {}));
+                let mut ctx = self.md_ctx(id, tokens(cx), Rc::new(|_, _, _, _| {}));
+                ctx.emoji = emoji_pictures(cx);
                 for (part, text) in md::texts(&parse(&msg.body), &ctx) {
                     put(part, text);
                 }
@@ -1170,6 +1234,51 @@ impl Vesper {
                     .on_click(cx.listener(move |this, _, _, cx| this.act(|m| m.react(id, e), cx)))
                     .child(*e)
             }));
+        // The group's own emoji under the quick three, six to a row (feature `custom_emoji`).
+        let pics = emoji_pictures(cx);
+        let ours: Vec<_> = self
+            .model
+            .emoji
+            .iter()
+            .filter_map(|e| pics.get(&e.name).map(|i| (e.name.clone(), i.clone())))
+            .collect();
+        let line = t.line_subtle;
+        let ours_grid =
+            (!ours.is_empty()).then(|| {
+                div()
+                    .id(SharedString::from(format!("picker-ours-{id}")))
+                    .debug_selector(move || format!("picker-ours-{id}"))
+                    .mt(px(4.))
+                    .pt(px(4.))
+                    .border_t_1()
+                    .border_color(line)
+                    .max_h(px(144.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_wrap()
+                    .w(px(6. * 36.))
+                    .gap(px(4.))
+                    .children(ours.into_iter().map(|(name, image)| {
+                        let token = format!(":{name}:");
+                        let on = has(&token);
+                        let sel = format!("pick-{id}-{name}");
+                        div()
+                            .id(SharedString::from(sel.clone()))
+                            .debug_selector(move || sel.clone())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(32.))
+                            .rounded(t.radius)
+                            .when(on, |d| d.bg(hover))
+                            .hover(move |s| s.bg(hover))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.act(|m| m.react(id, &token), cx)
+                            }))
+                            .child(md::emoji_img(image, 22.))
+                    }))
+            });
         div()
             .absolute()
             .top(px(24.))
@@ -1189,7 +1298,8 @@ impl Vesper {
                                         this.model.picking = None;
                                         cx.notify();
                                     }))
-                                    .child(row),
+                                    .child(row)
+                                    .children(ours_grid),
                             ),
                         ),
                 )
@@ -1272,6 +1382,7 @@ impl Vesper {
         let me = s.my_id().to_string();
         let id = msg.id;
         let mut moving = false;
+        let pics = emoji_pictures(cx);
         let pills: Vec<AnyElement> = msg
             .reactions
             .iter()
@@ -1280,6 +1391,8 @@ impl Vesper {
                 let on = r.user_ids.contains(&me);
                 let emoji = r.emoji.clone();
                 let pick = r.emoji.clone();
+                // A custom emoji's `:name:` draws its picture once loaded; its name until then, or once deleted.
+                let pic = vesper_protocol::emoji_token(&r.emoji).and_then(|n| pics.get(n).cloned());
                 let bump = self
                     .tl
                     .bumps
@@ -1312,7 +1425,10 @@ impl Vesper {
                         .text_size(px(12. * k))
                         .line_height(px(16. * k))
                         .opacity(opacity)
-                        .child(emoji.clone())
+                        .map(|d| match &pic {
+                            Some(i) => d.child(md::emoji_img(i.clone(), 16. * k)),
+                            None => d.child(emoji.clone()),
+                        })
                         .child(
                             div()
                                 .relative()
@@ -1838,6 +1954,7 @@ impl Vesper {
         let tray = self.upload_tray(room, &t, window, cx);
         let people = self.mention_list(&t, now, cx);
         let help = self.tl.help.then(|| self.help(&t, now, cx));
+        let emoji_pop = self.tl.emoji.then(|| self.emoji_picker(&t, now, cx));
         let send_fg: Hsla = if can_send {
             t.accent_fg.into()
         } else {
@@ -1856,6 +1973,17 @@ impl Vesper {
                 ),
             )
             .children(help);
+        let emoji_button = div()
+            .relative()
+            .child(
+                composer_icon("emoji-button", "smile", t.fg_2.into(), true, window, cx).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.tl.emoji = !this.tl.emoji;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .children(emoji_pop);
         let send = composer_icon("send", "send", send_fg, can_send, window, cx).on_click(
             cx.listener(|this, _, window, cx| this.send(&super::SendMessage, window, cx)),
         );
@@ -1897,6 +2025,7 @@ impl Vesper {
                             ),
                         )
                         .children(counter)
+                        .child(emoji_button)
                         .child(help_button)
                         .child(send),
                 )
@@ -2421,6 +2550,202 @@ impl Vesper {
         )
     }
 
+    /// The composer's emoji picker over its button (`EmojiPicker.svelte`): tabs (Ours first, with the feature), an 8
+    /// column grid of 34 px cells, and a foot that names the emoji under the pointer and offers Add emoji to whoever
+    /// may add one. A pick goes into the composer at the caret.
+    fn emoji_picker(&mut self, t: &Tokens, now: Instant, cx: &mut Context<Self>) -> AnyElement {
+        let at = self.tl.shown_since("emoji".into(), now);
+        let o = self.tl.pop(&t.motion, at, now);
+        let ours = self
+            .model
+            .features
+            .has(vesper_protocol::Feature::CustomEmoji);
+        let tabs: Vec<&'static str> = ours
+            .then_some("Ours")
+            .into_iter()
+            .chain(EMOJI_SETS.iter().map(|(n, _)| *n))
+            .collect();
+        let tab = self.tl.emoji_tab.min(tabs.len() - 1);
+        let hover = t.bg_hover;
+        let pics = emoji_pictures(cx);
+        // (text put in the composer, its picture or its glyph)
+        let cells: Vec<(String, Result<Arc<RenderImage>, &'static str>)> = if tabs[tab] == "Ours" {
+            self.model
+                .emoji
+                .iter()
+                .filter_map(|e| {
+                    pics.get(&e.name)
+                        .map(|i| (format!(":{}:", e.name), Ok(i.clone())))
+                })
+                .collect()
+        } else {
+            let set = EMOJI_SETS
+                .iter()
+                .find(|(n, _)| *n == tabs[tab])
+                .map_or("", |s| s.1);
+            set.split(' ').map(|e| (e.to_string(), Err(e))).collect()
+        };
+        let empty = cells.is_empty();
+        let tab_row = div()
+            .flex()
+            .gap(px(2.))
+            .children(tabs.iter().enumerate().map(|(i, name)| {
+                let on = i == tab;
+                let sel = format!("emoji-tab-{name}");
+                div()
+                    .id(SharedString::from(sel.clone()))
+                    .debug_selector(move || sel.clone())
+                    .h(px(24.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .rounded(t.radius_sm)
+                    .text_size(px(12.))
+                    .text_color(if on { t.fg } else { t.fg_2 })
+                    .when(on, |d| d.bg(t.bg_selected))
+                    .hover(move |s| s.bg(hover))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tl.emoji_tab = i;
+                        cx.notify();
+                    }))
+                    .child(*name)
+            }));
+        let grid = div()
+            .id("emoji-grid")
+            .mt(px(8.))
+            .h(px(156.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_wrap()
+            .content_start()
+            .gap(px(2.))
+            .when(empty, |d| {
+                d.child(
+                    div()
+                        .p(px(8.))
+                        .text_color(t.fg_3)
+                        .child("No emoji of your own yet."),
+                )
+            })
+            .children(cells.into_iter().enumerate().map(|(i, (text, look))| {
+                let sel = format!("emoji-cell-{i}");
+                let (put, name) = (text.clone(), text.clone());
+                div()
+                    .id(SharedString::from(sel.clone()))
+                    .debug_selector(move || sel.clone())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(34.))
+                    .rounded(t.radius)
+                    .text_size(px(20.))
+                    .hover(move |s| s.bg(hover))
+                    .cursor_pointer()
+                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                        if *on && this.tl.emoji_hover != name {
+                            this.tl.emoji_hover = name.clone();
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.tl.emoji = false;
+                        this.insert_emoji(&put, window, cx);
+                    }))
+                    .map(|d| match look {
+                        Ok(i) => d.child(md::emoji_img(i, 24.)),
+                        Err(g) => d.child(g),
+                    })
+            }));
+        let add = self.model.can_add_emoji().then(|| {
+            div()
+                .id("emoji-add")
+                .debug_selector(|| "emoji-add".into())
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(24.))
+                .px(px(6.))
+                .rounded(t.radius_sm)
+                .text_color(t.fg_2)
+                .hover(move |s| s.bg(hover))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.pick_emoji_file(cx)))
+                .child(icon("upload").text_color(t.fg_2))
+                .child("Add emoji")
+        });
+        let foot_text = if self.emoji_note.is_empty() {
+            self.tl.emoji_hover.clone()
+        } else {
+            self.emoji_note.clone()
+        };
+        let foot = div()
+            .mt(px(8.))
+            .pt(px(8.))
+            .border_t_1()
+            .border_color(t.line_subtle)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .h(px(28.))
+            .child(div().min_w_0().truncate().text_color(t.fg).child(foot_text))
+            .children(add);
+        div()
+            .absolute()
+            .right_0()
+            .top(px(-4.))
+            .child(
+                deferred(
+                    anchored()
+                        .anchor(Corner::BottomRight)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(
+                            popover_frame(cx)
+                                .id("emoji-picker")
+                                .debug_selector(|| "emoji-picker".into())
+                                .opacity(o)
+                                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                    this.tl.emoji = false;
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .w(px(8. * 36. + 8.))
+                                        .p(px(8.))
+                                        .flex()
+                                        .flex_col()
+                                        .child(tab_row)
+                                        .child(grid)
+                                        .child(foot),
+                                ),
+                        ),
+                )
+                .with_priority(1),
+            )
+            .into_any_element()
+    }
+
+    /// Puts `text` at the composer's caret, with a space before it when it would touch a word.
+    fn insert_emoji(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |i, cx| {
+            let value = i.value();
+            let at = i.cursor().min(value.len());
+            let pad = value
+                .get(..at)
+                .and_then(|b| b.chars().last())
+                .is_some_and(|c| !c.is_whitespace());
+            let put = if pad {
+                format!(" {text}")
+            } else {
+                text.to_string()
+            };
+            i.insert(put, window, cx);
+            i.focus(window, cx);
+        });
+        cx.notify();
+    }
+
     /// The formatting help over its button (`Popover` side top): 288 px, 8 px padding, the marks and what they make.
     fn help(&mut self, t: &Tokens, now: Instant, cx: &mut Context<Self>) -> AnyElement {
         let at = self.tl.shown_since("help".into(), now);
@@ -2435,7 +2760,7 @@ impl Vesper {
                 .text_size(px(12.))
                 .child(s)
         };
-        let rows: [(&[&'static str], &'static str); 11] = [
+        let rows: [(&[&'static str], &'static str); 12] = [
             (&["**bold**"], "bold"),
             (&["*italic*"], "italic"),
             (&["~~strike~~"], "strike"),
@@ -2447,6 +2772,7 @@ impl Vesper {
             (&["---"], "rule"),
             (&["https://..."], "link"),
             (&["@name"], "mention"),
+            (&[":name:"], "one of the group's emoji"),
         ];
         div().absolute().left_0().top(px(-4.)).child(
             deferred(

@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use vesper_protocol::compat::Features;
-use vesper_protocol::{ClientMsg, ErrorCode, ForceMute, Message, Role, RoomKind, ServerMsg};
+use vesper_protocol::{
+    ClientMsg, CustomEmoji, EmojiAdders, EmojiList, ErrorCode, Feature, ForceMute, Message, Role,
+    RoomKind, ServerMsg,
+};
 
 use crate::net::{Cmd, Event};
 use crate::settings::Settings;
@@ -333,6 +336,9 @@ impl Call {
     }
 }
 
+/// The `Event::Http` tag of the custom emoji list.
+pub const EMOJI_LIST: &str = "emoji:list";
+
 #[derive(Debug)]
 pub struct Model {
     pub screen: Screen,
@@ -394,6 +400,12 @@ pub struct Model {
     /// The features the server picked for this socket (`hello.features`, ADR 0017). Show a feature only while it is
     /// here: a server that does not serve it (an older one) leaves it out.
     pub features: Features,
+    /// The group's own emoji (feature `custom_emoji`), by name: `GET /api/emoji` after a hello that has the feature,
+    /// then each `emoji_changed`. Empty without the feature.
+    pub emoji: Vec<CustomEmoji>,
+    /// Who may add one (`VESPER_EMOJI_ADD`), and how many the server holds at most.
+    pub emoji_adders: EmojiAdders,
+    pub emoji_max: u32,
     /// Incoming DM calls (room, caller), oldest first: the first one shows.
     pub rings: Vec<(i64, String)>,
     /// A person card's request runs (`dm`, `force-mute`, ...), and why the last one failed.
@@ -539,6 +551,9 @@ impl Default for Model {
             saved: None,
             retry_at: None,
             features: Features::NONE,
+            emoji: vec![],
+            emoji_adders: EmojiAdders::Members,
+            emoji_max: vesper_protocol::EMOJI_MAX as u32,
             rings: vec![],
             person_busy: "",
             person_error: String::new(),
@@ -743,6 +758,7 @@ impl Model {
             Event::Image { .. }
             | Event::Full { .. }
             | Event::Avatar { .. }
+            | Event::EmojiPicture { .. }
             | Event::Searched { .. } => {}
             Event::Downloaded { path, open } => {
                 if !open {
@@ -798,6 +814,7 @@ impl Model {
         self.chat.apply(&m);
         let mut cmds = vec![];
         match &m {
+            ServerMsg::EmojiChanged { emoji } => self.emoji = emoji.clone(),
             ServerMsg::Typing { room_id, user_id } => {
                 let until = Instant::now() + TYPING_FOR;
                 self.typing
@@ -825,6 +842,16 @@ impl Model {
         if let ServerMsg::Hello { features, .. } = &m {
             (self.online, self.notice, self.retry_at) = (true, String::new(), None);
             self.features = features.iter().copied().collect();
+            if self.features.has(Feature::CustomEmoji) {
+                cmds.push(Cmd::Http {
+                    tag: EMOJI_LIST.into(),
+                    method: reqwest::Method::GET,
+                    path: "/api/emoji".into(),
+                    body: None,
+                });
+            } else {
+                self.emoji.clear();
+            }
             let theirs = self.state.me.as_ref().map(|m| m.server.version.as_str());
             if theirs.is_some_and(|v| newer(v, vesper_protocol::VERSION)) {
                 self.notice = UPDATE_APP.into();
@@ -1767,6 +1794,27 @@ impl Model {
         None
     }
 
+    /// The answer to `GET /api/emoji` (tag [`EMOJI_LIST`]). Kept only while the socket has the feature.
+    pub fn emoji_loaded(&mut self, list: EmojiList) {
+        if self.features.has(Feature::CustomEmoji) {
+            (self.emoji, self.emoji_adders, self.emoji_max) = (list.emoji, list.adders, list.max);
+        }
+    }
+
+    /// Whether this person may add a custom emoji now: the feature, `VESPER_EMOJI_ADD`, and room under the cap.
+    pub fn can_add_emoji(&self) -> bool {
+        let role = self.state.me.as_ref().map(|m| m.user.role);
+        self.features.has(Feature::CustomEmoji)
+            && (self.emoji_adders == EmojiAdders::Members
+                || matches!(role, Some(Role::Owner | Role::Moderator)))
+            && self.emoji.len() < self.emoji_max as usize
+    }
+
+    /// The custom emoji called `name`, when the server has it.
+    pub fn find_emoji(&self, name: &str) -> Option<&CustomEmoji> {
+        self.emoji.iter().find(|e| e.name == name)
+    }
+
     pub fn sign_out(&mut self) -> Vec<Cmd> {
         self.reset(Screen::SignIn, "");
         vec![Cmd::Logout]
@@ -1924,7 +1972,7 @@ impl Model {
         self.state.me.as_ref().map_or(UPLOAD_MAX, |m| m.upload_max)
     }
 
-    fn find(&self, id: i64) -> Option<&Message> {
+    pub fn find(&self, id: i64) -> Option<&Message> {
         self.log()?.messages.iter().find(|m| m.id == id)
     }
 
@@ -3780,6 +3828,59 @@ mod tests {
         assert!(!m.features.has(Feature::CustomEmoji));
         server(&mut m, hello());
         assert_eq!(m.features, Features::NONE, "a later hello replaces them");
+    }
+
+    #[test]
+    fn custom_emoji_load_only_with_the_feature_and_follow_emoji_changed() {
+        use vesper_protocol::{CustomEmoji, EmojiAdders, EmojiList, Feature};
+        let e = |n: &str| CustomEmoji {
+            name: n.into(),
+            version: "v".into(),
+            added_by: "b".into(),
+            created_at: 1,
+        };
+        let list = |adders| EmojiList {
+            emoji: vec![e("pog")],
+            adders,
+            max: 200,
+        };
+        let mut m = signed_in();
+        let cmds = server(&mut m, hello());
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, Cmd::Http { tag, .. } if tag == EMOJI_LIST)),
+            "no feature, no list"
+        );
+        m.emoji_loaded(list(EmojiAdders::Members));
+        assert!(
+            m.emoji.is_empty(),
+            "a late answer without the feature is not kept"
+        );
+        assert!(!m.can_add_emoji());
+
+        let mut hi = hello();
+        if let ServerMsg::Hello { features, .. } = &mut hi {
+            *features = vec![Feature::CustomEmoji];
+        }
+        let cmds = server(&mut m, hi);
+        assert!(cmds.iter().any(|c| matches!(c, Cmd::Http { tag, path, .. } if tag == EMOJI_LIST && path == "/api/emoji")));
+        m.emoji_loaded(list(EmojiAdders::Moderators));
+        assert_eq!(m.find_emoji("pog"), Some(&e("pog")));
+        assert!(!m.can_add_emoji(), "a member, with moderators only");
+        m.emoji_loaded(list(EmojiAdders::Members));
+        assert!(m.can_add_emoji());
+        server(
+            &mut m,
+            ServerMsg::EmojiChanged {
+                emoji: vec![e("a1"), e("b2")],
+            },
+        );
+        assert_eq!(m.emoji.len(), 2);
+        assert_eq!(m.find_emoji("pog"), None);
+        // A later hello without the feature clears them.
+        server(&mut m, hello());
+        assert!(m.emoji.is_empty());
     }
 
     #[test]
