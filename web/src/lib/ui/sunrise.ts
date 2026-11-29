@@ -3,9 +3,11 @@
 // nothing moves while the call runs. Leaving, or a join that fails, just stops.
 export type Sun = 'breathe' | 'rise' | null;
 
-export function sun(prev: Sun, o: { connecting: boolean; joined: boolean }): Sun {
+// Under reduced motion there is no rise: the call comes up straight to the static band (a rise cut to a hundredth of a
+// millisecond is still a transform animation, and nothing may move).
+export function sun(prev: Sun, o: { connecting: boolean; joined: boolean; reduced?: boolean }): Sun {
   if (o.connecting) return 'breathe';
-  if (prev === 'breathe' && o.joined) return 'rise';
+  if (prev === 'breathe' && o.joined) return o.reduced ? null : 'rise';
   if (prev === 'rise' && o.joined) return 'rise'; // held until its animation ends (Shell clears it)
   return null;
 }
