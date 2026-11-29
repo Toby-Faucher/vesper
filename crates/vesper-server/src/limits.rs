@@ -188,7 +188,8 @@ mod tests {
         );
         let ms = Duration::from_millis;
         l.check(Kind::Typing, "u r", now + ms(250)).unwrap();
-        assert!(l.check(Kind::Typing, "u r", now + ms(300)).is_err());
+        let wait = l.check(Kind::Typing, "u r", now + ms(300)).unwrap_err();
+        assert!(wait.abs_diff(ms(200)) < ms(1), "{wait:?}");
         l.check(Kind::Typing, "u r", now + ms(500)).unwrap();
     }
 
