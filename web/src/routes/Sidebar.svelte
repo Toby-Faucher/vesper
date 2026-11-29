@@ -7,7 +7,7 @@
   import { navigate, session } from '../lib/session.svelte';
   import { voice } from '../lib/voice.svelte';
   import { setCollapsed } from '../lib/ui/sidebar.svelte';
-  import { glide } from '../lib/ui/motion';
+  import { glide, spotlight } from '../lib/ui/motion';
   import { layers } from '../lib/ui/layers.svelte';
   import { isMac } from '../lib/ui/keys';
   import { intent } from '../lib/ui/intent';
@@ -64,7 +64,7 @@
     </span>
   </div>
 
-  <nav bind:this={nav} aria-label="Rooms" class="relative isolate min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+  <nav bind:this={nav} {@attach spotlight} aria-label="Rooms" class="relative isolate min-h-0 flex-1 overflow-y-auto px-2 pb-3">
     {#if dms.length}
       <h2 class="flex h-7 items-center px-2 text-xs text-fg-3">Direct messages</h2>
       <ul class="mb-2 flex flex-col gap-px">
@@ -104,6 +104,26 @@
 </aside>
 
 <style>
+  /* The spotlight (spotlight in motion-late.ts): a 140 px light under the pointer, and a 1 px ring on the rows near it (a 90 px light
+     masked to the row's edge). Fixed backgrounds, so one pointer position in the viewport serves the list and every row.
+     Never in a call, and never under reduced motion. */
+  @media (prefers-reduced-motion: no-preference) {
+    :global(:root:not([data-call])) nav:global([data-spot]) {
+      background-image: radial-gradient(140px circle at var(--spot-x) var(--spot-y), var(--spot-fill), transparent 70%);
+      background-attachment: fixed;
+    }
+    :global(:root:not([data-call])) nav:global([data-spot]) :global(.row) { position: relative; }
+    :global(:root:not([data-call])) nav:global([data-spot]) :global(.row)::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      padding: 1px;
+      border-radius: inherit;
+      pointer-events: none;
+      background: radial-gradient(90px circle at var(--spot-x) var(--spot-y), var(--spot-line), transparent 70%) fixed;
+      mask: linear-gradient(var(--fg) 0 0) content-box exclude, linear-gradient(var(--fg) 0 0);
+    }
+  }
   .account { transition: background-color var(--dur-1) var(--ease-out); }
   .account:hover { background: var(--bg-hover); }
   /* The gear turns a third of a turn (its six teeth line up again) on hover or keyboard focus. None under reduced motion. */
