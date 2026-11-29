@@ -365,6 +365,8 @@ async fn hello_is_first_message() {
         rooms,
         voice,
         unread,
+        protocol,
+        features,
     } = c.hello
     else {
         unreachable!()
@@ -376,6 +378,8 @@ async fn hello_is_first_message() {
     assert!(rooms.iter().any(|r| r.name == "general"), "{rooms:?}");
     assert!(users.iter().any(|u| u.user_id == alice.user.user_id));
     assert!(voice.is_empty());
+    // This socket did not say its protocol: protocol 2, no features.
+    assert_eq!((protocol, features), (2, vec![]));
     // One entry per visible room, nothing unread on a fresh server.
     let ids: Vec<i64> = rooms.iter().map(|r| r.id).collect();
     let unread_ids: Vec<i64> = unread.iter().map(|u| u.room_id).collect();

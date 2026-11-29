@@ -13,7 +13,7 @@ const dm = (id: number, a: string, b: string): RoomInfo => ({ id, kind: 'dm', na
 const peer = (user_id: string, room_id: number): Peer => ({
   user_id, name: user_id, room_id, muted: false, deafened: false, force_muted: false, share: null,
 });
-const server = { version: '1.4.0', build: 'b1' };
+const server = { version: '1.4.0', build: 'b1', protocol: 3, min_protocol: 2 };
 const me = { user: user('a'), session_id: 1, server, upload_max: 1 << 20 };
 const unread1 = { room_id: 1, last_read_id: 5, unread: 2, mentions: 0 };
 
@@ -21,7 +21,7 @@ describe('applyServerMsg', () => {
   it('hello_replaces_state', () => {
     const old: AppState = { me: null, users: { x: user('x') }, rooms: [room(9)], archived: [], dms: [], voice: [peer('x', 9)], unread: {}, activity: {} };
     const s = applyServerMsg(old, {
-      type: 'hello', me, users: [user('a'), user('b')], rooms: [room(1)], voice: [peer('b', 1)], unread: [unread1],
+      type: 'hello', me, users: [user('a'), user('b')], rooms: [room(1)], voice: [peer('b', 1)], unread: [unread1], protocol: 3, features: [],
     });
     expect(s).toEqual({ me, users: { a: user('a'), b: user('b') }, rooms: [room(1)], archived: [], dms: [], voice: [peer('b', 1)], unread: { 1: unread1 }, activity: {} });
   });
@@ -42,7 +42,7 @@ describe('applyServerMsg', () => {
     expect(next.rooms).toEqual([room(1)]);
     expect(next.archived).toEqual([gone]);
     expect(next.voice).toEqual([peer('a', 1)]);
-    const hello = applyServerMsg(s, { type: 'hello', me, users: [], rooms: [gone, room(1)], voice: [], unread: [] });
+    const hello = applyServerMsg(s, { type: 'hello', me, users: [], rooms: [gone, room(1)], voice: [], unread: [], protocol: 3, features: [] });
     expect([hello.rooms, hello.archived]).toEqual([[room(1)], [gone]]);
   });
   it('user_updated_merges', () => {
@@ -83,7 +83,7 @@ describe('applyServerMsg', () => {
   });
   it('dms_are_kept_apart_and_named_after_the_other_person', () => {
     const s = applyServerMsg(emptyState(), {
-      type: 'hello', me, users: [user('a'), user('b', 'Bea')], rooms: [room(1), dm(7, 'a', 'b')], voice: [], unread: [],
+      type: 'hello', me, users: [user('a'), user('b', 'Bea')], rooms: [room(1), dm(7, 'a', 'b')], voice: [], unread: [], protocol: 3, features: [],
     });
     expect(s.rooms.map((r) => r.id)).toEqual([1]);
     expect(s.dms.map((r) => [r.id, r.name])).toEqual([[7, 'Bea']]);
