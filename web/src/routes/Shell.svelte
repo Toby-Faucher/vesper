@@ -176,9 +176,8 @@
         {@render pageHeader('')}
         <div class="center">
         {#if r.name === 'room'}
-          <EmptyState title={UI_MESSAGES.roomMissing} body={UI_MESSAGES.roomMissingBody}>
-            {#snippet action()}{#if rooms[0]}<Button onclick={() => navigate(href({ name: 'room', id: rooms[0].id }))}>{UI_MESSAGES.openFirstRoom(rooms[0].name)}</Button>{/if}{/snippet}
-          </EmptyState>
+          <!-- A bad link: the drawn doorway (Gone.svelte), lazy. -->
+          {#await import('./Gone.svelte') then m}<m.default room />{/await}
         {:else}
           <EmptyState title={UI_MESSAGES.noRooms} body={UI_MESSAGES.noRoomsBody} />
         {/if}
@@ -196,9 +195,7 @@
     {:else}
       {@render pageHeader('')}
       <div class="center">
-        <EmptyState title={UI_MESSAGES.pageMissing}>
-          {#snippet action()}<Button onclick={() => navigate('/')}>{UI_MESSAGES.goHome}</Button>{/snippet}
-        </EmptyState>
+        {#await import('./Gone.svelte') then m}<m.default />{/await}
       </div>
     {/if}
     <!-- The call bar is in the call chunk, loaded before a join can finish. -->

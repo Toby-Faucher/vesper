@@ -40,7 +40,7 @@ second line. The tray can still fold to a small pill. Message text is 15/23 px, 
 Settings and Admin use the same shell: a list of sections on the left of the pane and one page of controls. The page
 title is 20 px, a step above its 16 px sections. A list of choices (Colour scheme) is one bordered box with hairlines
 between the rows, not a stack of boxes. An empty room says "No messages yet." at the foot of the list, left aligned with the
-message text, where the first message will land; only a missing room or page centres its empty state. The welcome steps show
+message text, where the first message will land, under the amber face; only a missing room or page centres its empty state. The welcome steps show
 "Step 1 of 3" next to their buttons, not above the heading.
 
 **The tokens rule.** A component uses role names only (`bg-app`, `text-fg-2`, `bg-accent`, `text-danger`). Raw steps and
@@ -176,6 +176,13 @@ A message row's highlight (hover, keyboard focus, editing, a mention) is a CSS f
 (`flash`). Hiding the sidebar slides it out to the left and the main pane follows its edge; showing it slides both back
 (`slide`). The grid takes its final columns once at the start and only transforms move after that; the leaving sidebar is
 inert at once and hidden when the slide ends. The saved hidden state at load does not slide.
+
+**Empty states and bad links** (3.0): an empty room ("No messages yet."), a search with no results and an invite link
+that no longer works show the amber face (`Face.svelte`, the `--face-*` tokens). It blinks every 5 s and turns to look at
+the pointer: the face is a sphere, the pointer sets a target turn through `tanh`, and a critically damped spring eases
+toward it, so it never overshoots; the loop runs only while it moves. While you are in a call it holds still (no blink, no
+turn), and under reduced motion it turns at once and does not blink. A missing page or room shows an empty doorway with a
+crossed-out sign (`Gone.svelte`, lazy) that swings toward the pointer (`--dur-swing`, `--ease-swing`), still in a call.
 
 Rules: under `prefers-reduced-motion` every preset and the number flip are an 80 ms opacity fade, and the glide, the slides,
 the theme reveal, the call bar's morph, the chevron, the jump flash, the row highlight, the intent fill and the sidebar are instant. Nothing
