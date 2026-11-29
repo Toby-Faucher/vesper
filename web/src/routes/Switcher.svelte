@@ -9,15 +9,16 @@
   import { loadUsers } from '../lib/ui/users';
   import { setCollapsed, sidebar } from '../lib/ui/sidebar.svelte';
   import { isMac, keysOf, nextUnread, type Shortcut } from '../lib/ui/keys';
-  import { SCOPES, rank, type Item } from '../lib/ui/switcher';
+  import { SCOPES, marks, rank, type Item } from '../lib/ui/switcher';
   import Avatar from '../lib/ui/c/Avatar.svelte';
   import Badge from '../lib/ui/c/Badge.svelte';
   import Icon from '../lib/ui/c/Icon.svelte';
   import Kbd from '../lib/ui/c/Kbd.svelte';
   import SwitcherField from './SwitcherField.svelte';
   // Ctrl/Cmd+K: one text field over a list of rooms, people and actions (a combobox and a listbox; focus stays in the
-  // field and aria-activedescendant points at the active row). It opens and moves without motion: it is used many times
-  // a day. A lazy chunk, loaded on the first open, drawn in the shell's dialog, which opens at once with a plain field;
+  // field and aria-activedescendant points at the active row). The letters that match are amber. The active row is a
+  // marker (its fill and a 2 px amber bar) that slides to the next row on an arrow key or the pointer, --dur-2 ease-out,
+  // and jumps when the list itself changes. The dialog pops open like every dialog. A lazy chunk, loaded on the first open, drawn in the shell's dialog, which opens at once with a plain field;
   // `q` is that field's text, so what was typed while the chunk loaded is kept. The shell keeps it mounted after that.
   let { open, current, recent, onclose, q = $bindable('') }:
     { open: boolean; current: number | null; recent: number[]; onclose: () => void; q?: string } = $props();
@@ -107,7 +108,27 @@
     return () => clearTimeout(t);
   });
 
+  // The marker under the active row: its place in the list. `slide`: it moves there (arrows, the pointer); otherwise it
+  // jumps (typing, opening). Reduced motion: it jumps (app.css).
+  let list = $state<HTMLElement>();
+  let marker = $state<{ y: number; h: number } | null>(null);
+  let slide = $state(false);
+  $effect(() => {
+    void results;
+    const el = list && document.getElementById(optId(active));
+    marker = el ? { y: el.offsetTop, h: el.offsetHeight } : null;
+  });
+  $effect(() => {
+    if (!open) slide = false;
+  });
+  function pointTo(i: number) {
+    if (i === active) return;
+    slide = true;
+    active = i;
+  }
+
   function moveTo(i: number) {
+    slide = true;
     active = Math.max(0, Math.min(results.length - 1, i));
     void tick().then(() => document.getElementById(optId(active))?.scrollIntoView({ block: 'nearest' }));
   }
@@ -116,7 +137,7 @@
     const n = results.length;
     if (e.key === 'Backspace' && scope && field?.selectionStart === 0 && field.selectionEnd === 0) {
       e.preventDefault();
-      [scope, active] = ['', 0];
+      [scope, active, slide] = ['', 0, false];
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (n) moveTo((active + (e.key === 'ArrowDown' ? 1 : -1) + n) % n);
@@ -145,7 +166,7 @@
   };
 </script>
 
-<SwitcherField bind:value={q} bind:el={field} oninput={() => (active = 0)} {onkeydown}
+<SwitcherField bind:value={q} bind:el={field} oninput={() => ([active, slide] = [0, false])} {onkeydown}
   role="combobox" aria-expanded={results.length > 0} aria-controls="{uid}-list" aria-autocomplete="list"
   aria-activedescendant={results.length ? optId(active) : undefined} aria-describedby={scope ? `${uid}-scope` : undefined}
   placeholder={scope ? `Find ${SCOPE_NAMES[scope].toLowerCase()}` : 'Rooms, people and actions'}>
@@ -154,7 +175,8 @@
   {/snippet}
 </SwitcherField>
 
-<div id="{uid}-list" role="listbox" aria-label="Results" class="min-h-0 flex-1 overflow-y-auto p-2" class:hidden={!results.length}>
+<div bind:this={list} id="{uid}-list" role="listbox" aria-label="Results" class="relative isolate min-h-0 flex-1 overflow-y-auto p-2" class:hidden={!results.length}>
+  {#if marker}<div class="marker" class:slide aria-hidden="true" style:transform="translateY({marker.y}px)" style:height="{marker.h}px"></div>{/if}
   {#each groups as g, n (g.kind)}
     <div role="group" aria-labelledby="{uid}-g-{g.kind}">
       <div id="{uid}-g-{g.kind}" role="presentation" class="flex h-7 items-center px-2 text-xs text-fg-3" class:mt-2={n > 0}>{GROUP[g.kind]}</div>
@@ -164,13 +186,13 @@
         <!-- Clicks run a row; keys are handled by the field, which keeps focus (the combobox pattern). -->
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div id={optId(i)} role="option" aria-selected={i === active} class="opt" class:on={i === active} tabindex="-1"
-          onpointermove={() => (active = i)} onclick={() => choose(it)}>
+          onpointermove={() => pointTo(i)} onclick={() => choose(it)}>
           {#if user}
             <Avatar {user} size={20} />
           {:else}
             <span class="lead"><Icon d={it.kind === 'room' ? I.room : (ICONS[it.id.split('-')[0]] ?? I.chevronRight)} /></span>
           {/if}
-          <span class="min-w-0 truncate text-fg">{it.label}</span>
+          <span class="min-w-0 truncate text-fg">{#each marks(q, it.label) as r, k (k)}{#if r.on}<mark>{r.text}</mark>{:else}{r.text}{/if}{/each}</span>
           {#if it.kind === 'room' && unreadText(it.id)}<span class="sr-only">, {unreadText(it.id)}</span>{/if}
           {#if it.kind === 'person' && it.hint}<span class="sr-only">, {it.hint}</span>{/if}
           <span class="ml-auto flex shrink-0 items-center gap-1 pl-3">
@@ -209,8 +231,34 @@
     color: var(--fg-2);
     cursor: default;
   }
-  /* The keyboard's row: one step past --bg-selected (1.5:1 on the dialog, text 9.9:1), so it reads without the text colour. */
-  .opt.on { background: var(--line); }
+  /* The keyboard's row is drawn by the marker under it: one step past --bg-selected (1.5:1 on the dialog, text 9.9:1), so
+     it reads without the text colour, and a 2 px amber bar (a selection marker) at its left. */
+  .marker {
+    position: absolute;
+    z-index: -1;
+    top: 0;
+    left: 8px;
+    right: 8px;
+    border-radius: var(--radius);
+    background: var(--line);
+    pointer-events: none;
+  }
+  .marker::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 10px;
+    bottom: 10px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .marker.slide { transition: transform var(--dur-2) var(--ease-out), height var(--dur-2) var(--ease-out); }
+  /* Matching letters: amber text in the strong weight, no fill (dark: 10.7:1 on the dialog, 7.9:1 on the marker). In the
+     light scheme the amber is 3.3:1 on the marker, so the active row keeps its text colour there and underlines the
+     letters in amber instead. */
+  mark { background: none; color: var(--accent-fg); font-weight: var(--weight-strong); }
+  :global(html[data-scheme='light']) .on mark { color: inherit; text-decoration: underline 2px var(--accent); text-underline-offset: 3px; }
   /* The count pill is drawn on --bg-selected: lift it on the active row so it does not vanish. */
   .opt.on :global(.bg-selected) { background: var(--line-strong); color: var(--fg); }
   .chip {
