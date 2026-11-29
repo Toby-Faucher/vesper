@@ -31,7 +31,8 @@ const recordMotion = () => {
   const animate = Element.prototype.animate;
   Element.prototype.animate = function (k, o) {
     window.__motion.push(JSON.stringify(k));
-    window.__targets.push(this.tagName.toLowerCase());
+    // A digit of a Roll (the call timer, a count) is 'roll': it moves on its own clock, not on what the test does.
+    window.__targets.push(this.closest('.roll') ? 'roll' : this.tagName.toLowerCase());
     return animate.call(this, k, o);
   };
 };
@@ -533,7 +534,8 @@ try {
   await sleep(200); // lets the focus motion finish before the typing window starts
   await animatedSince(k);
   await k.keyboard.type('kiwi from the keyboard');
-  assert.deepEqual(await animatedSince(k), [], 'typing in the composer animated something');
+  // The call timer ticks during the typing (CI saw 8 digit spans), so its Roll digits do not count.
+  assert.deepEqual((await animatedSince(k)).filter((t) => t !== 'roll'), [], 'typing in the composer animated something');
   // While the new message rises, scroll events must still read the list as at the bottom (no Jump to latest pill).
   await k.evaluate(() => {
     const list = document.querySelector('[data-timeline]');
