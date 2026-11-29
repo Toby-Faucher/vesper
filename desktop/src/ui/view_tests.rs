@@ -273,6 +273,23 @@ fn the_room_view_shows_rooms_and_messages_and_sends(cx: &mut TestAppContext) {
     );
     view.read_with(cx, |v, cx| assert_eq!(v.composer.read(cx).value(), ""));
 
+    // The focus line: focused, a 2 px accent line runs along the composer box's foot (12 px in from each side, inside its 1 px border) once it
+    // has grown out from the press.
+    let b = cx.debug_bounds("composer-box").unwrap();
+    cx.simulate_click(
+        gpui::point(b.origin.x + b.size.width * 0.75, b.bottom() - gpui::px(14.)),
+        Modifiers::none(),
+    );
+    settle(cx);
+    let line = cx
+        .debug_bounds("composer-focus-line")
+        .expect("the focus line is drawn");
+    assert!(
+        (line.size.width - (b.size.width - gpui::px(26.))).abs() < gpui::px(1.),
+        "{line:?} in {b:?}"
+    );
+    assert_eq!(line.size.height, gpui::px(2.));
+
     // A live message shows at the bottom.
     let m = serde_json::from_value(msg(13, "b", "live")).unwrap();
     apply(
@@ -2267,6 +2284,33 @@ fn search_asks_after_a_pause_and_jumps(cx: &mut TestAppContext) {
         v.apply(Event::Older { room: 2, page }, window, cx);
         assert_eq!(v.model.jump, Some(5));
     });
+}
+
+/// A picture whose size the server sent takes that shape before it comes (nothing moves when it does); one without
+/// takes the largest box.
+#[gpui::test]
+fn a_picture_with_a_size_keeps_its_box_while_it_loads(cx: &mut TestAppContext) {
+    let (view, cx, _rx) = open(cx);
+    signed_in(&view, cx);
+    let (wide, plain) = ("ab".repeat(16), "cd".repeat(16));
+    let mut a = msg(30, "b", "");
+    a["attachments"] = json!([{ "id": wide, "name": "w.png", "mime": "image/png", "size": 100, "kind": "image",
+        "width": 1200, "height": 600 }]);
+    let mut b = msg(31, "b", "");
+    b["attachments"] = json!([{ "id": plain, "name": "p.png", "mime": "image/png", "size": 100, "kind": "image" }]);
+    let page: MessagePage = serde_json::from_value(
+        json!({ "messages": [a, b], "more_before": false, "more_after": false }),
+    )
+    .unwrap();
+    apply(&view, cx, Event::Latest { room: 1, page });
+    // The tagged row is as wide as the list; its height is the box's plus the 4 px above it.
+    let mut height = |id: &str| {
+        let b = cx.debug_bounds(tagged(format!("image-{id}"))).unwrap();
+        f32::from(b.size.height).round() - 4.
+    };
+    // 1200 x 600 scaled into 360 x 280 is 360 x 180.
+    assert_eq!(height(&wide), 180.);
+    assert_eq!(height(&plain), 280.);
 }
 
 /// A click on a picture opens the viewer in the app (not the system's), which fetches the full size once; Esc closes

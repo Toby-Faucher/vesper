@@ -5,4 +5,9 @@ import type { AttachmentKind } from "./AttachmentKind";
  * An uploaded file attached to a message. `kind` says how it is shown: anything but `file` is
  * inline.
  */
-export type Attachment = { id: string, name: string, mime: string, size: number, kind: AttachmentKind, };
+export type Attachment = { id: string, name: string, mime: string, size: number, kind: AttachmentKind, 
+/**
+ * An image's drawn width and height in pixels (its EXIF turn applied), so a client keeps the exact box before it
+ * loads. Both or neither: none for other files, an image whose header could not be read, and servers before v3.0.
+ */
+width?: number, height?: number, };

@@ -28,7 +28,7 @@ mod uploads;
 pub use accounts::{LoginRow, NewAccount};
 pub use calls::{CALLS_KEPT, CALLS_TTL_MS};
 pub use emoji::NewEmoji;
-pub use messages::{Cursor, MAX_PINS, MAX_REACTIONS, NewMessage};
+pub use messages::{Cursor, MAX_PINS, MAX_REACTIONS, NewMessage, drawn_size};
 pub use passkeys::{MAX_PASSKEYS, PasskeyAuth};
 pub use push::{MAX_PUSH_DEVICES, NewPushSub, PushKind, PushTarget};
 pub use resets::RESET_TTL_MS;

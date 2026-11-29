@@ -134,6 +134,7 @@
       <div class="flex flex-col">
         <Switch label="Push to talk" bind:checked={ptt} />
         <Switch label="Join and leave sounds" bind:checked={sounds} />
+        <label class="flex min-h-8 items-center gap-2 text-sm text-fg"><input type="checkbox" /> A check (admin room members)</label>
       </div>
       <div class="flex flex-col">
         <Switch label="Focused" checked data-force="focus-visible" />

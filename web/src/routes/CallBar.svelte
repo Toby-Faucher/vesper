@@ -28,7 +28,7 @@
   import { shares } from '../lib/share/state.svelte';
   import { syncWatches, tabCounts } from '../lib/share/watch';
   import Status from '../lib/ui/c/Status.svelte';
-  import { MUTED_SPEECH } from '../lib/audio/muted-speech';
+  import { MUTED_HINT, MUTED_SPEECH } from '../lib/audio/muted-speech';
   import { forceMutedText } from '../lib/force-mute';
   // The call, a tray docked across the foot of the main pane while you are in voice (Horizon, 3.0). Everything here is read from the voice
   // store; nothing animates while the call runs but the timer's digits, once a second (the speaking ring is an instant
@@ -67,8 +67,13 @@
       : voice.micWarning === 'pipeline' ? 'The audio pipeline stopped. Leave and join again.' : '',
   );
   const noise = $derived(`Noise suppression: ${voice.mode}${voice.modeReason ? ` (${voice.modeReason})` : ''}`);
-  const notice = $derived((voice.retrying ? 'Getting the microphone again.' : voice.deviceError) || (voice.forceMuted ? forceMutedText(voice.forceMutedUntil) : '') || warning || voice.notice || (voice.mutedSpeech ? MUTED_SPEECH : ''));
+  const notice = $derived((voice.retrying ? 'Getting the microphone again.' : voice.deviceError) || (voice.forceMuted ? forceMutedText(voice.forceMutedUntil) : '') || warning || voice.notice);
   const micLost = $derived(voice.modeReason.startsWith('microphone lost'));
+  // Talking while muted (muted-speech.ts, at most once a minute): the mic button shakes once and a hint shows over it.
+  let shaking = $state(false);
+  $effect(() => {
+    if (voice.mutedSpeech) shaking = true;
+  });
 
   // Watching (design: "What counts as watching"): a tile in the open panel while the tab is visible, or the pop-out. The bar
   // is mounted exactly while joined, so it runs again after a rejoin, which forgot every watch (resetWatches). Here, not in
@@ -106,7 +111,7 @@
   const CALLBAR_KEY = 'vesper.callbar';
   let small = $state((() => { try { return localStorage.getItem(CALLBAR_KEY) === 'small'; } catch { return false; } })());
   let peek = $state(false);
-  const compact = $derived(small && !peek && !voice.error && !notice);
+  const compact = $derived(small && !peek && !voice.error && !notice && !voice.mutedSpeech);
   let leaving: ReturnType<typeof setTimeout> | undefined;
   const show = () => { clearTimeout(leaving); peek = true; };
   const hide = () => { clearTimeout(leaving); leaving = setTimeout(() => (peek = false), 300); };
@@ -170,8 +175,12 @@
 
       <!-- No aria-pressed: the label swap (Mute, Unmute) carries the state (plan Rulings). Tooltips open upwards: below the
            bar there is only the screen edge. -->
-      <IconButton icon={voice.muted ? I.micOff : I.mic} label={voice.muted ? 'Unmute' : 'Mute'} tip="up" danger={voice.muted} disabled={voice.forceMuted} onclick={toggleMute} />
-      <IconButton icon={voice.deafened ? I.headphonesOff : I.headphones} label={voice.deafened ? 'Undeafen' : 'Deafen'} tip="up" danger={voice.deafened} onclick={toggleDeafen} />
+      <!-- The icon stays and its slash draws itself over it (slashed, below). -->
+      <span class="mute relative flex" class:shake={shaking} onanimationend={() => (shaking = false)}>
+        <IconButton icon={I.mic} label={voice.muted ? 'Unmute' : 'Mute'} tip="up" danger={voice.muted} disabled={voice.forceMuted} onclick={toggleMute}>{@render slashed(I.mic, voice.muted || voice.forceMuted)}</IconButton>
+        <span class="bub" class:on={voice.mutedSpeech} role="status">{#if voice.mutedSpeech}<span aria-hidden="true">{MUTED_HINT}</span><span class="sr-only">{MUTED_SPEECH}</span>{/if}</span>
+      </span>
+      <IconButton icon={I.headphones} label={voice.deafened ? 'Undeafen' : 'Deafen'} tip="up" danger={voice.deafened} onclick={toggleDeafen}>{@render slashed(I.headphones, voice.deafened)}</IconButton>
       {#if room?.kind !== 'dm'}
         {#if shares.mine}
           <ShareCard onsettings={() => (sharing = true)} />
@@ -235,12 +244,27 @@
   </section>
 </div>
 <svelte:document onvisibilitychange={visible} />
+{#snippet slashed(d: string, on: boolean)}
+  <svg class="shrink-0" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path {d} /><path class="slash" class:on pathLength="1" d="M2 2L22 22" />
+  </svg>
+{/snippet}
 {#if sharing}<ShareDialog edit={!!shares.mine} onclose={() => (sharing = false)} />{/if}
 
 <style>
   /* The speaking ring's gap is drawn in the sidebar colour; in the tray it takes the pane's, on the pill its own. */
   .tray { --bg-sidebar: var(--bg-app); }
   .small { --bg-sidebar: var(--bg-raised); }
+  /* Mute and deafen: the slash draws from the top left in --dur-slash and goes back the same way. Under reduced motion it
+     switches at once (app.css). */
+  .slash { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset var(--dur-slash) var(--ease-out); }
+  .slash.on { stroke-dashoffset: 0; }
+  /* The hint over the mic: in with the pop pose, gone at once. */
+  .bub { position: absolute; bottom: calc(100% + 8px); left: 50%; z-index: 51; padding: 2px 8px; border: 1px solid var(--danger-line); border-radius: var(--radius-sm); background: var(--bg-raised); color: var(--danger-fg); font-size: 12px; line-height: 16px; white-space: nowrap; pointer-events: none; opacity: 0; transform: translate(-50%, 4px); }
+  .bub.on { opacity: 1; transform: translate(-50%, 0); transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+  .shake { animation: shake var(--dur-shake) var(--ease-out) 1; }
+  @media (prefers-reduced-motion: reduce) { .shake { animation: none; } } /* no shake at all: the hint still shows */
+  @keyframes shake { 0%, 100% { transform: none; } 20% { transform: translateX(-3px); } 40% { transform: translateX(3px); } 60% { transform: translateX(-2px); } 80% { transform: translateX(1px); } }
   .ptt { background: var(--bg-element); border: 1px solid var(--line-subtle); color: var(--fg-2); }
   .ptt.held { color: var(--fg); }
   .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }

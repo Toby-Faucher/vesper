@@ -4012,6 +4012,8 @@ mod tests {
             mime: "application/octet-stream".into(),
             size: 3,
             kind: vesper_protocol::AttachmentKind::File,
+            width: None,
+            height: None,
         };
         m.apply(Event::Uploaded {
             key: 1,
@@ -4276,6 +4278,8 @@ mod tests {
             mime: "text/plain".into(),
             size: 3,
             kind: vesper_protocol::AttachmentKind::File,
+            width: None,
+            height: None,
         };
         m.apply(Event::Uploaded {
             key: 1,

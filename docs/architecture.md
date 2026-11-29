@@ -635,6 +635,16 @@ Uploads (`uploads.rs`, store `uploads.rs`): one file per request, sent as the ra
   `Content-Disposition: attachment`. At start, in the background, every upload stored as `application/octet-stream` is
   sniffed again (`retype_octet`) and gets the image or media type its first bytes show, so files kept before v1.8.0 play inline.
   A missing file is skipped and a row with any other type is never changed. Tests: `tests/uploads.rs` `old_octet_upload_is_retyped`.
+- **Size.** An image's width and height are read from its header at upload (`image_size.rs`: PNG IHDR, GIF screen, WebP `VP8 `,
+  `VP8L` and `VP8X`, JPEG start of frame; at most the first 256 KiB, nothing is decoded). A JPEG's EXIF orientation 5 to 8 swaps
+  them, as browsers draw it. They are stored in `uploads.width` and `uploads.height` (migration `0019_upload_dimensions.sql`) and
+  sent as `Attachment.width` and `height`, optional fields an older client ignores. A header that cannot be read is stored as 0
+  and 0 and sent as no size. Uploads kept before v3.0 are measured once at start, in the background after `retype_octet`
+  (`measure_old`); a missing file is left for the next start. The web timeline (`Attachments.svelte`) and the desktop app
+  (`ui/chat.rs`) give an image with a size its exact box before it loads, so nothing moves when it comes; one without keeps the
+  360 x 280 box. Tests: `image_size.rs` unit tests, `tests/uploads.rs` `image_size_is_stored_and_sent` and
+  `old_images_are_measured_once`, the desktop view test `a_picture_with_a_size_keeps_its_box_while_it_loads`, and
+  `web/e2e/loading.mjs` (the box is 360 x 180 for a 1200 x 600 picture before and after it loads, on a 600 ms network).
 - **Name.** Display text only: control, bidi and hidden format characters dropped, `/` and `\` turned into `_`, at most 200
   characters, `file` when empty. `Content-Disposition` carries an ASCII `filename` and the exact name as `filename*` (RFC 6266 and
   5987), so a name can not add a header.

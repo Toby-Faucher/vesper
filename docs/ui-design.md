@@ -11,7 +11,7 @@ Who it is for: a voice room for a few friends on desktop Chrome or Firefox. Dark
 3. **Errors say what happened and what to do.** "Microphone blocked. Allow it in the address bar." Device messages live in one table (`DEVICE_MESSAGES` in `web/src/lib/devices.ts`). Errors use `role="alert"`. Routine status uses `role="status"`.
 4. **Missing data shows a dash and a short reason**, not an error box.
 5. **The call screen is cheap.** No animation or effect that costs CPU while audio runs. Motion only on state changes, and none under `prefers-reduced-motion`.
-6. **Keyboard works.** Every control is reachable with Tab and shows a visible focus ring (`:focus-visible` in `web/src/app.css`). Inputs without a visible label get an `aria-label`.
+6. **Keyboard works.** Every control is reachable with Tab and shows a visible focus ring (`:focus-visible` in `web/src/app.css`). A text field's ring is its border in the focus colour plus the focus line along its foot. Inputs without a visible label get an `aria-label`.
 7. **Copy is plain.** `scripts/check-wording.sh` checks the strings in `web/src`.
 8. **Size is watched.** `web/scripts/size-check.mjs` fails the build when, in gzip, the first load JS passes 70 kB, any lazy chunk 35 kB, all JS 220 kB (raised from 150 on 2026-11-02, from 170 on 2026-11-14 by Toby, and from 200 on 2026-11-29 for the emoji picker: only lazily loaded code adds to it, and the first-load ratchet protects what people wait for), the first load CSS 12 kB or all CSS 24 kB (raised from 20 on 2026-11-14). What loads before the first click is the number that counts, for JS and for CSS. The wasm and the model are not counted.
 
@@ -40,8 +40,8 @@ second line. The tray can still fold to a small pill. Message text is 15/23 px, 
 Settings and Admin use the same shell: a list of sections on the left of the pane and one page of controls. The page
 title is 20 px, a step above its 16 px sections. A list of choices (Colour scheme) is one bordered box with hairlines
 between the rows, not a stack of boxes. An empty room says "No messages yet." at the foot of the list, left aligned with the
-message text, where the first message will land; only a missing room or page centres its empty state. The welcome steps show
-"Step 1 of 3" next to their buttons, not above the heading.
+message text, where the first message will land; only a missing room or page centres its empty state. The welcome steps ask one
+thing at a time (name, colour, a quick mic check, mentions) and show "Step 1 of 4" next to their buttons, not above the heading.
 
 **The tokens rule.** A component uses role names only (`bg-app`, `text-fg-2`, `bg-accent`, `text-danger`). Raw steps and
 hex values live only in [`web/src/styles/tokens.css`](../web/src/styles/tokens.css). Sizes follow the 4 px scale. Text uses six
@@ -145,6 +145,13 @@ is the instant change it has under reduced motion).
 | `row` | 8 px from the left, 160 ms | an unpinned row leaving |
 | `bump` | scale 0.6 with a small overshoot, 160 ms | a reaction coming, going or changing its count; a sidebar unread count |
 
+**The welcome steps** (3.0, `Welcome.svelte`): the four steps sit side by side and slide one width per step
+(`--dur-step`, 320 ms, ease-out); only the shown one takes focus or clicks (the others are `inert`). The avatar and name on
+top show you as friends will and update as you type or pick; the avatar pops on a new colour and the step dots stretch to
+the current one. The mic check reads the real microphone (the call's own stream when you are in one) for 5 s as 14 bars,
+then lets it go and says what it heard. Name and colour are saved together on leaving the colour step. Reduced motion:
+the steps change at once.
+
 Enter eases out (`--ease-out`, `--ease-pop` for `bump`); exit runs the pose backwards in 120 ms, easing in.
 
 **People in the voice list** (`member`, a Svelte transition in `PresenceList.svelte`): a person who joins opens their row
@@ -174,6 +181,26 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   over the pane, so only its own box lays out again. Popovers and menus scale from the middle of their anchor's facing
   edge (`transform-origin`); dialogs stay centred. The desktop's popovers fade only (GPUI has no element scale).
 
+**Buttons, switches and checks** (3.0): a primary, call or secondary button carries a soft light under the pointer while
+hovered (a radial gradient at the pointer, `--btn-light` on a fill, `--btn-light-line` on an outline, whose border also turns
+`--accent-line`); nothing runs at rest, and reduced motion shows none. A switch's knob lands with `--ease-pop` over
+`--dur-spring` (320 ms) and stretches toward its way while held (`--dur-stretch`). A checkbox fills with the accent and its
+check draws in from the left (`--dur-3` after `--dur-1`); it shrinks a little while pressed.
+
+**The room list's spotlight** (`spotlight`, in `motion-late.ts`): a soft warm light (140 px, `--spot-fill`) follows the pointer
+over the room list, and the rows near it catch it on their edge (a 1 px ring, `--spot-line`). It is a fixed background,
+moved at most once a frame, and only while the pointer is over the list. It is off while you are in a call (a repaint per
+move is not worth it there), under reduced motion and for touch. Web only: GPUI has no radial gradient or mask, so the desktop keeps
+its plain hover fill.
+
+**The focus line**: a focused text field (`input.control`, `textarea.control`) and the composer get a 2 px accent line
+along their foot that grows out from where you clicked, `--dur-3` ease-out (from the start for keyboard focus). With the
+border in the focus colour it is the field's focus ring, so those fields draw no outline. `focus-line` in `motion-late.ts`
+records where the press fell (`--ox`); until that chunk loads the line grows from the start. Reduced motion: it shows at
+once. The mockup's floating label is left out: Vesper's fields put the label above the field (`Field.svelte`), where it
+already stays readable, so there is no placeholder label to float. The desktop draws the line on the composer (the
+`composer-box`), growing from the press.
+
 Also: the fold chevron of a room's people turns over `--dur-2` (one icon rotated, not two swapped), and the reply bar
 comes in with `swap`. An unpinned row leaves with `row`. The call timer counts from when the bar appeared on this
 device, m:ss, then h:mm:ss. The selected room's fill
@@ -185,6 +212,22 @@ A message row's highlight (hover, keyboard focus, editing, a mention) is a CSS f
 (`flash`). Hiding the sidebar slides it out to the left and the main pane follows its edge; showing it slides both back
 (`slide`). The grid takes its final columns once at the start and only transforms move after that; the leaving sidebar is
 inert at once and hidden when the slide ends. The saved hidden state at load does not slide.
+
+**3.0 motion, the call screen** (`Sun.svelte`, `CallBar.svelte`, the `--sun-*`, `--dur-slash` and `--dur-shake` tokens):
+
+- **Connecting.** While you join, or a dropped call reconnects, the band at the foot of the main pane breathes (opacity
+  0.45 to 1, `--dur-breathe` each way). When the call is up a soft sun rises once from the foot (`--dur-sunrise`, 1.2 s:
+  up in the first half, then it fades into the static band). One layer under the pane's content, opacity and transform
+  only, and then nothing while the call runs. Reduced motion: a still band while connecting and no rise.
+- **Mute and deafen** keep their icon and draw a slash over it in `--dur-slash` (180 ms), and take it back the same way.
+  Deafen does not mute you in vesper, so the mic's slash does not follow it.
+- **Talking while muted** (the level `muted-speech.ts` already reads, at most once a minute): the mic button shakes once
+  (`--dur-shake`) and "You're muted" shows over it while the notice lasts. Screen readers hear "You are muted. Unmute to be
+  heard." A folded call bar opens for it.
+- **Speaking marks** are state, never motion. The avatar ring stays in the sidebar and the call tray (small avatars, where a
+  ring reads best). Every name shown for a speaker gets a 2 px accent bar under it and the accent text colour (the sidebar
+  list, a share tile's label), so the mark is a shape and not only a colour. A share tile whose owner speaks gets an accent
+  edge (its border plus a 1 px outline inside, drawn over the picture).
 
 **Soundboard pads** (`Soundboard.svelte`, the `--pad-*`, `--led-off` and `--dur-press` tokens) press like the keys of an
 old radio: each sits on a 5 px floor that a click or its Alt+n key takes down to 1 px, moving the pad 4 px (70 ms). While
@@ -199,6 +242,13 @@ animates on a speaking change; the ring toggles instantly (a fade once cost abou
 at once (`settle()`), and at most three transitions start in one task. A dialog or popover closes at once, so focus moves on; the fading
 box is empty (no text twice in the page) and hidden from screen readers. A leaving element is inert at once, so it takes no focus,
 click or second Enter. Nothing with `role="status"` animates its text. Typing never animates: the composer's text and caret stay put.
+
+**Empty states and bad links** (3.0): an empty room ("No messages yet."), a search with no results and an invite link
+that no longer works show the amber face (`Face.svelte`, the `--face-*` tokens). It blinks every 5 s and turns to look at
+the pointer: the face is a sphere, the pointer sets a target turn through `tanh`, and a critically damped spring eases
+toward it, so it never overshoots; the loop runs only while it moves. While you are in a call it holds still (no blink, no
+turn), and under reduced motion it turns at once and does not blink. A missing page or room shows an empty doorway with a
+crossed-out sign (`Gone.svelte`, lazy) that swings toward the pointer (`--dur-swing`, `--ease-swing`), still in a call.
 
 ## Components
 
