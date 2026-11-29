@@ -224,6 +224,16 @@ impl Sounds {
         self.playing.filter(|(_, until)| now < *until).map(|p| p.0)
     }
 
+    /// The clip playing now and how far through it is, 0 to 1: the pad's bar (motion B, idea 10). A replay starts it
+    /// again, since `heard` sets a new end.
+    pub fn progress(&self, now: Instant) -> Option<(i64, f32)> {
+        let (id, until) = self.playing.filter(|(_, until)| now < *until)?;
+        let ms = self.list.iter().find(|s| s.id == id)?.duration_ms;
+        let len = Duration::from_millis(u64::from(ms)).as_secs_f32().max(1e-3);
+        let left = until.saturating_duration_since(now).as_secs_f32();
+        Some((id, (1. - left / len).clamp(0., 1.)))
+    }
+
     /// Signed out, or a socket without the feature: start over.
     pub fn clear(&mut self) {
         *self = Sounds::default();
@@ -299,6 +309,13 @@ mod tests {
         assert_eq!(s.to_play.len(), 1);
         assert_eq!(s.playing(now), Some(2));
         assert_eq!(s.playing(now + Duration::from_millis(1300)), None);
+        let len = Duration::from_millis(u64::from(
+            s.list.iter().find(|c| c.id == 2).unwrap().duration_ms,
+        ));
+        assert_eq!(s.progress(now), Some((2, 0.)));
+        let (_, half) = s.progress(now + len / 2).unwrap();
+        assert!((half - 0.5).abs() < 0.01, "{half}");
+        assert_eq!(s.progress(now + len), None);
         // Cached now: the next play goes at once. Deafened or out of the call: nothing.
         s.heard(2, true, now);
         assert_eq!(s.to_play.len(), 2);

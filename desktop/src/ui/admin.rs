@@ -2001,20 +2001,18 @@ impl Vesper {
                             }
                             cx.notify();
                         }))
+                        // The check draws in (motion B, idea 8).
                         .child(
-                            div()
-                                .size(px(14.))
-                                .flex_none()
-                                .rounded(px(3.))
-                                .border_1()
-                                .border_color(if on { t.accent } else { t.line_strong })
-                                .when(on, |d| {
-                                    d.bg(t.accent).child(
-                                        super::icons::icon("check")
-                                            .size(px(12.))
-                                            .text_color(t.on_accent),
-                                    )
-                                }),
+                            super::c::check(
+                                SharedString::from(format!("pick-check-{}", u.username)),
+                                on,
+                                window,
+                                cx,
+                            )
+                            .debug_selector({
+                                let s = format!("pick-check-{}", u.username);
+                                move || s
+                            }),
                         )
                         .child(
                             div()

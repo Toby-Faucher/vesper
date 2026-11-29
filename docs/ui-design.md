@@ -258,6 +258,29 @@ badge, status line, empty state. Dialogs are native `<dialog>` with `showModal()
 (`web/src/lib/ui/tip.ts`), so it flips or shifts to stay on screen. Per-user colour is an avatar slot from `web/src/lib/ui/avatar.ts`. An avatar shows the person's picture when they set one (Settings > Account), else their initials on the slot colour; the speaking ring (in the accent colour, not the slot colour) and the mute glyph draw the same around either. Icons are Lucide paths in
 `web/src/lib/ui/icons.ts`; the screen share ones are in `web/src/lib/share/icons.ts`, in the lazy call chunk. `/_gallery?primitives` shows each one in its states.
 
+**3.0 motion B on the desktop** (GPUI draws no radial gradient, mask or element scale, so some of it is drawn another way;
+the tokens are mirrored in `desktop/src/ui/theme.rs`):
+
+- **Connecting** (`sidebar.rs`): the main pane's glow band breathes while you join, wait to rejoin or reconnect, and on
+  connect a sun rises once (`c::sun_rise`: two linear gradients, the full pane high, instead of the web's radial one).
+- **Mute and deafen** (`call.rs`): the icon stays and a slash draws over it, a box over the icon that grows from its top
+  left in `--dur-slash`. Talking while muted shakes the mic once and shows "You're muted" over it instead of in the status
+  line. Deafen draws only its own slash.
+- **Speaking marks**: the ring stays on the avatars in the sidebar and the tray. A speaker's name in the sidebar and on a
+  share tile gets the 2 px accent bar (`c::name_bar`), and the tile an accent edge. All instant.
+- **Soundboard pads** (`board.rs`): a 4 px press with the floor shadow going from 5 to 1 px, the LED, and the bar that
+  fills once over the clip's length.
+- **Buttons, switches, checks** (`c.rs`): a hovered primary or secondary button gets an amber shadow (the web's pointer
+  light is a radial gradient). The switch knob springs and stretches while held. The member picker's check draws in
+  from the left; it does not shrink while pressed.
+- **The face** (`face.rs`): on the empty room and on a search with no results. It turns toward the pointer with the web's
+  sphere and spring math, drawn from rounded quads and a stroked path; the shading is a linear gradient (GPUI has no
+  radial one). Frames are drawn only while it moves. Its blink is two frames, and a timer wakes the window only at each
+  change. In a call it holds still; under reduced motion it turns at once and does not blink.
+
+Reduced motion on the desktop follows `Motion::reduced` the same way as the web: a still band and no rise, no shake, no
+pad bar, no blink, and everything else at once.
+
 ## Checked
 
 The tokens (contrast in `tokens.test.ts`, colours only through roles in `no-raw-colours.test.ts`), errors shown only as table sentences
