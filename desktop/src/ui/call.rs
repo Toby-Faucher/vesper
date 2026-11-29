@@ -31,9 +31,6 @@ use crate::model::{HEADPHONES, Model, Phase, REJOINING};
 use crate::net::Cmd;
 use crate::timeline::Locale;
 
-/// The bar's height: its 1 px borders, the 52 px row and the 28 px status line (its rule inside, border-box).
-pub const BAR_H: f32 = 82.;
-/// The pill's: its borders and the 36 px row.
 pub const PILL_H: f32 = 38.;
 
 /// The pill (`CallBar.svelte`): with `call_small` the bar is the room, the mic and the timer, opened to the full bar
@@ -53,17 +50,6 @@ pub struct Bar {
     inner: Rc<Cell<Size<Pixels>>>,
     /// From this size and radius, since then.
     morph: Option<(Size<Pixels>, Pixels, Instant)>,
-}
-
-impl Bar {
-    /// The room the main pane keeps under its content: the pill's while small, also while it peeks.
-    pub fn room(&self) -> f32 {
-        if self.small && (self.compact == Some(true) || self.peek) {
-            PILL_H
-        } else {
-            BAR_H
-        }
-    }
 }
 
 /// The call timer: m:ss, and h:mm:ss from an hour on (`clock.ts`).
@@ -156,7 +142,7 @@ impl Vesper {
         )
     }
 
-    /// The bar, absolutely placed at the bottom of the main pane (which keeps `BAR_H + 24` px free under its content).
+    /// The call tray, docked across the foot of the main pane (`shell` puts it under the pane's content).
     pub(super) fn render_call(
         &mut self,
         window: &mut Window,
@@ -205,18 +191,11 @@ impl Vesper {
                 && !c.muted_speech
         };
         let compact = small && !self.bar.peek && quiet;
-        let radius = if compact {
-            px(PILL_H / 2.)
-        } else {
-            t.radius_lg
-        };
+        // The tray is square, docked in the pane's own rounded corners; the pill is round.
+        let radius = if compact { px(PILL_H / 2.) } else { px(0.) };
         self.bar.small = small;
         if self.bar.compact.is_some_and(|was| was != compact) && !t.motion.reduced {
-            let r0 = if compact {
-                t.radius_lg
-            } else {
-                px(PILL_H / 2.)
-            };
+            let r0 = if compact { px(0.) } else { px(PILL_H / 2.) };
             self.bar.inner.set(Size::default());
             self.bar.morph = Some((self.bar.size.get(), r0, now));
         }
@@ -354,7 +333,7 @@ impl Vesper {
                     .child(
                         Avatar::new(id, name, accent, 20)
                             .speaking(speaking)
-                            .surface(t.bg_raised),
+                            .surface(t.bg_app),
                     )
             })
             .collect();
@@ -363,12 +342,12 @@ impl Vesper {
 
         let row = div()
             .flex()
-            .h(px(52.))
+            .h(px(64.))
             .min_w_0()
             .items_center()
             .gap(px(4.))
-            .pr(px(8.))
-            .pl(px(12.))
+            .pr(px(12.))
+            .pl(px(16.))
             .child(
                 div()
                     .mr(px(8.))
@@ -485,6 +464,19 @@ impl Vesper {
                     }),
             )
             .child(sep())
+            // The mode, on the right of the tray; it gives up its width first.
+            .child(
+                div()
+                    .debug_selector(|| "call-filter".into())
+                    .ml_auto()
+                    .px(px(8.))
+                    .min_w_0()
+                    .flex_shrink()
+                    .ellipsis()
+                    .text_step(TEXT_XS)
+                    .text_color(t.fg_3)
+                    .child(filter),
+            )
             .child(
                 div()
                     .id("call-details")
@@ -524,9 +516,10 @@ impl Vesper {
                 ),
             );
 
-        // One status line, always the same height; the noise filter keeps the right end.
+        // A second line only for a notice or an error.
         // Its content in an absolute layer: out of the bar's content sizing, so the ellipses are measured once, at
         // the bar's width.
+        let has_line = !error.is_empty() || notice.is_some();
         let layer = div()
             .absolute()
             .inset_0()
@@ -534,9 +527,7 @@ impl Vesper {
             .min_w_0()
             .items_center()
             .gap(px(8.))
-            .border_t_1()
-            .border_color(t.line_subtle)
-            .px(px(12.))
+            .px(px(16.))
             .text_step(TEXT_XS)
             .text_color(t.fg_3)
             .map(|d| {
@@ -583,18 +574,8 @@ impl Vesper {
                 } else {
                     d
                 }
-            })
-            // `margin-left: auto`: a spacer, then the mode, which gives up its width first next to a notice.
-            .child(div().flex_1())
-            .child(
-                div()
-                    .debug_selector(|| "call-filter".into())
-                    .min_w_0()
-                    .flex_shrink()
-                    .ellipsis()
-                    .child(filter),
-            );
-        let line = div().relative().h(px(28.)).child(layer);
+            });
+        let line = has_line.then(|| div().relative().h(px(28.)).child(layer));
 
         let content = if compact {
             div()
@@ -638,7 +619,7 @@ impl Vesper {
                 .flex()
                 .flex_col()
                 .child(row)
-                .child(line)
+                .children(line)
                 .into_any_element()
         };
         let (box_size, inner) = (self.bar.size.clone(), self.bar.inner.clone());
@@ -650,10 +631,16 @@ impl Vesper {
             .flex_col()
             .min_w_0()
             .max_w_full()
-            .border_1()
-            .border_color(t.line)
-            .bg(t.bg_raised)
-            .shadow(t.shadow_float.clone())
+            .map(|d| {
+                if compact {
+                    d.border_1()
+                        .border_color(t.line)
+                        .bg(t.bg_raised)
+                        .shadow(t.shadow_float.clone())
+                } else {
+                    d.w_full().border_t_1().border_color(t.line_subtle)
+                }
+            })
             .on_hover(cx.listener(|this, on: &bool, _, cx| this.bar_hover(*on, cx)))
             .child(
                 canvas(move |b, _, _| box_size.set(b.size), |_, _, _, _| {})
@@ -696,14 +683,12 @@ impl Vesper {
             });
         Some(
             div()
-                .absolute()
-                .left_0()
-                .right_0()
+                .relative()
+                .flex_none()
                 // `rise`: from 6 px lower, fading in.
-                .bottom(px(12. - 6. * (1. - pose.map_or(1., |p| p.t))))
+                .top(px(6. * (1. - pose.map_or(1., |p| p.t))))
                 .flex()
-                .justify_center()
-                .px(px(16.))
+                .when(compact, |d| d.py(px(8.)).pl(px(12.)))
                 .when_some(pose, |d, p| d.opacity(p.opacity))
                 .child(bar),
         )

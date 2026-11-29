@@ -261,15 +261,9 @@ impl Vesper {
 
     /// The main pane's column: while in a call it keeps the call bar's height and 24 px free at its bottom, and the
     /// bar floats there.
-    fn main_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let call = self.render_call(window, cx);
-        v_flex()
-            .relative()
-            .flex_1()
-            .h_full()
-            .min_w_0()
-            .when(call.is_some(), |d| d.pb(px(self.bar.room() + 24.)))
-            .children(call)
+    /// The main pane's content; `shell` puts it in its panel above the docked call tray.
+    fn main_pane(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Div {
+        v_flex().relative().flex_1().w_full().min_h_0().min_w_0()
     }
 
     /// What floats over the whole window: the person card, its confirm, the ring prompt.
@@ -423,8 +417,6 @@ impl Vesper {
             .gap(px(12.))
             .pl(px(16.))
             .pr(px(16. + chrome::RESERVE))
-            .border_b_1()
-            .border_color(t.line_subtle)
             .children(self.show_sidebar(cx))
             .child(
                 div()

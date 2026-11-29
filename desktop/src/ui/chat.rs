@@ -799,7 +799,12 @@ impl Vesper {
                 .relative()
                 .flex()
                 .flex_col()
-                .when(clamp, |d| d.max_h(px(400.)).overflow_hidden())
+                // Message text, 15/23 (`--text-chat`).
+                .text_size(px(t.text_chat.size))
+                .line_height(px(t.text_chat.line))
+                .when(clamp, |d| {
+                    d.max_h(px(20. * t.text_chat.line)).overflow_hidden()
+                })
                 .children(text)
                 .when(clamp, |d| {
                     // The web's mask: the last quarter fades out.

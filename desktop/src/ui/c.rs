@@ -25,7 +25,7 @@ use gpui_component::slider::{Slider, SliderState};
 
 use super::icons::{icon, spinner};
 use super::motion;
-use super::theme::{TEXT_LG, TEXT_SM, TEXT_XS, TextStepExt, tokens};
+use super::theme::{TEXT_LG, TEXT_SM, TEXT_XS, TextStepExt, Tokens, tokens};
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type OnBool = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -1509,6 +1509,57 @@ pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
         a: l(a.a, b.a),
     }
     .into()
+}
+
+/// The glow band along the foot of a panel (`--glow-band`): a long faint tail with a bright edge over it, two linear
+/// gradients from the glow colour to transparent, mixed in Oklab. Static: two quads, drawn when the window draws anyway.
+/// GPUI has no dithering, so a gradient this faint can band on an 8-bit screen; the tail spans `height` to keep each
+/// 8-bit step a few pixels wide.
+pub fn glow_band(t: &Tokens) -> Div {
+    let g = t.glow;
+    let c: Hsla = g.color.into();
+    let band = |alpha: f32| {
+        gpui::linear_gradient(
+            0.,
+            gpui::linear_color_stop(Hsla { a: alpha, ..c }, 0.),
+            gpui::linear_color_stop(Hsla { a: 0., ..c }, 1.),
+        )
+        .color_space(gpui::ColorSpace::Oklab)
+    };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(g.height)
+        .bg(band(g.tail))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(g.height * g.edge)
+                .bg(band(g.edge_alpha())),
+        )
+}
+
+/// An inset panel (Horizon, 3.0): the sidebar and the main pane on the canvas, rounded, with a line and the glow band
+/// at the foot, under everything added after it. A flex item: its slot is a row of one.
+pub fn panel(t: &Tokens, bg: gpui::Rgba) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .h_full()
+        .min_w_0()
+        .overflow_hidden()
+        .rounded(t.radius_lg)
+        .border_1()
+        .border_color(t.line_subtle)
+        .bg(bg)
+        .child(glow_band(t))
 }
 
 #[cfg(test)]
