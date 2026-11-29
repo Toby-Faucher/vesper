@@ -411,6 +411,12 @@ try {
   await composer(a).fill('');
   await sleep(500);
   const shifts = await b.evaluate(() => window.__shift);
+  // The typing dots: in alice's colour, still between events (they hop once per event, never on a loop).
+  const dots = await b.evaluate(() => [...document.querySelectorAll('.dots i')].map((d) => [getComputedStyle(d).backgroundColor, d.getAnimations().filter((x) => x.playState === 'running').length]));
+  assert.equal(dots.length, 3, 'no typing dots');
+  assert.ok(dots.every(([, n]) => n === 0), `the typing dots move without a typing event: ${JSON.stringify(dots)}`);
+  assert.notEqual(dots[0][0], await b.evaluate(() => getComputedStyle(document.querySelector('[role=status]')).color), 'the dots are not in the typist colour');
+  console.log('typing dots: still between events, in the typist colour: ok');
   const cls = shifts.reduce((n, x) => n + x.v, 0);
   console.log(`layout shift after join: ${cls.toFixed(4)} (${shifts.length} entries, ${shifts.filter((x) => x.input).length} after input)`);
   assert.ok(cls < 0.02, `layout shift ${cls} is 0.02 or more`);

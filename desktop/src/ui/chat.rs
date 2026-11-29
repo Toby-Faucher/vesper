@@ -2284,7 +2284,7 @@ impl Vesper {
             );
         }
         let Some(room) = m.active else { return slot };
-        let ids = m.typers(room, now);
+        let ids = m.typer_ids(room, now);
         let names: Vec<String> = ids.iter().map(|u| m.state.name_of(u)).collect();
         let line = typing_line(&names);
         if line.is_empty() {
@@ -2295,9 +2295,17 @@ impl Vesper {
             .flatten();
         let at = self.tl.shown_since("typing".into(), now);
         let enter = motion::pose(&mo, motion::ROW, false, at, now);
-        // The dots never stop: one frame a tick, as the web's CSS animation.
-        self.tl.moving = !mo.reduced || enter.is_some() || self.tl.moving;
-        let since = now.duration_since(at);
+        // The dots hop once per typing event (in the typer's colour for one typer), then rest: frames only while one
+        // hops or the mark enters.
+        let since = m
+            .typing_beat(room)
+            .map_or(Duration::MAX, |b| now.saturating_duration_since(b));
+        let hopping = (0..3).any(|i| motion::hop(&mo, since, i) != 0.) || since < mo.dur_3;
+        self.tl.moving = (hopping && !mo.reduced) || enter.is_some() || self.tl.moving;
+        let dot_c: Hsla = match &typer {
+            Some(u) => t.avatar[super::c::avatar_slot(&u.user_id, &u.accent) - 1].into(),
+            None => t.fg_3.into(),
+        };
         let mark = (!mo.reduced).then(|| {
             div()
                 .relative()
@@ -2314,10 +2322,11 @@ impl Vesper {
                 })
                 .child(div().flex().gap(px(3.)).children((0..3).map(|i| {
                     div()
+                        .relative()
+                        .top(px(motion::hop(&mo, since, i)))
                         .size(px(4.))
                         .rounded_full()
-                        .bg(t.fg_3)
-                        .opacity(motion::dot(&mo, since, i))
+                        .bg(dot_c)
                 })))
         });
         let _ = cx;

@@ -174,6 +174,12 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   over the pane, so only its own box lays out again. Popovers and menus scale from the middle of their anchor's facing
   edge (`transform-origin`); dialogs stay centred. The desktop's popovers fade only (GPUI has no element scale).
 
+**The typing dots**: the three dots before "alice is typing" are in the typer's colour (their avatar slot; `--fg-3` for
+several typers) and hop once per typing event, 3 px up and back over `--dur-3`, each 50 ms after the one before. Typing
+goes out once per keystroke, at most every 250 ms, so a fast typer looks fast and a pause looks like a pause. Nothing
+loops: between events the dots are still, and the line ends 1.5 s after the last event (`architecture.md` has the
+timing). Reduced motion: still dots. The desktop draws the same (`motion::hop`).
+
 Also: the fold chevron of a room's people turns over `--dur-2` (one icon rotated, not two swapped), and the reply bar
 comes in with `swap`. An unpinned row leaves with `row`. The call timer counts from when the bar appeared on this
 device, m:ss, then h:mm:ss. The selected room's fill

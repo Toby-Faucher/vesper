@@ -265,9 +265,11 @@ fn the_room_view_shows_rooms_and_messages_and_sends(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     let cmds = drain(&mut rx);
+    // Typing goes out per keystroke, at most every 250 ms: one or more, however long the typing took here.
     assert_matches!(
-        cmds.as_slice(), [Cmd::Signal(ClientMsg::Typing { room_id: 1 }), Cmd::Send { room: 1, body, .. }]
-            if body == "hello\nworld",
+        cmds.as_slice(), [typing @ .., Cmd::Send { room: 1, body, .. }]
+            if body == "hello\nworld" && !typing.is_empty()
+                && typing.iter().all(|c| matches!(c, Cmd::Signal(ClientMsg::Typing { room_id: 1 }))),
         "{cmds:?}"
     );
     view.read_with(cx, |v, cx| assert_eq!(v.composer.read(cx).value(), ""));

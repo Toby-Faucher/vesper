@@ -242,22 +242,23 @@ pub fn flash(m: &Motion, start: Instant, now: Instant) -> Option<f32> {
     (x < 1.).then(|| (x / 0.2).min(1.).min((1. - x) / 0.2))
 }
 
-/// The typing dots (`@keyframes dot` in Composer.svelte): opacity 0.35, up to 1 at 30 %, back down at 60 %, each step
-/// ease-out, every 1.2 s; dot `i` starts `i` x 0.15 s late and rests at 0.35 until then.
-pub fn dot(m: &Motion, since: Duration, i: usize) -> f32 {
-    let delay = Duration::from_millis(150 * i as u64);
-    let Some(t) = since.checked_sub(delay) else {
-        return 0.35;
-    };
-    let x = (t.as_secs_f32() / 1.2).fract();
-    let e = ease(m.ease_out);
-    if x < 0.3 {
-        0.35 + 0.65 * e(x / 0.3)
-    } else if x < 0.6 {
-        1. - 0.65 * e((x - 0.3) / 0.3)
-    } else {
-        0.35
+/// A typing dot's hop (`.dots` in Composer.svelte): `since` the last typing event, dot `i` (starting `i` x 50 ms late)
+/// rises 3 px and comes back over `--dur-3`, ease-out over the whole hop. Its offset in px, up negative; 0 at rest and
+/// always under reduced motion. Once per event, never a loop.
+pub fn hop(m: &Motion, since: Duration, i: usize) -> f32 {
+    let delay = Duration::from_millis(50 * i as u64);
+    if m.reduced {
+        return 0.;
     }
+    let Some(t) = since.checked_sub(delay) else {
+        return 0.;
+    };
+    let x = t.as_secs_f32() / m.dur_3.as_secs_f32();
+    if x >= 1. {
+        return 0.;
+    }
+    let p = ease(m.ease_out)(x);
+    -3. * if p < 0.5 { 2. * p } else { 2. - 2. * p }
 }
 
 /// Where a preset is: `opacity`, and `t`, how far the move is from its start pose (0) to its rest pose (1). Under
@@ -685,6 +686,22 @@ mod tests {
     }
 
     #[test]
+    fn a_typing_dot_hops_once_then_rests() {
+        let m = Motion::default();
+        let ms = Duration::from_millis;
+        assert_eq!(hop(&m, ms(0), 0), 0.);
+        assert!(hop(&m, ms(40), 0) < -1., "{}", hop(&m, ms(40), 0));
+        assert_eq!(hop(&m, ms(40), 1), 0., "the second dot waits 50 ms");
+        assert_eq!(hop(&m, m.dur_3 + ms(100), 2), 0.);
+        assert!((-3.0..=0.).contains(&hop(&m, ms(100), 0)));
+        let calm = Motion {
+            reduced: true,
+            ..Motion::default()
+        };
+        assert_eq!(hop(&calm, ms(40), 0), 0.);
+    }
+
+    #[test]
     fn matches_css_cubic_bezier() {
         // Reference values: x solved by bisection to 1e-30 in JS. `ease` at 0.5 is the well-known 0.8024.
         let cases: [([f32; 4], [f32; 5]); 4] = [
@@ -758,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn the_flash_and_the_typing_dots() {
+    fn the_flash_fades_in_holds_and_fades_out() {
         let mut m = Motion::default();
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
@@ -770,17 +787,6 @@ mod tests {
         m.reduced = true;
         assert_eq!(flash(&m, t0, at(10)), Some(1.), "no fade");
         assert_eq!(flash(&m, t0, at(600)), None);
-        let m = Motion::default();
-        let ms = Duration::from_millis;
-        assert_eq!(dot(&m, ms(0), 0), 0.35);
-        assert!((dot(&m, ms(360), 0) - 1.).abs() < 1e-4, "the top at 30 %");
-        assert_eq!(dot(&m, ms(800), 0), 0.35, "rests from 60 %");
-        assert_eq!(dot(&m, ms(100), 1), 0.35, "still waiting its 0.15 s");
-        assert!((dot(&m, ms(150 + 360), 1) - 1.).abs() < 1e-4);
-        assert!(
-            (dot(&m, ms(1200 + 300 + 360), 2) - 1.).abs() < 1e-4,
-            "it repeats"
-        );
     }
 
     #[test]
