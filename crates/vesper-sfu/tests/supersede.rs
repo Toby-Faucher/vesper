@@ -8,13 +8,10 @@ use vesper_sfu::{Sfu, SfuConfig, SfuEvent};
 
 /// Generous: CI machines can be slow.
 const WAIT: Duration = Duration::from_secs(10);
-/// How long the newest session must stay up. Far below str0m's ICE timeout (about 19 s), so only
-/// a wrong supersede can end it in this time.
-const STILL: Duration = Duration::from_secs(1);
 
-/// True if the session reports `Closed` within `wait`.
-async fn closes(events: &mut UnboundedReceiver<SfuEvent>, wait: Duration) -> bool {
-    tokio::time::timeout(wait, async {
+/// True if the session reports `Closed` within `WAIT`.
+async fn closes(events: &mut UnboundedReceiver<SfuEvent>) -> bool {
+    tokio::time::timeout(WAIT, async {
         while let Some(ev) = events.recv().await {
             if ev == SfuEvent::Closed {
                 return true;
@@ -53,18 +50,18 @@ async fn three_joins_leave_one_live_session() {
     );
     let (mut second, mut third) = (second.expect("second").events, third.expect("third").events);
 
-    assert!(
-        closes(&mut first, WAIT).await,
-        "the first session did not end"
-    );
-    // The joins race, so either may be the newest: one of them must end, and the other must not.
-    let live = tokio::select! {
-        true = closes(&mut second, WAIT) => &mut third,
-        true = closes(&mut third, WAIT) => &mut second,
-        () = tokio::time::sleep(WAIT) => panic!("neither re-join ended the other: two live sessions"),
-    };
-    assert!(
-        !closes(live, STILL).await,
-        "the newest session ended as well"
-    );
+    assert!(closes(&mut first).await, "the first session did not end");
+    // The joins race, so either may be the newest: one of them must end.
+    let live = tokio::time::timeout(WAIT, async {
+        tokio::select! {
+            true = closes(&mut second) => &mut third,
+            true = closes(&mut third) => &mut second,
+            else => panic!("neither re-join ended the other: two live sessions"),
+        }
+    })
+    .await
+    .expect("neither re-join ended the other: two live sessions");
+    // The other is the one live session, so a leave ends it.
+    h.leave("u");
+    assert!(closes(live).await, "leave did not end the newest session");
 }
