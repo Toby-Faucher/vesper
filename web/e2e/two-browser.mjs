@@ -8,7 +8,7 @@
 // Needs ../target/release/vesper-server and dist/ (npm run build). Run: npm run e2e
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { ORIGIN, browser, cli, png1x1, composer, cspViolations, inVoice, messageMenu, openRoom, roomId, roomLink, searchFor, searchHits, signup, sleep, startServer, until } from './lib.mjs';
+import { boxText, ORIGIN, browser, cli, png1x1, composer, cspViolations, inVoice, messageMenu, openRoom, roomId, roomLink, searchFor, searchHits, signup, sleep, startServer, until } from './lib.mjs';
 
 const speech = fileURLToPath(new URL('fixtures/speech.wav', import.meta.url));
 
@@ -438,10 +438,10 @@ try {
   await option.waitFor({ timeout: 2000 });
   assert.equal(await bBox.getAttribute('aria-activedescendant'), await option.getAttribute('id'), 'the first person is not active');
   await bBox.press('Enter');
-  assert.equal(await bBox.inputValue(), 'hey @alice ', 'Enter did not insert the username');
+  assert.equal(await boxText(bBox), 'hey @alice ', 'Enter did not insert the username');
   await bBox.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })));
   await sleep(300); // a send would clear the box by now; there is no event to wait for when nothing is sent
-  assert.equal(await bBox.inputValue(), 'hey @alice ', 'an Enter during IME composition sent the message');
+  assert.equal(await boxText(bBox), 'hey @alice ', 'an Enter during IME composition sent the message');
   await bBox.fill('');
   await got.getByRole('button', { name: 'Reply', exact: true }).click();
   await bob.page.getByRole('button', { name: 'Cancel reply' }).waitFor();
@@ -460,9 +460,9 @@ try {
   const mirror = alice.page.locator('.mirror');
   assert.equal(await mirror.locator('span.b').textContent(), 'x', 'the composer did not style bold');
   assert.equal(await mirror.locator('span.code').textContent(), 'y', 'the composer did not style code');
-  assert.equal(await mirror.textContent(), (await mdBox.inputValue()) + ' ', 'the preview layer does not match the textarea');
-  assert.equal(await mdBox.evaluate((el) => getComputedStyle(el).color), 'rgba(0, 0, 0, 0)', 'the textarea text is not transparent');
-  // Long wrapped text with styled runs: the layer wraps on the same lines and follows the textarea's scroll.
+  assert.equal(await mirror.textContent(), (await boxText(mdBox)) + ' ', 'the preview layer does not match the box');
+  assert.equal(await mdBox.evaluate((el) => getComputedStyle(el).color), 'rgba(0, 0, 0, 0)', 'the box text is not transparent');
+  // Long wrapped text with styled runs: the layer wraps on the same lines and follows the box's scroll.
   await mdBox.fill('a **long** line with `code` and ~~struck~~ words '.repeat(60));
   const fit = await mdBox.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
@@ -471,7 +471,7 @@ try {
     return { ta: el.scrollHeight, m: m.scrollHeight, top: el.scrollTop, mtop: m.scrollTop };
   });
   assert.ok(fit.ta > 200 && fit.ta === fit.m && fit.top > 0 && fit.top === fit.mtop, `the layer does not line up: ${JSON.stringify(fit)}`);
-  // Fail-safe: without the layer the textarea draws its own text again.
+  // Fail-safe: without the layer the box draws its own text again.
   const typedShown = () => mdBox.evaluate((el) => getComputedStyle(el).color !== 'rgba(0, 0, 0, 0)');
   await alice.page.evaluate(() => document.querySelector('.mirror').remove());
   await mdBox.pressSequentially('z');
@@ -519,9 +519,9 @@ try {
   await call(alice.page, 'POST', '/api/rooms', { name: 'drafts' });
   await aBox.fill('only for general');
   await openRoom(alice.page, 'drafts');
-  assert.equal(await aBox.inputValue(), '', 'the general draft showed in another room');
+  assert.equal(await boxText(aBox), '', 'the general draft showed in another room');
   await openRoom(alice.page, 'general');
-  assert.equal(await aBox.inputValue(), 'only for general', 'the draft was lost');
+  assert.equal(await boxText(aBox), 'only for general', 'the draft was lost');
   await aBox.fill('');
   // Pins: pin from the toolbar, find it in the header's list, unpin it there, then the empty state.
   await boldBob(alice.page).getByRole('button', { name: 'Pin', exact: true }).click();

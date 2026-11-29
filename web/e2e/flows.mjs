@@ -6,7 +6,7 @@
 // Needs ../target/release/vesper-server and dist/ (npm run build). Run: npm run e2e
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { ORIGIN, browser, cli, composer, cspViolations, hasFirefox, inVoice, logout, openRoom, roomId, roomLink, searchFor, searchHits, signedIn, signup, sleep, startServer } from './lib.mjs';
+import { boxText, ORIGIN, browser, cli, composer, cspViolations, hasFirefox, inVoice, logout, openRoom, roomId, roomLink, searchFor, searchHits, signedIn, signup, sleep, startServer } from './lib.mjs';
 
 // fetch from the page, so it sends the session cookie and the Origin header as the app does.
 const call = (page, method, path, body) =>
@@ -607,7 +607,7 @@ try {
   await box.waitFor();
   await a.unroute(chunk);
   assert.equal(await box.inputValue(), 'mus', 'the text typed while the switcher loaded was lost');
-  assert.equal(await msgBox.inputValue(), '', 'keys typed while the switcher loaded went into the composer');
+  assert.equal(await boxText(msgBox), '', 'keys typed while the switcher loaded went into the composer');
   assert.ok(await box.evaluate((e) => e === document.activeElement), 'the switcher field has no focus');
   assert.equal(await a.getByRole('option', { selected: true }).innerText().then((t) => t.split('\n')[0]), 'music');
   await a.keyboard.press('Enter');
@@ -684,7 +684,7 @@ try {
   await searchBox.waitFor();
   await a.unroute(searchChunk);
   assert.equal(await searchBox.inputValue(), 'hel', 'the text typed while search loaded was lost');
-  assert.equal(await composer(a).inputValue(), '', 'keys typed while search loaded went into the composer');
+  assert.equal(await boxText(composer(a)), '', 'keys typed while search loaded went into the composer');
   await a.keyboard.press('Escape');
   await searchBox.waitFor({ state: 'hidden' });
   assert.ok(await composer(a).evaluate((e) => e === document.activeElement), 'focus did not go back to the composer');
@@ -1075,7 +1075,7 @@ try {
   await composer(a).fill('sent after the update');
   await composer(a).press('Enter');
   await sleep(2000); // a send would land by now; the stale tab sends nothing, so there is no event to wait for
-  assert.equal(await composer(a).inputValue(), 'sent after the update', 'the stale tab sent its text');
+  assert.equal(await boxText(composer(a)), 'sent after the update', 'the stale tab sent its text');
   const hist = await call(a, 'GET', `/api/rooms/${here}/messages`);
   assert.ok(!hist.messages.some((m) => m.body === 'sent after the update'), 'the stale tab posted a message');
   assert.ok(await updated.isVisible(), 'the banner went away by itself');
