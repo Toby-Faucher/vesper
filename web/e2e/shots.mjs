@@ -76,6 +76,52 @@ scene('gallery', async ({ open, shot }) => {
 });
 
 // Sign in: empty, a wrong password, the rate limit (faked), and the narrow window.
+// 3.0 motion, ideas 2 and 8, in the gallery (a Vite dev server of this checkout): the light under the pointer on a primary
+// and a secondary button, a switch held down (its knob stretched), and a check part way through drawing itself.
+scene('buttons-toggles', async ({ open }) => {
+  const page = await open(`${await devServer()}/_gallery?primitives`);
+  await page.getByRole('heading', { name: 'Primitives' }).waitFor();
+  await page.evaluate(() => (document.documentElement.style.zoom = '3')); // small controls, readable pictures
+  const cut = async (name, box, pad = 24) => {
+    await page.screenshot({ path: `${out}${name}.png`, clip: { x: box.x - pad, y: box.y - pad, width: box.width + 2 * pad, height: box.height + 2 * pad } });
+    console.log(`${out}${name}.png`);
+  };
+  for (const v of ['primary', 'secondary']) {
+    const b = page.locator(`button.btn.${v}.md:not([data-force]):enabled`).first();
+    await b.scrollIntoViewIfNeeded();
+    const r = await b.boundingBox();
+    await page.mouse.move(r.x + r.width * 0.3, r.y + r.height * 0.4);
+    await sleep(400);
+    await cut(`button-${v}-hover`, r);
+  }
+  const sw = page.getByRole('switch', { name: 'Push to talk' });
+  await sw.scrollIntoViewIfNeeded();
+  const r = await sw.boundingBox();
+  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+  await page.mouse.down();
+  await sleep(300);
+  await cut('switch-held', r, 16);
+  await page.mouse.up();
+  await sleep(500);
+  await cut('switch-on', r, 16);
+  const ck = page.getByRole('checkbox', { name: /A check/ });
+  if (await ck.count()) {
+    await ck.scrollIntoViewIfNeeded();
+    const c = await ck.boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 });
+    await ck.click();
+    await sleep(2200); // a tenth of the speed: 100 ms delay, then about half of the 220 ms draw
+    await cut('check-drawing', c, 12);
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 });
+    await sleep(500);
+    await page.mouse.move(0, 0);
+    await cut('check-on', c, 12);
+  }
+  return null;
+});
+
 scene('login', async ({ open, shot }) => {
   const page = await open(`${ORIGIN}/login`);
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();

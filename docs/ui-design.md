@@ -174,6 +174,12 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   over the pane, so only its own box lays out again. Popovers and menus scale from the middle of their anchor's facing
   edge (`transform-origin`); dialogs stay centred. The desktop's popovers fade only (GPUI has no element scale).
 
+**Buttons, switches and checks** (3.0): a primary, call or secondary button carries a soft light under the pointer while
+hovered (a radial gradient at the pointer, `--btn-light` on a fill, `--btn-light-line` on an outline, whose border also turns
+`--accent-line`); nothing runs at rest, and reduced motion shows none. A switch's knob lands with `--ease-pop` over
+`--dur-spring` (320 ms) and stretches toward its way while held (`--dur-stretch`). A checkbox fills with the accent and its
+check draws in from the left (`--dur-3` after `--dur-1`); it shrinks a little while pressed.
+
 **The room list's spotlight** (`spotlight`, in `motion-late.ts`): a soft warm light (140 px, `--spot-fill`) follows the pointer
 over the room list, and the rows near it catch it on their edge (a 1 px ring, `--spot-line`). It is a fixed background,
 moved at most once a frame, and only while the pointer is over the list. It is off while you are in a call (a repaint per
