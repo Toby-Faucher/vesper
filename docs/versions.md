@@ -59,7 +59,7 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
   - **Desktop pictures kept on disk** (#233): profile pictures and inline pictures go to `Vesper/media/<server>/` in the cache folder, at the size drawn, so they show at once on the next start. Sign out deletes that server's folder; past 256 MiB the least used go.
   - **Desktop fixes**: the call bar shows the room name beside the timer (#234); the image viewer shows the timeline's copy of a picture at once, then the full one, and fetches the next and previous pictures ahead (#235).
   - **Tests** (#232): `web/e2e/share-squeeze.mjs` measures a web sharer on a squeezed upload through a UDP relay, and what the viewer sees ([testing/latency.md](testing/latency.md)). `vesper-loadtest` gains `--layers` and `--squeeze-kbps`.
-  - **Benchmark**: not run for this release. Bawn's load stayed above 10, so a report would not be trusted. Not verified: v2.5.0 against the [v2.4.0](benchmarks/v2.4.0.md) report.
+  - **Benchmark**: [v2.5.0](benchmarks/v2.5.0.md), run on the tag after the release. It reads FAIL, marked not trusted: bawn had about 9 cores of other work during the run. Peak memory is about 4.8 MiB higher in every case, and server CPU in the share cases about 4.4 points higher; the v2.4.0 report it compares against was also taken on a busy machine (19 cores). Not verified: the release on a quiet machine.
   - Not verified: whether Chrome and Firefox send VP8 L1T3 with layer ids in a real call, a real slow upload, the desktop share and its layers on Windows, the disk cache on Windows, and the call bar and image viewer in a real window.
 
 ## How a release is cut
