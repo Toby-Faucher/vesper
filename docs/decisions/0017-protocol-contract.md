@@ -1,6 +1,6 @@
 # 0017. Server and clients agree on a protocol version and a feature list
 
-Status: proposed, 2026-11-28. For v3.0.0. Changes what MAJOR means for the wire in [versions.md](../versions.md).
+Status: accepted, 2026-11-29 (proposed 2026-11-28). For v3.0.0. Changes what MAJOR means for the wire in [versions.md](../versions.md).
 
 Context: One version number covers the server, the web app and the wire. The web app always matches the server, because the
 server serves it. The desktop app does not: it updates when its user restarts it, and some never do. Until now any changed

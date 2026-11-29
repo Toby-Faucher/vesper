@@ -405,6 +405,62 @@ pub struct Reaction {
     pub user_ids: Vec<String>,
 }
 
+/// The most custom emoji a server holds.
+pub const EMOJI_MAX: usize = 200;
+/// An emoji picture's largest side, in px. Clients scale a picture down to fit before they send it.
+pub const EMOJI_SIDE: u32 = 128;
+/// An emoji picture's largest size, in bytes.
+pub const EMOJI_MAX_BYTES: usize = 256 * 1024;
+
+/// One of the group's own emoji (feature `custom_emoji`). It is written `:name:` in a message body and as a reaction.
+/// Fetch the picture at `/api/emoji/{name}?v={version}`; a new picture gets a new version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CustomEmoji {
+    /// 2 to 32 of `a-z`, `0-9` and `_`.
+    pub name: String,
+    pub version: String,
+    /// The account that added it.
+    pub added_by: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+}
+
+/// Who may add custom emoji (`VESPER_EMOJI_ADD`). Moderators and the owner may always delete one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum EmojiAdders {
+    /// Any member. The default.
+    Members,
+    /// Moderators and the owner only.
+    Moderators,
+}
+
+/// `GET /api/emoji`: every custom emoji, by name, and who may add one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct EmojiList {
+    pub emoji: Vec<CustomEmoji>,
+    pub adders: EmojiAdders,
+    /// [`EMOJI_MAX`].
+    pub max: u32,
+}
+
+/// A custom emoji's name: 2 to 32 of `a-z`, `0-9` and `_`.
+pub fn valid_emoji_name(s: &str) -> bool {
+    (2..=32).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// The name in a `:name:` token (a custom emoji in a reaction), or None for any other text.
+pub fn emoji_token(s: &str) -> Option<&str> {
+    s.strip_prefix(':')
+        .and_then(|s| s.strip_suffix(':'))
+        .filter(|n| valid_emoji_name(n))
+}
+
 /// An uploaded file attached to a message. `kind` says how it is shown: anything but `file` is
 /// inline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -745,6 +801,28 @@ pub struct CallRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emoji_names_and_tokens() {
+        for ok in ["ok", "sambruh", "a_1", &"z".repeat(32)] {
+            assert!(valid_emoji_name(ok), "{ok}");
+            assert_eq!(emoji_token(&format!(":{ok}:")), Some(ok));
+        }
+        for bad in [
+            "",
+            "a",
+            "Sam",
+            "sam bruh",
+            "sam-bruh",
+            "é1",
+            &"z".repeat(33),
+        ] {
+            assert!(!valid_emoji_name(bad), "{bad:?}");
+        }
+        for not in ["sambruh", ":sambruh", "sambruh:", "::", ":Sam:", "👍"] {
+            assert_eq!(emoji_token(not), None, "{not}");
+        }
+    }
 
     #[test]
     fn debug_hides_passwords_and_invite() {

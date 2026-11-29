@@ -325,6 +325,10 @@ pub enum ServerMsg {
         #[ts(type = "number")]
         room_id: i64,
     },
+    /// The custom emoji changed (one was added or deleted): all of them now, by name.
+    EmojiChanged {
+        emoji: Vec<CustomEmoji>,
+    },
 }
 
 pub(crate) fn protocol_unsaid() -> u16 {
@@ -362,6 +366,7 @@ impl ServerMsg {
             | ServerMsg::Error { .. }
             | ServerMsg::RingStart { .. }
             | ServerMsg::RingStop { .. } => None,
+            ServerMsg::EmojiChanged { .. } => Some(Feature::CustomEmoji),
         }
     }
 }
