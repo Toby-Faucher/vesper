@@ -144,7 +144,7 @@ Server to client: `hello { me, users, rooms, voice, unread, protocol, features }
 `peer_left`, `peer_state { user_id, muted, deafened, force_muted }`, `peer_share { user_id, share }`, `watchers { count }`, `point { user_id, from, x, y }`, `rooms_changed { rooms }`, `user_updated { user }`,
 `user_created { user }`,
 `force_muted { muted, until_ms? }`, `share_stopped`, `message_new { message }`, `message_updated { message }`, `typing { room_id, user_id }`,
-`read { room_id, last_read_id }`, `ring_start { room_id, user_id }`, `ring_stop { room_id }`, `error { code, message }`, with the feature `soundboard` only, `sound_play { sound_id, user_id }` and `sounds_changed { sounds }` (see Soundboard), and with the feature `custom_emoji` only, `emoji_changed { emoji }` (the whole list, after an add or delete). `unread` in `hello` has one `Unread` per room the user can see. A socket or REST request without `custom_emoji` (a 2.x app) gets messages without their `:name:` reactions (`compat::Wire::message`).
+`read { room_id, last_read_id }`, `ring_start { room_id, user_id }`, `ring_stop { room_id }`, `error { code, message }`, with the feature `soundboard` only, `sound_play { sound_id, user_id }` and `sounds_changed { sounds }` (see Soundboard), and with the feature `custom_emoji` only, `emoji_changed { emoji }` (the whole list, after an add or delete), and with `polls` only, `poll_updated { room_id, message_id, poll }` (after a vote). `unread` in `hello` has one `Unread` per room the user can see. A socket or REST request without `custom_emoji` (a 2.x app) gets messages without their `:name:` reactions, and one without `polls` gets a poll as text in the body (`Poll: question` and a `- option` line each, no votes) (`compat::Wire::message`). Polls (`0018_polls.sql`): `poll_options` and `poll_votes` (one per person), keyed by the message; the question is the message body, so search and reply previews see it. A delete empties both.
 Error codes: `room_full`, `bad_message`, `forbidden`, `rate_limited`, `share_cap`, `internal`.
 
 1. The client opens `/ws?protocol=3&features=custom_emoji,polls,soundboard` with its session cookie. The upgrade gets 403 unless `Origin` equals `VESPER_ORIGIN`, 401 unless the
@@ -472,8 +472,8 @@ JSON over HTTP under `/api` (`api_accounts.rs`, `api_admin.rs`, `api_rooms.rs`, 
 | `PUT /api/rooms/{id}/members` (`RoomMembers`) | owner | the new `RoomInfo`; the list replaces the old one, an unknown account is 404, a banned one 400 |
 | `GET /api/rooms/{id}/messages?before=\|after=\|around=&limit=` | sees the room | `MessagePage`, oldest first; at most one cursor (else 400), `limit` 1 to 100 (default 50) |
 | `GET /api/rooms/{id}/pins` | sees the room | `Message[]`, newest pin first |
-| `POST /api/rooms/{id}/messages` (`SendMessage`) | sees the room, Message limit by user | 201 `Message`; pushes `message_new` |
-| `PATCH /api/messages/{id}` (`EditMessage`) | sees the room, the author, Change limit by user | the new `Message`; pushes `message_updated` |
+| `POST /api/rooms/{id}/messages` (`SendMessage`) | sees the room, Message limit by user | 201 `Message`; pushes `message_new`. With `poll` (`NewPoll`) the message is a poll: the body is ignored and becomes the question (1 to 200 characters, one line), with 2 to 6 different options of 1 to 80; no files. 400 otherwise |
+| `PATCH /api/messages/{id}` (`EditMessage`) | sees the room, the author, Change limit by user | the new `Message`; pushes `message_updated`. 409 for a poll |
 | `DELETE /api/messages/{id}` | sees the room, the author, or a moderator or the owner | 204; pushes `message_updated` with `deleted: true` |
 | `PUT /api/messages/{id}/reaction` (`ReactionReq`) | sees the room, Change limit by user | the new `Message`; pushes `message_updated`. `emoji` is a symbol or a custom emoji's `:name:`; adding a `:name:` needs that emoji to exist, taking one off does not |
 | `GET /api/emoji` | a session | `EmojiList`: every custom emoji by name, `adders` (`VESPER_EMOJI_ADD`) and `max` (200) |
@@ -481,6 +481,7 @@ JSON over HTTP under `/api` (`api_accounts.rs`, `api_admin.rs`, `api_rooms.rs`, 
 | `DELETE /api/emoji/{name}` | the person who added it, a moderator or the owner; Change limit | 204; pushes `emoji_changed`. Reactions keep the `:name:` |
 | `GET /api/emoji/{name}?v=` | a session | the picture, served like a profile picture |
 | `PUT /api/messages/{id}/pin` (`PinReq`) | sees the room, Change limit by user | the new `Message`; pushes `message_updated` |
+| `PUT /api/messages/{id}/vote` (`PollVote`) | sees the room, Change limit by user | the new `Message`; pushes `poll_updated`. `option` is an index, or null to take your vote back; one vote per person. 404 for a message that is not a live poll or an option it does not have |
 | `PUT /api/rooms/{id}/read` (`ReadReq`) | sees the room | 204; sends `read` to every socket of the user |
 | `GET /api/search?q=&room_id=&author_id=&from=&to=&before=` (`SearchQuery`) | a session, Search limit by user | `SearchPage`, 20 hits, newest first, only rooms you can see; a `room_id` you cannot see is 404 |
 | `POST /api/rooms/{id}/uploads?name=` (the raw file as the body) | sees the room, Upload limit by user | 201 `UploadDone`; 413 `too_large` past `VESPER_UPLOAD_MAX_MB`, 507 `quota_full` |

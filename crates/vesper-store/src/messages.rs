@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use sqlx::{FromRow, SqliteConnection};
 use vesper_protocol::{
-    Attachment, AttachmentKind, Message, MessagePage, Reaction, ReplyPreview, Unread,
+    Attachment, AttachmentKind, Message, MessagePage, Poll, PollOption, Reaction, ReplyPreview,
+    Unread,
 };
 
 use crate::{Conflict, Result, Store, StoreError, constraint};
@@ -148,9 +149,39 @@ pub(crate) async fn load(c: &mut SqliteConnection, rows: Vec<MsgRow>) -> Result<
             size,
         });
     }
+    let mut polls: HashMap<i64, Vec<PollOption>> = HashMap::new();
+    let opts: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT message_id, text FROM poll_options
+         WHERE message_id IN (SELECT value FROM json_each(?1)) ORDER BY message_id, idx",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *c)
+    .await?;
+    for (msg, text) in opts {
+        polls.entry(msg).or_default().push(PollOption {
+            text,
+            voters: vec![],
+        });
+    }
+    let votes: Vec<(i64, i64, String)> = sqlx::query_as(
+        "SELECT message_id, idx, account_id FROM poll_votes
+         WHERE message_id IN (SELECT value FROM json_each(?1)) ORDER BY created_at, account_id",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *c)
+    .await?;
+    for (msg, idx, user) in votes {
+        if let Some(o) = polls.get_mut(&msg).and_then(|p| p.get_mut(idx as usize)) {
+            o.voters.push(user);
+        }
+    }
     Ok(rows
         .into_iter()
         .map(|r| Message {
+            poll: polls.remove(&r.id).map(|options| Poll {
+                question: r.body.clone(),
+                options,
+            }),
             reactions: reactions.remove(&r.id).unwrap_or_default(),
             mentions: mentions.remove(&r.id).unwrap_or_default(),
             attachments: attachments.remove(&r.id).unwrap_or_default(),
@@ -171,7 +202,6 @@ pub(crate) async fn load(c: &mut SqliteConnection, rows: Vec<MsgRow>) -> Result<
             updated_at: r.updated_at,
             deleted: r.deleted,
             pinned: r.pinned,
-            poll: None,
         })
         .collect())
 }
@@ -258,6 +288,15 @@ impl Store {
     /// `reply_to` outside the room (or unknown) and an unusable attachment are `Conflict`; an
     /// unknown room, author or mentioned user is `NotFound`. Nothing is written on error.
     pub async fn post_message(&self, m: NewMessage<'_>) -> Result<Message> {
+        self.post(m, &[]).await
+    }
+
+    /// A poll: the message `m` (its body is the question) with these 2 to 6 options, checked by the server.
+    pub async fn post_poll(&self, m: NewMessage<'_>, options: &[String]) -> Result<Message> {
+        self.post(m, options).await
+    }
+
+    async fn post(&self, m: NewMessage<'_>, options: &[String]) -> Result<Message> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         if let Some(reply) = m.reply_to {
             let same: bool = sqlx::query_scalar(
@@ -284,6 +323,14 @@ impl Store {
         .await
         .map_err(|e| constraint(e, Conflict::MessageExists))?;
         set_mentions(&mut tx, id, m.mentions).await?;
+        for (i, text) in options.iter().enumerate() {
+            sqlx::query("INSERT INTO poll_options (message_id, idx, text) VALUES (?1, ?2, ?3)")
+                .bind(id)
+                .bind(i as i64)
+                .bind(text)
+                .execute(&mut *tx)
+                .await?;
+        }
         for upload in m.attachments {
             let n = sqlx::query(
                 "UPDATE uploads SET message_id = ?1
@@ -364,6 +411,8 @@ impl Store {
         for sql in [
             "DELETE FROM reactions WHERE message_id = ?1",
             "DELETE FROM mentions WHERE message_id = ?1",
+            "DELETE FROM poll_votes WHERE message_id = ?1",
+            "DELETE FROM poll_options WHERE message_id = ?1",
         ] {
             sqlx::query(sql).bind(id).execute(&mut *tx).await?;
         }
@@ -430,6 +479,50 @@ impl Store {
             .bind(emoji)
             .execute(&mut *tx)
             .await?;
+        }
+        bump(&mut tx, id, now).await?;
+        let msg = by_id(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(msg)
+    }
+
+    /// Sets `user_id`'s vote on the poll in message `id` to option `option`, or takes it back (`None`). A message that
+    /// is not a live poll, or an option it does not have, is `NotFound`.
+    pub async fn set_vote(
+        &self,
+        id: i64,
+        user_id: &str,
+        option: Option<u8>,
+        now: i64,
+    ) -> Result<Message> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let options: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM poll_options o JOIN messages m ON m.id = o.message_id
+             WHERE o.message_id = ?1 AND m.deleted_at IS NULL",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if options == 0 || option.is_some_and(|o| i64::from(o) >= options) {
+            return Err(StoreError::NotFound);
+        }
+        sqlx::query("DELETE FROM poll_votes WHERE message_id = ?1 AND account_id = ?2")
+            .bind(id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        if let Some(o) = option {
+            sqlx::query(
+                "INSERT INTO poll_votes (message_id, account_id, idx, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(id)
+            .bind(user_id)
+            .bind(i64::from(o))
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| constraint(e, Conflict::MessageExists))?;
         }
         bump(&mut tx, id, now).await?;
         let msg = by_id(&mut tx, id).await?;

@@ -14,8 +14,9 @@ use serde::Deserialize;
 use unicode_normalization::UnicodeNormalization;
 use vesper_protocol::compat::Wire;
 use vesper_protocol::{
-    ApiErrorCode, EditMessage, Message, MessagePage, PinReq, ReactionReq, ReadReq, Role, RoomInfo,
-    RoomKind, SearchPage, SearchQuery, SendMessage, ServerMsg, UserInfo, emoji_token,
+    ApiErrorCode, EditMessage, Message, MessagePage, NewPoll, POLL_OPTION_MAX, POLL_OPTIONS,
+    POLL_QUESTION_MAX, PinReq, PollVote, ReactionReq, ReadReq, Role, RoomInfo, RoomKind,
+    SearchPage, SearchQuery, SendMessage, ServerMsg, UserInfo, emoji_token,
 };
 use vesper_store::{Cursor, NewMessage, StoreError, now_ms};
 
@@ -75,6 +76,30 @@ pub fn valid_reaction(s: &str) -> bool {
     symbol || emoji_token(s).is_some()
 }
 
+/// One line of poll text: NFC, trimmed, 1 to `max` chars, no control characters (no newlines either).
+fn poll_line(s: &str, max: usize) -> Option<String> {
+    let nfc: String = s.nfc().collect();
+    let s = nfc.trim();
+    let ok = (1..=max).contains(&s.chars().count()) && !s.chars().any(char::is_control);
+    ok.then(|| s.to_string())
+}
+
+/// A poll's question and options, or None: 1 to 200 chars of question, 2 to 6 options of 1 to 80 chars, no two the
+/// same.
+pub fn valid_poll(p: &NewPoll) -> Option<(String, Vec<String>)> {
+    let q = poll_line(&p.question, POLL_QUESTION_MAX)?;
+    if !POLL_OPTIONS.contains(&p.options.len()) {
+        return None;
+    }
+    let opts = p
+        .options
+        .iter()
+        .map(|o| poll_line(o, POLL_OPTION_MAX))
+        .collect::<Option<Vec<_>>>()?;
+    let distinct: HashSet<String> = opts.iter().map(|o| o.to_lowercase()).collect();
+    (distinct.len() == opts.len()).then_some((q, opts))
+}
+
 /// The wire a REST request reads: its `Vesper-Protocol` header ([ADR 0017](../../../docs/decisions/0017-protocol-contract.md)).
 /// A client without it (2.x) gets messages without what needs a feature.
 pub(crate) fn rest_wire(h: &HeaderMap) -> Wire {
@@ -89,6 +114,7 @@ pub fn routes() -> Router<AppState> {
         .route("/messages/{id}", patch(edit).delete(remove))
         .route("/messages/{id}/reaction", put(react))
         .route("/messages/{id}/pin", put(pin))
+        .route("/messages/{id}/vote", put(vote))
         .route("/search", get(search))
 }
 
@@ -201,20 +227,32 @@ async fn send(
     let req = body(req)?;
     let room = visible_room(&st, &a.user, id).await?;
     limit(&st, Kind::Message, &a.user.user_id)?;
-    let text = body_text(&req.body, !req.attachments.is_empty())?;
+    // A poll's body is its question; it takes no files.
+    let poll = match &req.poll {
+        None => None,
+        Some(_) if !req.attachments.is_empty() => return Err(bad("a poll has no files")),
+        Some(p) => Some(valid_poll(p).ok_or_else(|| {
+            bad("poll: a question of 1 to 200 characters and 2 to 6 different options of 1 to 80, one line each")
+        })?),
+    };
+    let text = match &poll {
+        Some((q, _)) => q.clone(),
+        None => body_text(&req.body, !req.attachments.is_empty())?,
+    };
     let mentions = mentions(&st, &room, &a.user.user_id, &text).await?;
-    let msg = st
-        .store
-        .post_message(NewMessage {
-            room_id: room.id,
-            author_id: &a.user.user_id,
-            body: &text,
-            reply_to: req.reply_to,
-            mentions: &mentions,
-            attachments: &req.attachments,
-            now: now_ms(),
-        })
-        .await?;
+    let new = NewMessage {
+        room_id: room.id,
+        author_id: &a.user.user_id,
+        body: &text,
+        reply_to: req.reply_to,
+        mentions: &mentions,
+        attachments: &req.attachments,
+        now: now_ms(),
+    };
+    let msg = match &poll {
+        Some((_, options)) => st.store.post_poll(new, options).await?,
+        None => st.store.post_message(new).await?,
+    };
     st.hub.broadcast_room(
         &room,
         ServerMsg::MessageNew {
@@ -255,6 +293,12 @@ async fn edit(
     let (msg, room) = visible_message(&st, &a.user, id).await?;
     if msg.author_id != a.user.user_id {
         return Err(ApiError::new(ApiErrorCode::Forbidden, "not allowed"));
+    }
+    if msg.poll.is_some() {
+        return Err(ApiError::new(
+            ApiErrorCode::Conflict,
+            "a poll cannot be edited",
+        ));
     }
     limit(&st, Kind::Change, &a.user.user_id)?;
     let text = body_text(&req.body, !msg.attachments.is_empty())?;
@@ -314,6 +358,36 @@ async fn react(
         .set_reaction(id, &a.user.user_id, &req.emoji, req.on, now_ms())
         .await?;
     Ok(Json(rest_wire(&h).message(updated(&st, &room, msg))))
+}
+
+/// Your vote on a poll: an option's index, or null to take it back. Sends `poll_updated` to the room (sockets without
+/// the feature get nothing).
+async fn vote(
+    State(st): State<AppState>,
+    a: Authed,
+    id: Result<Path<i64>, PathRejection>,
+    h: HeaderMap,
+    req: Result<Json<PollVote>, JsonRejection>,
+) -> Result<Json<Message>, ApiError> {
+    let id = path(id)?;
+    let req = body(req)?;
+    let (_, room) = visible_message(&st, &a.user, id).await?;
+    limit(&st, Kind::Change, &a.user.user_id)?;
+    let msg = st
+        .store
+        .set_vote(id, &a.user.user_id, req.option, now_ms())
+        .await?;
+    if let Some(poll) = msg.poll.clone() {
+        st.hub.broadcast_room(
+            &room,
+            ServerMsg::PollUpdated {
+                room_id: room.id,
+                message_id: msg.id,
+                poll,
+            },
+        );
+    }
+    Ok(Json(rest_wire(&h).message(msg)))
 }
 
 async fn pin(
@@ -446,6 +520,37 @@ mod tests {
         assert_eq!(mentioned_usernames("(@bob) @bob.x"), ["bob"]);
         let many = (0..30).fold(String::new(), |s, i| s + &format!("@user{i:02} "));
         assert_eq!(mentioned_usernames(&many).len(), MAX_MENTIONS);
+    }
+
+    #[test]
+    fn poll_rules() {
+        let p = |q: &str, o: &[&str]| NewPoll {
+            question: q.into(),
+            options: o.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(
+            valid_poll(&p(" Which game? ", &["Co-op ", "Racing"])),
+            Some(("Which game?".into(), vec!["Co-op".into(), "Racing".into()]))
+        );
+        assert!(valid_poll(&p("q", &["a", "b", "c", "d", "e", "f"])).is_some());
+        let long_q = "q".repeat(201);
+        let long_o = "o".repeat(81);
+        for (q, o, why) in [
+            ("", &["a", "b"][..], "no question"),
+            (long_q.as_str(), &["a", "b"][..], "long question"),
+            ("two\nlines", &["a", "b"][..], "a newline"),
+            ("q", &["a"][..], "one option"),
+            (
+                "q",
+                &["a", "b", "c", "d", "e", "f", "g"][..],
+                "seven options",
+            ),
+            ("q", &["a", " "][..], "an empty option"),
+            ("q", &["a", long_o.as_str()][..], "a long option"),
+            ("q", &["Same", "same "][..], "the same twice"),
+        ] {
+            assert_eq!(valid_poll(&p(q, o)), None, "{why}");
+        }
     }
 
     #[test]
