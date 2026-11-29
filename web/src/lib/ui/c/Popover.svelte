@@ -16,6 +16,7 @@
     role = 'dialog',
     onkeydown,
     onopen,
+    width = 320,
     children,
   }: {
     anchor: HTMLElement | null;
@@ -27,6 +28,8 @@
     role?: 'dialog' | 'menu';
     onkeydown?: (e: KeyboardEvent) => void;
     onopen?: (el: HTMLElement) => void;
+    /** The most it may be wide (px). A wider child scrolls sideways, so a wide board passes its own width here. */
+    width?: number;
     children: Snippet;
   } = $props();
   const id = $props.id();
@@ -112,7 +115,8 @@
   }
 </script>
 
-<div bind:this={el} {id} popover="auto" {role} aria-label={label} tabindex="-1" ontoggle={toggle} onbeforetoggle={(e) => e.newState === 'closed' && ghost(el, 'pop')} {onkeydown}>
+<div bind:this={el} {id} popover="auto" {role} aria-label={label} tabindex="-1" ontoggle={toggle} onbeforetoggle={(e) => e.newState === 'closed' && ghost(el, 'pop')} {onkeydown}
+  style:max-width="min({width}px, calc(100vw - 16px))">
   {@render children()}
 </div>
 
@@ -121,7 +125,6 @@
     position: fixed;
     inset: auto;
     min-width: 176px;
-    max-width: 320px;
     margin: 0;
     padding: 4px;
     border: 1px solid var(--line-subtle);

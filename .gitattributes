@@ -11,3 +11,4 @@ web/package-lock.json linguist-generated=true
 crates/vesper-server/build-id.txt export-subst
 # Signed bytes: never converted.
 desktop/tests/fixtures/** binary
+*.mp3 binary
