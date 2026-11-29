@@ -408,6 +408,17 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds(s).is_some(), "{s} is drawn");
     }
     assert!(cx.debug_bounds("speaking-a").is_none());
+    // The room's name is drawn beside the timer, as wide as it needs (it was sized to nothing).
+    let name = cx.debug_bounds("call-room").unwrap();
+    let quality = cx.debug_bounds("call-quality").unwrap();
+    assert!(
+        name.size.width > gpui::px(40.),
+        "the name has room: {name:?}"
+    );
+    assert!(
+        name.bottom() <= quality.top(),
+        "the name line is above the quality line"
+    );
     // Bob's card from the bar: above his avatar, with his volume.
     click(cx, "call-person-b");
     cx.run_until_parked();
