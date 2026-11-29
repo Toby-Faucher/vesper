@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use vesper_protocol::compat::Features;
 use vesper_protocol::{
-    ClientMsg, CustomEmoji, EmojiAdders, EmojiList, ErrorCode, Feature, ForceMute, Message, Role,
-    RoomKind, ServerMsg,
+    ClientMsg, CustomEmoji, EmojiAdders, EmojiList, ErrorCode, Feature, ForceMute, Message,
+    POLL_OPTION_MAX, POLL_OPTIONS, POLL_QUESTION_MAX, Role, RoomKind, ServerMsg,
 };
 
 use crate::net::{Cmd, Event};
@@ -339,6 +339,17 @@ impl Call {
 /// The `Event::Http` tag of the custom emoji list.
 pub const EMOJI_LIST: &str = "emoji:list";
 
+/// The New poll dialog's state; its text fields are the view's.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct PollForm {
+    pub busy: bool,
+    pub error: String,
+}
+
+pub const POLL_QUESTION: &str = "Write a question of at most 200 characters.";
+pub const POLL_COUNT: &str = "A poll needs 2 to 6 options.";
+pub const POLL_OPTION_LONG: &str = "Each option can have at most 80 characters.";
+
 #[derive(Debug)]
 pub struct Model {
     pub screen: Screen,
@@ -406,6 +417,8 @@ pub struct Model {
     /// Who may add one (`VESPER_EMOJI_ADD`), and how many the server holds at most.
     pub emoji_adders: EmojiAdders,
     pub emoji_max: u32,
+    /// The New poll dialog is open (feature `polls`): whether its post runs, and why the last one failed.
+    pub new_poll: Option<PollForm>,
     /// Incoming DM calls (room, caller), oldest first: the first one shows.
     pub rings: Vec<(i64, String)>,
     /// A person card's request runs (`dm`, `force-mute`, ...), and why the last one failed.
@@ -557,6 +570,7 @@ impl Default for Model {
             emoji_adders: EmojiAdders::Members,
             emoji_max: vesper_protocol::EMOJI_MAX as u32,
             rings: vec![],
+            new_poll: None,
             person_busy: "",
             person_error: String::new(),
             dm_opened: None,
@@ -721,6 +735,9 @@ impl Model {
             }
             Event::Sent { message, keys } => {
                 self.tray.sent(&keys);
+                if message.poll.is_some() {
+                    self.new_poll = None;
+                }
                 if self.reply_to.as_ref().map(|r| r.id) == message.reply_to.as_ref().map(|r| r.id) {
                     self.reply_to = None;
                 }
@@ -735,6 +752,11 @@ impl Model {
                 return self.server_msg(ServerMsg::MessageUpdated { message: *m });
             }
             Event::ChangeFailed(e) => self.error = e,
+            Event::PollFailed(e) => {
+                if let Some(f) = &mut self.new_poll {
+                    (f.busy, f.error) = (false, e);
+                }
+            }
             Event::EditFailed(e) => {
                 if self.editing.is_some() {
                     self.edit_error = e;
@@ -2019,6 +2041,83 @@ impl Model {
     }
 
     /// The author deletes, and a moderator or the owner deletes anyone's, as the server allows.
+    /// My own live message, and not a poll: a poll has no Edit.
+    pub fn can_edit(&self, m: &Message) -> bool {
+        self.mine(m) && !m.deleted && m.poll.is_none()
+    }
+
+    /// Whether this socket has polls (`hello.features`).
+    pub fn polls(&self) -> bool {
+        self.features.has(Feature::Polls)
+    }
+
+    /// A click on a poll's option `i`: my vote there, or taken back when it is mine already.
+    pub fn vote(&mut self, id: i64, i: usize) -> Vec<Cmd> {
+        let me = self.state.my_id();
+        let Some(poll) = self
+            .find(id)
+            .filter(|m| !m.deleted)
+            .and_then(|m| m.poll.as_ref())
+        else {
+            return vec![];
+        };
+        if i >= poll.options.len() {
+            return vec![];
+        }
+        let mine = poll
+            .options
+            .iter()
+            .position(|o| o.voters.iter().any(|v| v == me));
+        let option = if mine == Some(i) {
+            None
+        } else {
+            u8::try_from(i).ok()
+        };
+        vec![Cmd::Vote { id, option }]
+    }
+
+    /// Opens or closes the New poll dialog.
+    pub fn show_new_poll(&mut self, open: bool) {
+        self.new_poll = (open && self.polls() && self.active.is_some()).then(PollForm::default);
+    }
+
+    /// Post poll: the question and the options that are not empty, trimmed. Refused here with words when they do not
+    /// fit (the server checks the same).
+    pub fn post_poll(&mut self, question: &str, options: &[String]) -> Vec<Cmd> {
+        let Some(room) = self.active else {
+            return vec![];
+        };
+        let Some(f) = &mut self.new_poll else {
+            return vec![];
+        };
+        if f.busy {
+            return vec![];
+        }
+        let question = question.trim().to_string();
+        let options: Vec<String> = options
+            .iter()
+            .map(|o| o.trim().to_string())
+            .filter(|o| !o.is_empty())
+            .collect();
+        f.error = if question.is_empty() || question.chars().count() > POLL_QUESTION_MAX {
+            POLL_QUESTION.into()
+        } else if !POLL_OPTIONS.contains(&options.len()) {
+            POLL_COUNT.into()
+        } else if options.iter().any(|o| o.chars().count() > POLL_OPTION_MAX) {
+            POLL_OPTION_LONG.into()
+        } else {
+            String::new()
+        };
+        if !f.error.is_empty() {
+            return vec![];
+        }
+        f.busy = true;
+        vec![Cmd::SendPoll {
+            room,
+            poll: vesper_protocol::NewPoll { question, options },
+        }]
+    }
+
     pub fn can_delete(&self, m: &Message) -> bool {
         !m.deleted && (self.mine(m) || self.is_mod())
     }
@@ -2048,7 +2147,7 @@ impl Model {
 
     /// Opens my message `id` for editing; the body to put in the edit box.
     pub fn start_edit(&mut self, id: i64) -> Option<String> {
-        let m = self.find(id).filter(|m| self.mine(m) && !m.deleted)?;
+        let m = self.find(id).filter(|m| self.can_edit(m))?;
         let body = m.body.clone();
         (self.editing, self.edit_error, self.confirm_delete) = (Some(id), String::new(), None);
         Some(body)
@@ -2062,7 +2161,7 @@ impl Model {
             .messages
             .iter()
             .rev()
-            .find(|m| m.author_id == me && !m.deleted)?
+            .find(|m| m.author_id == me && !m.deleted && m.poll.is_none())?
             .id;
         Some((id, self.start_edit(id)?))
     }
@@ -3702,6 +3801,127 @@ mod tests {
             },
         );
         assert!(m.typers(1, now).is_empty(), "a message ends it");
+    }
+
+    fn a_poll(voters: [&[&str]; 3]) -> vesper_protocol::Poll {
+        vesper_protocol::Poll {
+            question: "Which game tonight?".into(),
+            options: ["The co-op one", "Racing", "Something new"]
+                .iter()
+                .zip(voters)
+                .map(|(t, v)| vesper_protocol::PollOption {
+                    text: t.to_string(),
+                    voters: v.iter().map(|s| s.to_string()).collect(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn polls_vote_follow_poll_updated_and_have_no_edit() {
+        let mut m = chat();
+        let mut p = msg(14, 1, "a", "Which game tonight?");
+        p.poll = Some(a_poll([&[], &["b"], &[]]));
+        m.apply(Event::Sent {
+            message: Box::new(p),
+            keys: vec![],
+        });
+        // A poll has no Edit, and Up skips it for my message before.
+        let poll_msg = m.find(14).unwrap().clone();
+        assert!(!m.can_edit(&poll_msg));
+        assert!(m.start_edit(14).is_none());
+        assert_ne!(m.edit_last().map(|e| e.0), Some(14));
+
+        // A click votes; a click on mine takes it back; another option changes it.
+        assert!(matches!(
+            m.vote(14, 0).as_slice(),
+            [Cmd::Vote {
+                id: 14,
+                option: Some(0)
+            }]
+        ));
+        assert!(m.vote(14, 9).is_empty(), "no such option");
+        assert!(m.vote(999, 0).is_empty(), "no such message");
+        server(
+            &mut m,
+            ServerMsg::PollUpdated {
+                room_id: 1,
+                message_id: 14,
+                poll: a_poll([&["a"], &["b"], &[]]),
+            },
+        );
+        let held = m.find(14).unwrap();
+        assert_eq!(held.poll.as_ref().unwrap().options[0].voters, ["a"]);
+        assert_eq!(
+            held.updated_at, 14,
+            "updated_at stays, so a later copy still wins"
+        );
+        assert!(matches!(
+            m.vote(14, 0).as_slice(),
+            [Cmd::Vote {
+                id: 14,
+                option: None
+            }]
+        ));
+        assert!(matches!(
+            m.vote(14, 2).as_slice(),
+            [Cmd::Vote {
+                id: 14,
+                option: Some(2)
+            }]
+        ));
+        // A poll in a room not loaded is left alone.
+        server(
+            &mut m,
+            ServerMsg::PollUpdated {
+                room_id: 77,
+                message_id: 14,
+                poll: a_poll([&[], &[], &[]]),
+            },
+        );
+        assert_eq!(
+            m.find(14).unwrap().poll.as_ref().unwrap().options[0].voters,
+            ["a"]
+        );
+    }
+
+    #[test]
+    fn a_new_poll_needs_a_question_and_2_to_6_options() {
+        let mut m = chat();
+        m.show_new_poll(true);
+        assert!(m.new_poll.is_none(), "no polls feature, no dialog");
+        m.features = [Feature::Polls].into_iter().collect();
+        m.show_new_poll(true);
+        assert!(m.new_poll.is_some());
+        let opts = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(m.post_poll("  ", &opts(&["a", "b"])).is_empty());
+        assert_eq!(m.new_poll.as_ref().unwrap().error, POLL_QUESTION);
+        assert!(m.post_poll("q", &opts(&["a", " "])).is_empty());
+        assert_eq!(m.new_poll.as_ref().unwrap().error, POLL_COUNT);
+        let long = "x".repeat(81);
+        assert!(m.post_poll("q", &opts(&["a", &long])).is_empty());
+        assert_eq!(m.new_poll.as_ref().unwrap().error, POLL_OPTION_LONG);
+        let cmds = m.post_poll(" Which? ", &opts(&[" a ", "", "b"]));
+        assert!(
+            matches!(cmds.as_slice(), [Cmd::SendPoll { room: 1, poll }]
+                if poll.question == "Which?" && poll.options == ["a", "b"]),
+            "{cmds:?}"
+        );
+        assert!(m.new_poll.as_ref().unwrap().busy);
+        assert!(
+            m.post_poll("q", &opts(&["a", "b"])).is_empty(),
+            "one at a time"
+        );
+        m.apply(Event::PollFailed("Too many tries.".into()));
+        let f = m.new_poll.clone().unwrap();
+        assert!(!f.busy && f.error == "Too many tries.");
+        let mut p = msg(15, 1, "a", "Which?");
+        p.poll = Some(a_poll([&[], &[], &[]]));
+        m.apply(Event::Sent {
+            message: Box::new(p),
+            keys: vec![],
+        });
+        assert!(m.new_poll.is_none(), "posted: the dialog closes");
     }
 
     #[test]

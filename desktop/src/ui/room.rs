@@ -203,6 +203,7 @@ impl Vesper {
             .child(self.drop_overlay(cx));
         let row = self.share_row(chat, window, cx);
         let dialog = self.delete_dialog(cx);
+        let poll_dialog = self.poll_dialog(window, cx);
         if self.timeline_moving() {
             window.request_animation_frame();
         }
@@ -213,7 +214,10 @@ impl Vesper {
             .children(keyring)
             .children(call_status)
             .child(row);
-        let shell = self.shell(main, window, cx).children(dialog);
+        let shell = self
+            .shell(main, window, cx)
+            .children(dialog)
+            .children(poll_dialog);
         self.overlays(shell, window, cx)
     }
 

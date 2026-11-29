@@ -466,6 +466,8 @@ pub struct Vesper {
     frame_check: Option<Task<()>>,
     /// Holds the focus while a dialog is open.
     dialog_focus: FocusHandle,
+    /// The New poll dialog's fields: the question, then one per option (`Model::new_poll` says whether it is open).
+    poll_inputs: Vec<Entity<InputState>>,
     /// The composer's text of the other rooms, and a change that only put a draft back.
     drafts: HashMap<i64, String>,
     draft_put: bool,
@@ -657,6 +659,7 @@ impl Vesper {
             draws: 0,
             frame_check: None,
             dialog_focus: cx.focus_handle(),
+            poll_inputs: vec![],
             drafts: HashMap::new(),
             draft_put: false,
             _midnight: midnight(cx),
@@ -1096,7 +1099,9 @@ impl Vesper {
             return;
         }
         let m = &mut self.model;
-        if m.confirm_delete.is_some() {
+        if m.new_poll.is_some() {
+            m.show_new_poll(false);
+        } else if m.confirm_delete.is_some() {
             m.cancel_delete();
         } else if let Some(c) = self.person.as_mut().filter(|c| c.confirm) {
             c.confirm = false;

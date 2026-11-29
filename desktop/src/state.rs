@@ -267,6 +267,23 @@ pub fn merge_older(log: &mut RoomLog, page: &MessagePage) {
 
 impl Chat {
     pub fn apply(&mut self, m: &ServerMsg) {
+        // A vote (feature `polls`): the held copy gets the new poll. Its `updated_at` stays, so a later copy from the
+        // server still wins.
+        if let ServerMsg::PollUpdated {
+            room_id,
+            message_id,
+            poll,
+        } = m
+        {
+            if let Some(held) = self
+                .rooms
+                .get_mut(room_id)
+                .and_then(|l| l.messages.iter_mut().find(|x| x.id == *message_id))
+            {
+                held.poll = Some(poll.clone());
+            }
+            return;
+        }
         let (msg, insert) = match m {
             ServerMsg::MessageNew { message } => (message, true),
             ServerMsg::MessageUpdated { message } => (message, false),

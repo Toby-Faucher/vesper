@@ -3111,3 +3111,82 @@ fn the_board_plays_a_clip_from_the_call_tray(cx: &mut TestAppContext) {
         [Cmd::Signal(ClientMsg::PlaySound { sound_id: 7 })]
     ));
 }
+
+/// A poll (feature `polls`) is a card: its options are rows, a click votes; the composer's poll button opens New poll,
+/// which posts the question and the options that are filled in.
+#[gpui::test]
+fn a_poll_card_votes_and_new_poll_posts(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    signed_in(&view, cx);
+    assert!(
+        cx.debug_bounds("poll-button").is_none(),
+        "no polls feature, no button"
+    );
+    let hello: ServerMsg = serde_json::from_value(json!({ "type": "hello", "me": me(),
+        "users": [user("a", "Ann"), user("b", "Bob")],
+        "rooms": [{ "kind": "room", "id": 1, "name": "general", "position": 1, "restricted": false, "members": [],
+                    "archived": false }],
+        "voice": [], "unread": [], "protocol": 3, "features": ["polls"] }))
+    .unwrap();
+    apply(&view, cx, Event::Server(Box::new(hello)));
+    let mut p = msg(30, "b", "Which game tonight?");
+    p["poll"] = json!({ "question": "Which game tonight?", "options": [
+        { "text": "The co-op one", "voters": ["a", "b"] }, { "text": "Racing", "voters": [] }] });
+    let page: MessagePage = serde_json::from_value(
+        json!({ "messages": [p], "more_before": false, "more_after": false }),
+    )
+    .unwrap();
+    apply(&view, cx, Event::Latest { room: 1, page });
+    drain(&mut rx);
+    for s in ["poll-30", "poll-30-0", "poll-30-1"] {
+        assert!(cx.debug_bounds(s).is_some(), "{s} is drawn");
+    }
+    click(cx, "poll-30-1");
+    let cmds = drain(&mut rx);
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            Cmd::Vote {
+                id: 30,
+                option: Some(1)
+            }
+        )),
+        "{cmds:?}"
+    );
+    click(cx, "poll-30-0");
+    let cmds = drain(&mut rx);
+    assert!(
+        cmds.iter().any(|c| matches!(
+            c,
+            Cmd::Vote {
+                id: 30,
+                option: None
+            }
+        )),
+        "mine again takes it back: {cmds:?}"
+    );
+
+    // New poll: a question, two options, a third added; Post poll sends the filled ones.
+    click(cx, "poll-button");
+    assert!(cx.debug_bounds("new-poll").is_some());
+    assert!(
+        cx.debug_bounds("poll-remove-0").is_none(),
+        "two options are the fewest"
+    );
+    click(cx, "poll-add");
+    assert!(cx.debug_bounds("poll-option-2").is_some());
+    view.update_in(cx, |v, window, cx| {
+        for (i, text) in ["Which game?", "Co-op", "", "Racing"].iter().enumerate() {
+            v.poll_inputs[i].update(cx, |s, cx| s.set_value(*text, window, cx));
+        }
+    });
+    click(cx, "poll-post");
+    let cmds = drain(&mut rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, Cmd::SendPoll { room: 1, poll }
+            if poll.question == "Which game?" && poll.options == ["Co-op", "Racing"])),
+        "{cmds:?}"
+    );
+    view.read_with(cx, |v, _| assert!(v.model.new_poll.as_ref().unwrap().busy));
+}

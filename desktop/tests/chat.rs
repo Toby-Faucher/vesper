@@ -412,3 +412,91 @@ async fn a_custom_emoji_is_added_seen_and_used_as_a_reaction() {
     })
     .await;
 }
+
+/// Polls (feature `polls`) against a real server: Ann posts one, Bob votes, changes his vote and takes it back, and
+/// Ann's copy follows each through `poll_updated`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_poll_is_made_voted_changed_and_taken_back() {
+    let (_s, mut a, mut b) = two().await;
+    assert!(b.model.polls(), "a 3.0 server gives this app polls");
+    let g = a.room("general");
+    a.model.show_new_poll(true);
+    let options = ["Co-op".to_string(), "Racing".to_string()];
+    let cmds = a.model.post_poll("Which game tonight?", &options);
+    a.run(cmds);
+    a.until("the poll is posted", |m| m.new_poll.is_none())
+        .await;
+    let poll_of = |c: &Client, id: i64| by_id(c, g, id).poll.expect("a poll");
+    let id = a.model.chat.rooms[&g]
+        .messages
+        .iter()
+        .find(|m| m.poll.is_some())
+        .expect("the poll")
+        .id;
+    b.until("Bob sees the poll", |m| {
+        m.chat
+            .rooms
+            .get(&g)
+            .is_some_and(|l| l.messages.iter().any(|x| x.id == id && x.poll.is_some()))
+    })
+    .await;
+    assert_eq!(poll_of(&b, id).question, "Which game tonight?");
+    let bob = b.id();
+    let voters = |c: &Client, i: usize| poll_of(c, id).options[i].voters.clone();
+
+    // Bob votes Co-op; Ann's copy follows.
+    let cmds = b.model.vote(id, 0);
+    b.run(cmds);
+    a.until("Bob's vote", |m| {
+        m.chat.rooms[&g].messages.iter().any(|x| {
+            x.id == id
+                && x.poll
+                    .as_ref()
+                    .is_some_and(|p| p.options[0].voters == [bob.clone()])
+        })
+    })
+    .await;
+    // He changes to Racing.
+    b.until("his own vote back", |m| {
+        m.chat.rooms[&g].messages.iter().any(|x| {
+            x.id == id
+                && x.poll
+                    .as_ref()
+                    .is_some_and(|p| !p.options[0].voters.is_empty())
+        })
+    })
+    .await;
+    let cmds = b.model.vote(id, 1);
+    b.run(cmds);
+    a.until("the change", |m| {
+        m.chat.rooms[&g].messages.iter().any(|x| {
+            x.id == id
+                && x.poll.as_ref().is_some_and(|p| {
+                    p.options[0].voters.is_empty() && p.options[1].voters.len() == 1
+                })
+        })
+    })
+    .await;
+    // He takes it back.
+    b.until("his change back", |m| {
+        m.chat.rooms[&g].messages.iter().any(|x| {
+            x.id == id
+                && x.poll
+                    .as_ref()
+                    .is_some_and(|p| p.options[1].voters.len() == 1)
+        })
+    })
+    .await;
+    let cmds = b.model.vote(id, 1);
+    b.run(cmds);
+    a.until("no votes", |m| {
+        m.chat.rooms[&g].messages.iter().any(|x| {
+            x.id == id
+                && x.poll
+                    .as_ref()
+                    .is_some_and(|p| p.options.iter().all(|o| o.voters.is_empty()))
+        })
+    })
+    .await;
+    assert!(voters(&a, 1).is_empty());
+}
