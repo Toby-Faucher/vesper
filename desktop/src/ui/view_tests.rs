@@ -2889,6 +2889,121 @@ fn a_press_ends_a_file_drag_that_never_ended(cx: &mut TestAppContext) {
 /// `:name:` draws the picture in a message and a reaction pill, the composer picker's Ours tab puts it in the text,
 /// and once the emoji is deleted the name shows as text.
 #[gpui::test]
+fn the_composer_draws_custom_emoji_as_pictures(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    signed_in(&view, cx);
+    let room = |id: i64, name: &str| {
+        json!({ "kind": "room", "id": id, "name": name, "position": id, "restricted": false, "members": [],
+                "archived": false })
+    };
+    let hello: ServerMsg = serde_json::from_value(json!({ "type": "hello", "me": me(),
+        "users": [user("a", "Ann"), user("b", "Bob")], "rooms": [room(1, "general"), room(2, "hangout")],
+        "voice": [], "unread": [], "protocol": 3, "features": ["custom_emoji"] }))
+    .unwrap();
+    apply(&view, cx, Event::Server(Box::new(hello)));
+    let list = json!({ "emoji": [{ "name": "sambruh", "version": "v1", "added_by": "b", "created_at": 1 }],
+        "adders": "members", "max": 200 });
+    apply(
+        &view,
+        cx,
+        Event::Http {
+            tag: "emoji:list".into(),
+            result: Ok(crate::net::Json(list)),
+        },
+    );
+    let picture = crate::files::Picture {
+        width: 2,
+        height: 2,
+        bgra: vec![255; 16],
+        delays: vec![],
+    };
+    apply(
+        &view,
+        cx,
+        Event::EmojiPicture {
+            name: "sambruh".into(),
+            version: "v1".into(),
+            picture: Some(picture),
+        },
+    );
+    drain(&mut rx);
+    let state = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            (v.composer.read(cx).value().to_string(), v.composer_text(cx))
+        })
+    };
+    const PIC: &str = "\u{e000}";
+
+    // The closing colon makes the picture: one char in the box, `:sambruh:` in the text. The caret stays after it.
+    focus_composer(&view, cx);
+    cx.simulate_input("hi :sambruh:");
+    assert_eq!(state(cx), (format!("hi {PIC}"), "hi :sambruh:".into()));
+    cx.simulate_input(" x :nope:");
+    assert_eq!(
+        state(cx),
+        (format!("hi {PIC} x :nope:"), "hi :sambruh: x :nope:".into()),
+        "an unknown name stays text"
+    );
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.composer_pics.len(), 1);
+        assert_ne!(v.composer_pics[0].1, 0, "the box has the picture");
+    });
+
+    // Undo gives the text back and it stays text; redo gives the picture back.
+    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_input("ok :sambruh:");
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(state(cx).0, "ok :sambruh:");
+    cx.simulate_keystrokes("ctrl-y");
+    assert_eq!(state(cx).0, format!("ok {PIC}"));
+    // One Backspace takes the whole emoji. A copy writes the name.
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(state(cx).0, "ok ");
+    cx.simulate_input(":sambruh: copy");
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("ok :sambruh: copy")
+    );
+
+    // A draft keeps the name when the room changes and comes back with the picture.
+    click(cx, "room-2");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(
+            v.drafts.get(&1).map(String::as_str),
+            Some("ok :sambruh: copy")
+        );
+        assert_eq!(v.composer.read(cx).value(), "");
+    });
+    click(cx, "room-1");
+    assert_eq!(state(cx).0, format!("ok {PIC} copy"));
+
+    // The message goes out as text.
+    focus_composer(&view, cx);
+    cx.simulate_keystrokes("enter");
+    let cmds = drain(&mut rx);
+    assert!(
+        cmds.iter()
+            .any(|c| matches!(c, Cmd::Send { room: 1, body, .. } if body == "ok :sambruh: copy")),
+        "{cmds:?}"
+    );
+
+    // An emoji deleted from the group: the box shows its name again.
+    cx.simulate_input("bye :sambruh:");
+    assert_eq!(state(cx).0, format!("bye {PIC}"));
+    let list = json!({ "emoji": [], "adders": "members", "max": 200 });
+    apply(
+        &view,
+        cx,
+        Event::Http {
+            tag: "emoji:list".into(),
+            result: Ok(crate::net::Json(list)),
+        },
+    );
+    assert_eq!(state(cx).0, "bye :sambruh:");
+}
+
+#[gpui::test]
 fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContext) {
     let (view, cx, mut rx) = open(cx);
     signed_in(&view, cx);
@@ -2981,7 +3096,7 @@ fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContex
     assert!(cx.debug_bounds("emoji-add").is_some(), "members may add");
     click(cx, "emoji-cell-0");
     view.read_with(cx, |v, cx| {
-        assert_eq!(v.composer.read(cx).value(), "count me in :sambruh:");
+        assert_eq!(v.composer_text(cx), "count me in :sambruh:");
         assert!(!v.tl.emoji, "a pick closes it");
     });
 
@@ -2997,7 +3112,7 @@ fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContex
     click(cx, "emoji-cell-0");
     view.read_with(cx, |v, cx| {
         assert_eq!(
-            v.composer.read(cx).value().matches(":sambruh:").count(),
+            v.composer_text(cx).matches(":sambruh:").count(),
             2,
             "the result is ours, not the People tab's first"
         );

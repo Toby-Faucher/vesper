@@ -31,6 +31,8 @@ pub struct History<I: HistoryItem> {
     group_interval: Option<Duration>,
     grouping: bool,
     unique: bool,
+    /// vesper patch: the next change starts a group of its own (see `break_group`).
+    new_group: bool,
 }
 
 impl<I> History<I>
@@ -48,6 +50,7 @@ where
             group_interval: None,
             grouping: false,
             unique: false,
+            new_group: false,
         }
     }
 
@@ -83,12 +86,20 @@ where
     /// Increment the version number if the last change was made more than `GROUP_INTERVAL` milliseconds ago.
     fn inc_version(&mut self) -> usize {
         let t = Instant::now();
-        if !self.grouping && Some(self.last_changed_at.elapsed()) > self.group_interval {
+        if !self.grouping
+            && (std::mem::take(&mut self.new_group)
+                || Some(self.last_changed_at.elapsed()) > self.group_interval)
+        {
             self.version += 1;
         }
 
         self.last_changed_at = t;
         self.version
+    }
+
+    /// vesper patch: the next change is undone on its own, whenever it comes.
+    pub fn break_group(&mut self) {
+        self.new_group = true;
     }
 
     /// Get the current version number.

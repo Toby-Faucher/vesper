@@ -253,6 +253,22 @@ export async function messageMenu(article, item) {
 
 // The message box of the open room ("Message <room>" is its placeholder; the edit box is "Edit message").
 export const composer = (page) => page.getByRole('textbox', { name: 'Message', exact: true });
+// The composer's text as the app reads it (lib/ui/editbox.ts): text, line breaks and `:name:` for each emoji picture,
+// less the browser's extra line break at the end.
+export const boxText = (box) =>
+  box.evaluate((el) => {
+    let s = '';
+    const walk = (n) => {
+      for (const c of n.childNodes) {
+        if (c.nodeType === 3) s += c.data;
+        else if (c.nodeName === 'BR') s += '\n';
+        else if (c.nodeName === 'IMG') s += c.alt;
+        else walk(c);
+      }
+    };
+    walk(el);
+    return s.endsWith('\n') ? s.slice(0, -1) : s;
+  });
 
 // Opens the Account menu at the bottom of the sidebar and signs out.
 export async function logout(page) {
