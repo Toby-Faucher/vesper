@@ -2045,6 +2045,9 @@ mod tests {
         let out = emoji_picture(&src.into_inner()).unwrap();
         let img = image::load_from_memory(&out).unwrap();
         assert_eq!((img.width(), img.height()), (128, 64));
-        assert!(emoji_picture(b"<svg/>").is_err());
+        assert_eq!(
+            emoji_picture(b"<svg/>"),
+            Err(super::super::account::PICTURE_TYPE)
+        );
     }
 }
