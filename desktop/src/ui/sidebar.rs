@@ -25,7 +25,7 @@ use vesper_protocol::{Peer, RoomInfo, RoomKind};
 
 use super::c::{Avatar, Badge, Ellipsis, IconButton, MenuItem, mix, panel, popover_frame};
 use super::icons::icon;
-use super::motion::{self, BUMP, Pose, ROW, Roster, Tween};
+use super::motion::{self, BUMP, Member, Pose, Roster, Tween};
 use super::sign_in::logo;
 use super::theme::{TEXT_SM, TEXT_XS, TextStepExt, tokens};
 use super::{Vesper, theme};
@@ -232,7 +232,7 @@ impl Vesper {
         // Yours first within your room, the rest in the server's order.
         people.sort_by_key(|(k, _)| (k.0, mine.as_ref().is_none_or(|x| x.user_id != k.1)));
         let mo = t.motion.clone();
-        let keep = if mo.reduced { mo.dur_calm } else { mo.dur_out };
+        let keep = motion::member_dur(&mo);
         let ids: Vec<i64> = s.rooms.iter().chain(&s.dms).map(|r| r.id).collect();
         self.side.people.retain(|id, _| ids.contains(id));
         for id in ids {
@@ -282,19 +282,27 @@ impl Vesper {
              cx: &mut Context<Self>|
              -> AnyElement {
                 let roster = self.side.people.get(&r.id);
-                let mut list: Vec<(Peer, Option<Pose>, bool)> = people
+                let member =
+                    |at: Option<Instant>, out| at.and_then(|at| motion::member(&mo, out, at, now));
+                let mut list: Vec<(Peer, Option<Member>, bool)> = people
                     .iter()
                     .filter(|(k, _)| k.0 == r.id)
                     .map(|(k, p)| {
-                        let came = roster.and_then(|x| x.came(&k.1));
-                        (p.clone(), pose_of(came, ROW, false), false)
+                        (
+                            p.clone(),
+                            member(roster.and_then(|x| x.came(&k.1)), false),
+                            false,
+                        )
                     })
                     .collect();
                 for (_, p, ix, at) in roster.map_or(&[][..], |x| x.gone()) {
-                    let pose = pose_of(Some(*at), ROW, true);
+                    let pose = member(Some(*at), true);
                     if pose.is_some() {
                         list.insert((*ix).min(list.len()), (p.clone(), pose, true));
                     }
+                }
+                if list.iter().any(|x| x.1.is_some()) {
+                    window.request_animation_frame();
                 }
                 let u = s.unread.get(&r.id);
                 let (unread, mentions) = u.map_or((0, 0), |u| (u.unread as i64, u.mentions as i64));
@@ -569,7 +577,7 @@ impl Vesper {
         &self,
         r: &RoomInfo,
         badges: [Option<Badge>; 2],
-        people: Vec<(Peer, Option<Pose>, bool)>,
+        people: Vec<(Peer, Option<Member>, bool)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -713,11 +721,11 @@ impl Vesper {
     }
 
     /// `PresenceList.svelte`: the people in voice under a room row, or folded into a stack of avatars. A person who
-    /// comes or goes slides in or out 8 px from the left.
+    /// comes or goes opens or closes their row (their place in the stack, folded) and slides in or out ([`motion::member`]).
     fn presence(
         &self,
         room: i64,
-        people: Vec<(Peer, Option<Pose>, bool)>,
+        people: Vec<(Peer, Option<Member>, bool)>,
         folded: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -750,8 +758,21 @@ impl Vesper {
                 })
                 .flatten()
         };
-        let posed = |el: gpui::Div, pose: Option<Pose>| match pose {
-            Some(p) => el.relative().left(px(-8. * (1. - p.t))).opacity(p.opacity),
+        // `full`: the row's height (the stack's avatar width with its gap, `wide`), which `open` shares out.
+        let posed = |el: gpui::Div, pose: Option<Member>, full: f32, wide: bool| match pose {
+            Some(p) => {
+                let el = el
+                    .relative()
+                    .left(px(-8. * (1. - p.t)))
+                    .opacity(p.opacity)
+                    .overflow_hidden()
+                    .flex_none();
+                if wide {
+                    el.w(px(full * p.open))
+                } else {
+                    el.h(px(full * p.open))
+                }
+            }
             None => el,
         };
         if folded {
@@ -784,6 +805,8 @@ impl Vesper {
                                 ),
                         ),
                         pose,
+                        24.,
+                        true,
                     )
                 }))
                 .when(n > STACK, |d| {
@@ -862,7 +885,7 @@ impl Vesper {
                                 .child(super::person::link_icon(&l, &t)),
                         )
                     });
-                posed(div().flex().min_w_0().child(row), pose).into_any_element()
+                posed(div().flex().min_w_0().child(row), pose, 28., false).into_any_element()
             })
             .collect();
         div().flex().flex_col().children(rows).into_any_element()

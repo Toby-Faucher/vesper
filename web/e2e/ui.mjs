@@ -368,8 +368,13 @@ try {
   // is a click and the brief measures it).
   await openRoom(a, 'general');
   await openRoom(b, 'general');
+  // On alice's page bob's voice row opens from no height (member in motion-late.ts) instead of snapping in.
+  const opens = a.waitForFunction(() => document.getAnimations().some((x) => x.effect?.target?.closest?.('nav[aria-label="Rooms"]')
+    && x.effect.getKeyframes().some((k) => k.height === '0px')), null, { polling: 'raf', timeout: 10_000 });
   await b.getByRole('button', { name: 'Join voice' }).click();
   await b.getByRole('button', { name: 'Leave' }).waitFor();
+  await opens;
+  console.log('a voice row opens: ok');
   // The sleeps in this block are the windows the layout shifts are counted over; no event ends them.
   await sleep(500);
   await b.evaluate(() => {

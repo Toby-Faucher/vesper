@@ -6,8 +6,10 @@ import type { waapi as Waapi } from 'animejs/waapi';
 
 // anime is not in the first load: it loads right after, and until it arrives every preset is instant (the first paint
 // is calm anyway, see settle). A failed load leaves the app without motion until the next page load.
+// motion-late.ts comes in the same chunk: the motion that is too big for the first load and waits for anime anyway.
 let waapi: typeof Waapi | undefined;
-export const motionReady: Promise<void> = import('animejs/waapi').then((m) => void (waapi = m.waapi), () => {});
+let late: typeof import('./motion-late') | undefined;
+export const motionReady: Promise<void> = import('./motion-late').then((m) => void ([waapi, late] = [m.waapi, m]), () => {});
 
 export type Preset = 'pop' | 'rise' | 'swap' | 'row' | 'bump';
 
@@ -77,13 +79,19 @@ export const settle = (ms = 1500): void => void (calmUntil = performance.now() +
 const BATCH = 3;
 let batch = 0;
 
+// Whether a live transition may start now: anime has loaded, the first hello has settled, and this task has started
+// fewer than BATCH.
+function live(): boolean {
+  if (!waapi || performance.now() < calmUntil) return false;
+  if (batch++ === 0) setTimeout(() => (batch = 0));
+  return batch <= BATCH;
+}
+
 // A Svelte transition: in:motion={'row'} out:motion={'row'} (null: none). anime plays the preset; Svelte holds an outgoing element for
 // the returned duration, then removes it.
 export function motion(el: Element, p: Preset | null, { direction }: { direction: 'in' | 'out' | 'both' }): { duration?: number } {
   // Svelte passes {} for a null parameter.
-  if (typeof p !== 'string' || !waapi || performance.now() < calmUntil) return {};
-  if (batch++ === 0) setTimeout(() => (batch = 0));
-  if (batch > BATCH) return {};
+  if (typeof p !== 'string' || !live()) return {};
   const out = direction === 'out';
   if (out) void exit(el, p);
   else {
@@ -92,6 +100,11 @@ export function motion(el: Element, p: Preset | null, { direction }: { direction
   }
   return { duration: frames(p, out).duration };
 }
+
+// A person joins or leaves the voice list (`member` in motion-late.ts): in:member out:member, in:member={'x'} for the
+// folded avatar stack. Instant until anime has loaded, and under the same guards as `motion` (settle, three per task).
+type Dir = { direction: 'in' | 'out' | 'both' };
+export const member = (el: Element, axis: 'x' | 'y' | undefined, o: Dir): { duration?: number } => (late && live() ? late.member(el, axis, o, { ms, token, reduced }) : {});
 
 // The selection glides: a copy of the old selected row's fill slides to the new one, under the rows' text (the parent
 // is `isolate`), while the new row's own fill waits. Both rows share a positioned parent. Sideways (a segmented control)
