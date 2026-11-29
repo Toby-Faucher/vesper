@@ -78,6 +78,8 @@
   /* exits are shorter and ease in; --dur-calm is every preset under reduced motion; --ease-pop overshoots a little;
      --dur-reveal is the theme switch, a whole window and rare */
   --dur-out: 120ms; --dur-calm: 80ms; --dur-reveal: 400ms;
+  /* The welcome steps slide one at a time over --dur-step (Welcome.svelte); the avatar pops on it too. */
+  --dur-step: 320ms;
   /* the selection pill arriving (glide in motion.ts, theme.rs Motion::ease_glide): a little overshoot, less than --ease-pop */
   --ease-glide: cubic-bezier(0.3, 1.25, 0.5, 1);
   /* the glow band fading in on joining a call and out on leaving (theme.rs Motion::dur_glow, dur_glow_out) */

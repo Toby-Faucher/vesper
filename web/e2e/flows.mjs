@@ -73,13 +73,13 @@ const recordTones = () => {
 // The pitches of each cue, as in web/src/lib/ui/chime.ts.
 const CUE = { connect: [587, 880], disconnect: [880, 587], mute: [1319, 880], unmute: [880, 1319] };
 
-// The three welcome steps once, with Back: the step count, the heading taking focus, the colour saved, and the browser
+// The four welcome steps once, with Back: the step count, the heading taking focus, the colour saved, the mic check, and the browser
 // asked about notifications only from the button.
 async function walkWelcome(page) {
   await page.waitForURL(`${ORIGIN}/welcome`);
   const focusedHeading = () => page.evaluate(() => document.activeElement?.tagName === 'H1' && document.activeElement.textContent);
-  await page.getByText('Step 1 of 3').waitFor();
-  assert.equal(await focusedHeading(), 'How others see you');
+  await page.getByText('Step 1 of 4').waitFor();
+  assert.equal(await focusedHeading(), 'What should friends call you?');
   // One logo: the sidebar's, or with the sidebar hidden the card's, also while it slides away.
   const logos = () => page.evaluate(() => [...document.querySelectorAll('img[alt="Vesper"]')].filter((e) => e.checkVisibility()).length);
   assert.equal(await logos(), 1, 'the welcome pane shows the logo next to the sidebar one');
@@ -90,19 +90,24 @@ async function walkWelcome(page) {
   await page.keyboard.press('Control+Backslash');
   await page.waitForFunction(() => !document.getElementById('sidebar')?.hidden);
   assert.equal(await logos(), 1, 'the card kept its logo with the sidebar back');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByText('Step 2 of 4').waitFor();
+  assert.equal(await focusedHeading(), 'Pick your colour');
   await page.getByRole('radio', { name: 'Teal' }).check();
   await page.getByRole('button', { name: 'Next' }).click();
-  await page.getByText('Step 2 of 3').waitFor();
-  assert.equal(await focusedHeading(), 'Check your microphone');
+  await page.getByText('Step 3 of 4').waitFor();
+  assert.equal(await focusedHeading(), 'Quick mic check');
   assert.equal((await call(page, 'GET', '/api/me')).user.accent, '#31c3b5', 'colour not saved');
   await page.getByRole('button', { name: 'Back' }).click();
-  assert.equal(await focusedHeading(), 'How others see you');
+  assert.equal(await focusedHeading(), 'Pick your colour');
   assert.ok(await page.getByRole('radio', { name: 'Teal' }).isChecked(), 'Back lost the colour');
   await page.getByRole('button', { name: 'Next' }).click();
-  await page.getByRole('button', { name: 'Mic test (hear yourself)' }).click();
+  await page.getByRole('button', { name: 'Say something' }).click();
   await page.waitForFunction(() => Number(document.querySelector('[role=meter]')?.getAttribute('aria-valuenow')) > -100);
+  // It lets the mic go after five seconds and says what it heard.
+  await page.getByText(/^(Sounds good|We heard very little)/).waitFor({ timeout: 10000 });
   await page.getByRole('button', { name: 'Next' }).click();
-  await page.getByText('Step 3 of 3').waitFor();
+  await page.getByText('Step 4 of 4').waitFor();
   assert.equal(await focusedHeading(), 'Mentions');
   assert.equal(await page.evaluate(() => window.__asked), 0, 'notification permission asked before the click');
   await page.getByRole('button', { name: 'Turn on notifications' }).click();
@@ -138,7 +143,7 @@ try {
   await a.getByRole('button', { name: 'Create account' }).click();
   // Signup lands on the welcome steps. A stray Esc in the name field keeps the page and the typed name; Skip opens a room.
   await a.waitForURL(`${ORIGIN}/welcome`);
-  await a.getByRole('heading', { name: 'How others see you' }).waitFor();
+  await a.getByRole('heading', { name: 'What should friends call you?' }).waitFor();
   await a.getByLabel('Display name').fill('alice a');
   await a.getByLabel('Display name').press('Escape');
   await sleep(300); // a navigation would start by now; nothing to wait for when Esc does nothing
