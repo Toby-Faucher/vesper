@@ -366,6 +366,8 @@ pub(crate) mod tests {
                 unread: 2,
                 mentions: 0,
             }],
+            protocol: vesper_protocol::PROTOCOL,
+            features: vec![],
         }
     }
 
