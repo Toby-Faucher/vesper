@@ -79,6 +79,7 @@ The "Not verified" list at the end says what was only read.
   | a bare `http://` or `https://` URL | a link |
   | `@name` | a mention |
   | `@everyone`, `@here` | a mention of every member, or of every member online now (drawn like a mention of you) |
+  | `:name:` (2 to 32 of `a-z`, `0-9`, `_`, not right after a letter or digit) | one of the group's custom emoji, as a picture at text height; the name as typed when there is no such emoji (deleted, or a server without `custom_emoji`) |
 
   Not supported, shown as typed: raw HTML, images (`![x](y)`), `[text](url)` links (the text could hide where a link goes),
   tables, task lists, backslash escapes, setext (underlined) headings and indented code. An unclosed marker is text.
@@ -565,6 +566,11 @@ picture is served (below). The Upload limit is checked before the body is read. 
 uploads, and are not counted in the upload quota. `UserInfo.avatar` is the first 16 hex of the SHA-256, so a new picture gets a
 new URL. It is served with the uploads' headers: the sniffed type, `nosniff`, `default-src 'none'; sandbox` and
 `Cross-Origin-Resource-Policy: same-origin`. Tests: `tests/avatars.rs`, `avatars.rs` `avatar_mime_rules`.
+
+On the web (`lib/emoji.svelte.ts`, `lib/emoji-edit.ts`, in the chat chunk) the list loads after a `hello` that has the feature and follows
+`emoji_changed` (the session keeps only the last list, so the first load carries none of this). The composer's emoji button opens `EmojiPicker.svelte`: Ours first, then four small sets of common emoji, a
+search by name, and Add emoji in the foot (`AddEmoji.svelte`, which scales the picture to fit 128 px). The reaction picker lists the
+group's emoji under the three quick ones. Admin > Emoji (moderators and the owner) lists them with who added each, and deletes.
 
 Custom emoji (`api_emoji.rs`, store `emoji.rs`, migration `0016_custom_emoji.sql`, feature `custom_emoji`): the same checks as a
 profile picture, plus at most 128 px a side and no animation (a png `acTL` chunk, the webp animation flag, or an `ANIM` or `ANMF`

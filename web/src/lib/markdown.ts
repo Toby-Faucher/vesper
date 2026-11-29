@@ -14,7 +14,8 @@ export type Md =
   | { t: 'code'; v: string }
   | { t: 'pre'; v: string; lang?: string }
   | { t: 'link'; href: string }
-  | { t: 'mention'; username: string };
+  | { t: 'mention'; username: string }
+  | { t: 'emoji'; name: string };
 
 const MAX_DEPTH = 4;
 const KIND = { '**': 'b', '*': 'i', _: 'i', '~~': 's' } as const;
@@ -25,6 +26,7 @@ const ws = (ch: string | undefined) => ch === undefined || /\s/.test(ch);
 const word = (ch: string | undefined) => ch !== undefined && /[\p{L}\p{N}_]/u.test(ch);
 const nameChar = (ch: string | undefined) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
 
+const EMOJI = /^:([a-z0-9_]{2,32}):/;
 const HEADING = /^(#{1,6}) +(?=\S)/;
 const HR = /^ {0,3}([-*_])(?: *\1){2,} *$/;
 const ITEM = /^( *)([-*+]|(\d{1,9})[.)]) +(?=\S)/; // leading spaces nest the item
@@ -133,6 +135,10 @@ function inline(src: string): Md[] {
       const href = safeUrl(src.slice(i, j));
       if (href) emit({ t: 'link', href }, j);
       else i = j;
+    } else if (ch === ':' && !word(prev) && EMOJI.test(src.slice(i, i + 35))) {
+      // A custom emoji's `:name:`. Not after a word character, so a time like 10:30:45 stays text.
+      const name = EMOJI.exec(src.slice(i, i + 35))![1];
+      emit({ t: 'emoji', name }, i + name.length + 2);
     } else if (ch === '@' && !nameChar(prev) && prev !== '@') {
       let j = i + 1;
       while (nameChar(src[j])) j++;
@@ -274,6 +280,9 @@ export function decorate(src: string): Run[] {
         } else if (n.t === 'mention') {
           add(s.slice(pos, pos + n.username.length + 1), cls);
           pos += n.username.length + 1;
+        } else if (n.t === 'emoji') {
+          add(s.slice(pos, pos + n.name.length + 2), cls);
+          pos += n.name.length + 2;
         } else if (n.t === 'b' || n.t === 'i' || n.t === 's') {
           const mk = s.slice(pos, pos + (n.t === 'i' ? 1 : 2));
           add(mk, join(cls, 'mk'));
