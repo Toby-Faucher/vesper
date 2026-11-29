@@ -1856,9 +1856,11 @@ pub fn name_bar(name: impl Into<SharedString>, speaking: bool, key: &str, t: &To
 /// the blink's second frame (the eyes at a tenth of their height). Drawn at twice its box so it stays sharp on a HiDPI
 /// screen. Facing you: the web's turn toward the pointer is not ported.
 pub fn face_svg(t: &Tokens, shut: bool) -> String {
+    // Red and blue are written swapped: GPUI 0.2.2 hands an SVG picture to the GPU as RGBA where every other picture is
+    // BGRA (`Image::to_image_data` swaps the others only), so the amber came out blue on screen.
     let hex = |c: gpui::Rgba| {
         let h = |v: f32| (v * 255.).round() as u8;
-        format!("#{:02x}{:02x}{:02x}", h(c.r), h(c.g), h(c.b))
+        format!("#{:02x}{:02x}{:02x}", h(c.b), h(c.g), h(c.r))
     };
     let halo = t.face_halo().to_rgb();
     let ry = if shut { 0.34 } else { 3.4 };
@@ -1984,10 +1986,11 @@ mod tests {
         let t = Tokens::default();
         let open = face_svg(&t, false);
         let shut = face_svg(&t, true);
+        // --face-hi #ffcf55, --face-lo #d88f08, --face-ink #2a1a02, red and blue swapped for GPUI (see face_svg).
         for part in [
-            "#ffcf55",
-            "#d88f08",
-            "#2a1a02",
+            "#55cfff",
+            "#088fd8",
+            "#021a2a",
             r#"d="M30 45 Q38 51 46 45""#,
         ] {
             assert!(open.contains(part), "{part}");
