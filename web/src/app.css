@@ -90,6 +90,11 @@
   .mini-act.lined { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius); font-size: 13px; }
   .mini-x:hover, .mini-act:hover { background: var(--bg-hover); color: var(--fg); }
   .mini-act.lined:hover { border-color: var(--line-strong); }
+  /* The speaking mark on a name (a shape, not only a colour): a 2 px accent bar under it and the name in --accent-fg.
+     data-speaking on the name or a parent turns it on, at once: nothing fades while people talk. The bar is the box's
+     own background (inside a truncated name's clip), and the 2 px under the text are always there, so nothing moves. */
+  .name-bar { padding-bottom: 2px; background: linear-gradient(var(--accent), var(--accent)) left bottom / 100% 2px no-repeat; background-size: 0 2px; }
+  [data-speaking='true'] .name-bar, .name-bar[data-speaking='true'] { color: var(--accent-fg); background-size: 100% 2px; }
   /* The admin tables (Invites, Members, Rooms). In this layer, so a text colour utility on a cell wins. */
   .tbl { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
   .tbl th { height: 32px; padding: 0 8px; border-bottom: 1px solid var(--line); color: var(--fg-2); font-weight: var(--weight-ui); text-align: left; white-space: nowrap; }

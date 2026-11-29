@@ -45,7 +45,7 @@
         <button type="button" class="person flex h-7 min-w-0 flex-1 items-center gap-2 rounded-sm pr-2 pl-7 text-left text-fg-2"
           onclick={(e) => togglePerson(p.user_id, e.currentTarget)}>
           <Avatar user={user(p)} size={20} speaking={s} />
-          <span class="min-w-0 truncate" title={p.name}>{p.name}</span>
+          <span class="name-bar min-w-0 truncate" title={p.name}>{p.name}</span>
           {#if s}<Speaking />{/if}
           {#if st}
             <span class="flex shrink-0 items-center text-danger" title={st === 'deafened' ? 'Deafened' : 'Muted'}>
