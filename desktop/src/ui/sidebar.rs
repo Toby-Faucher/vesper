@@ -342,8 +342,9 @@ impl Vesper {
         let glide = self.side.glide.and_then(|(from, at)| {
             let (top, tops) = &*rows.borrow();
             let to = *tops.get(&m.active?)?;
-            let x = motion::fraction(at, now, mo.dur_2);
-            (x < 1.).then(|| to - *top + (from - to) * (1. - motion::ease(mo.ease_out)(x)))
+            // The selection pill: `--dur-3` with a little overshoot on arrival (`--ease-glide`).
+            let x = motion::fraction(at, now, mo.dur_3);
+            (x < 1.).then(|| to - *top + (from - to) * (1. - motion::ease(mo.ease_glide)(x)))
         });
         if glide.is_none() {
             self.side.glide = None;
@@ -384,7 +385,8 @@ impl Vesper {
                         .top(y)
                         .h(t.row_h)
                         .rounded(t.radius_sm)
-                        .bg(t.bg_selected),
+                        .bg(t.bg_selected)
+                        .child(room_mark(&t)),
                 )
             });
         let dm_list = (!dm_rows.is_empty()).then(|| list(dm_rows).mb(px(8.)));
@@ -634,6 +636,7 @@ impl Vesper {
             .cursor_pointer()
             .on_hover(on_hover)
             .on_click(cx.listener(move |this, _, window, cx| this.open_room(id, window, cx)))
+            .when(current && !gliding, |d| d.child(room_mark(&t)))
             .child(
                 canvas(
                     move |b, _, _| {
@@ -890,6 +893,19 @@ impl Vesper {
             .collect();
         div().flex().flex_col().children(rows).into_any_element()
     }
+}
+
+/// The selected room's marker (`.mark` in RoomRow.svelte): a 3 px accent bar in the sidebar's gutter, left of the
+/// row's fill. While the fill glides it rides on the fill instead.
+fn room_mark(t: &super::theme::Tokens) -> gpui::Div {
+    div()
+        .absolute()
+        .left(px(-6.))
+        .top(px(8.))
+        .bottom(px(8.))
+        .w(px(3.))
+        .rounded(px(2.))
+        .bg(t.accent)
 }
 
 /// `Speaking.svelte`: three still bars, 12 px.

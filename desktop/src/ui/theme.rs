@@ -120,6 +120,8 @@ pub struct Motion {
     pub ease_in: [f32; 4],
     /// Overshoots a little.
     pub ease_pop: [f32; 4],
+    /// The selection pill arriving (`--ease-glide`): a little overshoot, less than `ease_pop`.
+    pub ease_glide: [f32; 4],
     /// The OS asks for less motion. The web reads `prefers-reduced-motion`; GPUI 0.2.2 does not expose it, so it is
     /// off until a setting or the platform sets it.
     pub reduced: bool,
@@ -139,6 +141,7 @@ impl Default for Motion {
             ease_out: [0.2, 0., 0., 1.],
             ease_in: [0.4, 0., 1., 1.],
             ease_pop: [0.34, 1.56, 0.64, 1.],
+            ease_glide: [0.3, 1.25, 0.5, 1.],
             reduced: false,
         }
     }

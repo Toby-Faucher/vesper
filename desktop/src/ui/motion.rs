@@ -364,7 +364,7 @@ pub fn member(m: &Motion, out: bool, start: Instant, now: Instant) -> Option<Mem
 }
 
 /// A sliding selector (`slides` in motion.ts): when the picked option changes, a fill glides from the old option's box
-/// to the new one's (place and width, `--dur-2`, ease-out), drawn first in the container so it sits under the text,
+/// to the new one's (place and width, `--dur-3` with a little overshoot, `--ease-glide`), drawn first in the container so it sits under the text,
 /// while the new option draws no fill of its own. Kept per id across frames. None under reduced motion.
 #[derive(Clone, Default)]
 pub struct Slide(Rc<RefCell<SlideState>>);
@@ -402,13 +402,13 @@ impl Slide {
         let mut st = self.0.borrow_mut();
         let (from, start) = st.from?;
         let to = *st.boxes.get(&st.at?)?;
-        let x = fraction(start, Instant::now(), m.dur_2);
+        let x = fraction(start, Instant::now(), m.dur_3);
         if x >= 1. {
             st.from = None;
             return None;
         }
         window.request_animation_frame();
-        let e = ease(m.ease_out)(x);
+        let e = ease(m.ease_glide)(x);
         let mid = |a: Pixels, b: Pixels| a + (b - a) * e;
         Some(Bounds {
             origin: point(

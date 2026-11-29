@@ -191,6 +191,38 @@ const SCENES = {
     desktop: async (ctx) => ({ user: 'alice', scene: 'room:plans', env: { VESPER_DEV_SHIFT: await shiftVar(ctx), VESPER_DEV_PINS: '1' } }),
     after: async ({ alice }) => { await alice.page.keyboard.press('Escape'); await alice.page.unrouteAll({ behavior: 'wait' }); },
   },
+  // The emoji picker from the composer, on Recent (the quick six: a new browser and a new settings file).
+  'emoji-picker': {
+    web: async ({ alice, seed }) => {
+      await seed();
+      await home(alice.page);
+      await openRoom(alice.page, 'general');
+      await alice.page.getByRole('button', { name: 'Emoji', exact: true }).click();
+      await alice.page.getByRole('textbox', { name: 'Search emoji' }).waitFor();
+      await sleep(400);
+      return alice.page;
+    },
+    desktop: { user: 'alice', scene: 'room:general', env: { VESPER_DEV_EMOJI: 'compose' } },
+    focus: true, // the search keeps the focus, as when it opens
+    after: ({ alice }) => alice.page.keyboard.press('Escape'),
+  },
+  // The same picker as a message's Add reaction, on the newest message.
+  'reaction-picker': {
+    web: async ({ alice, seed }) => {
+      await seed();
+      await home(alice.page);
+      await openRoom(alice.page, 'general');
+      const last = alice.page.locator('article.msg').last();
+      await last.hover();
+      await last.getByRole('button', { name: 'Add reaction' }).click();
+      await alice.page.getByRole('textbox', { name: 'Search emoji' }).waitFor();
+      await sleep(400);
+      return alice.page;
+    },
+    desktop: { user: 'alice', scene: 'room:general', env: { VESPER_DEV_EMOJI: 'react' } },
+    focus: true,
+    after: ({ alice }) => alice.page.keyboard.press('Escape'),
+  },
   // photos: a wide and a tall image and a file card, loaded.
   'message-image': {
     web: async (ctx) => {

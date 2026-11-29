@@ -161,8 +161,8 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
   transition with the new page clipped to a growing `circle()`, `--dur-reveal` (400 ms, the one whole-window motion, and rare)
   ease-out. Arrow keys switch at once, and so does a browser without view transitions. The desktop cannot draw the window
   twice: its circle is the new page colour over the old look, then the new look fades in under it (`--dur-out`).
-- **Sliding selectors** (`slides`, an attachment): the picked option's fill glides to the next one (`glide`, `--dur-2`
-  ease-out, place and width) in the Settings and Admin section lists and the search's All rooms / This room. It follows
+- **Sliding selectors** (`slides`, an attachment): the picked option's fill glides to the next one like a pill (`glide`,
+  `--dur-3` with a little overshoot on arrival, `--ease-glide`, place and width) in the Settings and Admin section lists and the search's All rooms / This room. It follows
   `aria-current="page"` or `aria-pressed="true"` with a MutationObserver.
 - **Number flip** (`roll`, `Roll.svelte`): each changed digit rolls out and the new one in, both `--dur-2` ease-out, up when
   the number grows. Sidebar unread and mention counts (the badge still pops in when it appears), the pins count and the
@@ -177,7 +177,7 @@ Four effects after shadcn-labs transition-kit, rebuilt here without the package:
 Also: the fold chevron of a room's people turns over `--dur-2` (one icon rotated, not two swapped), and the reply bar
 comes in with `swap`. An unpinned row leaves with `row`. The call timer counts from when the bar appeared on this
 device, m:ss, then h:mm:ss. The selected room's fill
-glides to the next room (`glide`). Buttons sink a little while pressed and hover changes colour: both plain CSS on the same tokens.
+glides to the next room (`glide`, the same pill), and its marker, a 3 px amber bar in the sidebar's gutter, rides on it. Buttons sink a little while pressed and hover changes colour: both plain CSS on the same tokens.
 The sidebar row the mouse is heading for (prefetch on intent) takes half the hover fill, a CSS colour change over
 `--dur-1`; hover replaces it.
 A message row's highlight (hover, keyboard focus, editing, a mention) is a CSS fade of its background: in over 160 ms, out over

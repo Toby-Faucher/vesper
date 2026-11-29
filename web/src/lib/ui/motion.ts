@@ -106,9 +106,10 @@ export function motion(el: Element, p: Preset | null, { direction }: { direction
 type Dir = { direction: 'in' | 'out' | 'both' };
 export const member = (el: Element, axis: 'x' | 'y' | undefined, o: Dir): { duration?: number } => (late && live() ? late.member(el, axis, o, { ms, token, reduced }) : {});
 
-// The selection glides: a copy of the old selected row's fill slides to the new one, under the rows' text (the parent
-// is `isolate`), while the new row's own fill waits. Both rows share a positioned parent. Sideways (a segmented control)
-// the fill also stretches from the old option's width to the new one's.
+// The selection pill: a copy of the old selected row's fill slides to the new one, under the rows' text (the parent
+// is `isolate`), while the new row's own fill waits, --dur-3 with a little overshoot (--ease-glide). Both rows share a
+// positioned parent. Sideways (a segmented control) the fill also stretches from the old option's width to the new one's.
+// A row's marker (a `.mark` child, the room list's amber bar) rides on the copy; the row hides its own (data-gliding).
 export function glide(from: HTMLElement, to: HTMLElement): void {
   const parent = to.offsetParent as HTMLElement | null;
   if (!parent || from.offsetParent !== parent || from === to) return;
@@ -117,15 +118,18 @@ export function glide(from: HTMLElement, to: HTMLElement): void {
   const g = document.createElement('div');
   g.setAttribute('aria-hidden', 'true');
   Object.assign(g.style, { position: 'absolute', zIndex: '-1', left: `${to.offsetLeft}px`, top: `${to.offsetTop}px`, width: `${to.offsetWidth}px`, height: `${to.offsetHeight}px`, borderRadius, backgroundColor, pointerEvents: 'none', transformOrigin: '0 0' });
+  const mark = to.querySelector(':scope > .mark');
+  if (mark) g.append(mark.cloneNode());
   parent.append(g);
   to.style.backgroundColor = 'transparent';
-  const done = () => { to.style.backgroundColor = ''; g.remove(); };
+  to.dataset.gliding = '';
+  const done = () => { to.style.backgroundColor = ''; delete to.dataset.gliding; g.remove(); };
   if (!waapi || reduced()) return void setTimeout(done);
   const dy = from.offsetTop - to.offsetTop;
   const dx = from.offsetLeft - to.offsetLeft || 0;
   const sx = from.offsetWidth / to.offsetWidth || 1;
   const transform = dx || sx !== 1 ? [`translate(${dx}px, ${dy}px) scaleX(${sx})`, 'translate(0, 0) scaleX(1)'] : [`translateY(${dy}px)`, 'translateY(0)'];
-  const a = waapi.animate(g, { transform, duration: ms('--dur-2'), ease: token('--ease-out'), persist: true });
+  const a = waapi.animate(g, { transform, duration: ms('--dur-3'), ease: token('--ease-glide'), persist: true });
   void Promise.all(a.animations.map((x) => x.finished)).then(done, done);
 }
 

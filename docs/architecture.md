@@ -93,9 +93,13 @@ The "Not verified" list at the end says what was only read.
   The colours are the `--syn-*` tokens (no amber). Reply quotes, the reply bar, pins, search results, notifications and announcements show
   `plain(parse(body))`: the text without the syntax, on one line. The reply excerpt is the server's first 100 characters, so a marker cut
   in half shows as typed.
-  The composer is a live preview: the textarea's text is transparent and a layer under it draws the same characters from `decorate()`,
-  which cuts the source into styled runs by the same rules, markers dimmed. The layer changes only colour, background, stroke and
-  decoration, so its glyphs keep the textarea's widths; italic is therefore not slanted there.
+  The composer is a contenteditable box that holds only text, line breaks and one picture per known custom emoji
+  (`web/src/lib/ui/editbox.ts`). The draft is read back from it with `:name:` for each picture, so copies, drafts and the sent
+  message keep the text form. A typed or pasted `:name:` becomes its picture by `execCommand`, so undo gives the text back.
+  Formatting edits (Ctrl+B, pasted HTML) are turned away. The composer is also a live preview: the box's text is transparent and
+  a layer under it draws the same characters from `decorate()`, which cuts the source into styled runs by the same rules, markers
+  dimmed, with a blank where the box has a picture. The layer changes only colour, background, stroke and decoration, so its glyphs
+  keep the box's widths; italic is therefore not slanted there.
 
 ## Crates
 
@@ -583,7 +587,7 @@ On the web (`lib/emoji.svelte.ts`, `lib/emoji-edit.ts`, in the chat chunk) the l
 words (`lib/emoji-sets.ts`, about 480, in the chat chunk). The search matches names and words across tabs, and a single symbol typed
 there can be used as is. Add emoji is in the foot (`AddEmoji.svelte`, which scales the picture to fit 128 px). Hovering or focusing
 either button starts fetching the pictures the picker opens on (`preloadPicker`); the other tabs follow at idle once it is open.
-The desktop reaction picker still lists the group's emoji under the three quick ones. Admin > Emoji (moderators and the owner) lists them with who added each, and deletes.
+The desktop (`desktop/src/ui/chat.rs` `emoji_panel`) draws the same picker for both, reading the sets and the quick six from `emoji-sets.ts` and `emoji-recent.ts` at build time (`desktop/src/emoji_sets.rs`), so the two never drift; its Recent is in the settings file. Admin > Emoji (moderators and the owner) lists them with who added each, and deletes.
 
 Custom emoji (`api_emoji.rs`, store `emoji.rs`, migration `0016_custom_emoji.sql`, feature `custom_emoji`): the same checks as a
 profile picture, plus at most 128 px a side and no animation (a png `acTL` chunk, the webp animation flag, or an `ANIM` or `ANMF`
