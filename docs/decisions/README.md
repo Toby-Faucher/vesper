@@ -22,5 +22,6 @@ To change a decision, add a new record that supersedes the old one and set the o
 | [0015](0015-ice-restart.md) | A lost media connection is restarted, not rejoined | accepted |
 | [0016](0016-share-follows-the-link.md) | A screen share follows the sender's upload, and each viewer gets the temporal layers its link takes | accepted |
 | [0017](0017-protocol-contract.md) | Server and clients agree on a protocol version and a feature list; the server serves N-1 | accepted |
+| [0018](0018-soundboard-plays-on-each-client.md) | Soundboard clips play on each client, from a cached file, on a play event | proposed |
 
 The design itself is in [the spec](../superpowers/specs/2026-10-30-vesper-design.md).

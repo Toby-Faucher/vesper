@@ -8,6 +8,7 @@ import type { Peer } from "./Peer";
 import type { RoomInfo } from "./RoomInfo";
 import type { ServerBuild } from "./ServerBuild";
 import type { ShareInfo } from "./ShareInfo";
+import type { Sound } from "./Sound";
 import type { Unread } from "./Unread";
 import type { UserInfo } from "./UserInfo";
 
@@ -27,4 +28,4 @@ ice_restart: boolean, } | { "type": "resumed", peers: Array<Peer>, } | { "type":
 /**
  * The caller's account id.
  */
-user_id: string, } | { "type": "ring_stop", room_id: number, } | { "type": "emoji_changed", emoji: Array<CustomEmoji>, };
+user_id: string, } | { "type": "ring_stop", room_id: number, } | { "type": "emoji_changed", emoji: Array<CustomEmoji>, } | { "type": "sound_play", sound_id: number, user_id: string, } | { "type": "sounds_changed", sounds: Array<Sound>, };
