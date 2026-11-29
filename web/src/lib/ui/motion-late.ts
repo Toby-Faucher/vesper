@@ -45,3 +45,34 @@ export function member(el: Element, axis: 'x' | 'y' | undefined, { direction }: 
   }
   return { duration };
 }
+
+// The room list's spotlight: a soft warm light under the pointer, and the nearby rows' edges catching it (CSS in
+// Sidebar.svelte). {@attach spotlight} on the list. Each pointer move (at most one per frame) sets --spot-x and --spot-y,
+// the pointer in the viewport (the light is a fixed background), and data-spot while it is over the list. Off while you
+// are in a call (data-call on <html>: a repaint per move is not worth it there), under reduced motion and for touch.
+export function spotlight(node: HTMLElement): () => void {
+  let frame = 0;
+  let at = { x: 0, y: 0 };
+  const off = () => {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    delete node.dataset.spot;
+  };
+  const move = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' || 'call' in document.documentElement.dataset || matchMedia('(prefers-reduced-motion: reduce)').matches) return off();
+    at = { x: e.clientX, y: e.clientY };
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      node.style.setProperty('--spot-x', `${at.x}px`);
+      node.style.setProperty('--spot-y', `${at.y}px`);
+      node.dataset.spot = '';
+    });
+  };
+  node.addEventListener('pointermove', move);
+  node.addEventListener('pointerleave', off);
+  return () => {
+    off();
+    node.removeEventListener('pointermove', move);
+    node.removeEventListener('pointerleave', off);
+  };
+}
