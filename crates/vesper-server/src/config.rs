@@ -48,6 +48,8 @@ pub struct Config {
     pub backup_every_hours: u64,
     /// Automatic backups copy `uploads/` too (`VESPER_BACKUP_UPLOADS=1`).
     pub backup_uploads: bool,
+    /// Who may add custom emoji (`VESPER_EMOJI_ADD`): `members` (the default) or `moderators`.
+    pub emoji_adders: vesper_protocol::EmojiAdders,
     /// A request head must arrive within this. hyper runs the same timer while a kept-alive
     /// HTTP/1 connection waits for its next request, so it is also the idle limit.
     pub header_timeout: Duration,
@@ -157,6 +159,15 @@ impl Config {
                 None | Some("" | "0") => false,
                 Some("1") => true,
                 Some(v) => return Err(format!("VESPER_BACKUP_UPLOADS={v}: must be 0 or 1")),
+            },
+            emoji_adders: match get("VESPER_EMOJI_ADD").as_deref() {
+                None | Some("" | "members") => vesper_protocol::EmojiAdders::Members,
+                Some("moderators") => vesper_protocol::EmojiAdders::Moderators,
+                Some(v) => {
+                    return Err(format!(
+                        "VESPER_EMOJI_ADD={v}: must be members or moderators"
+                    ));
+                }
             },
             header_timeout: HEADER_TIMEOUT,
             body_idle: BODY_IDLE,
@@ -468,8 +479,21 @@ mod tests {
             ("VESPER_BACKUP_KEEP", "0"),
             ("VESPER_BACKUP_EVERY", "9000"),
             ("VESPER_BACKUP_UPLOADS", "yes"),
+            ("VESPER_EMOJI_ADD", "admins"),
         ] {
             assert!(lookup(&[bad]).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn emoji_adders() {
+        use vesper_protocol::EmojiAdders;
+        assert_eq!(lookup(&[]).unwrap().emoji_adders, EmojiAdders::Members);
+        assert_eq!(
+            lookup(&[("VESPER_EMOJI_ADD", "moderators")])
+                .unwrap()
+                .emoji_adders,
+            EmojiAdders::Moderators
+        );
     }
 }

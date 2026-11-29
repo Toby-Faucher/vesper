@@ -13,6 +13,7 @@ use vesper_protocol::Role;
 
 mod accounts;
 mod calls;
+mod emoji;
 mod invites;
 mod messages;
 mod passkeys;
@@ -25,6 +26,7 @@ mod uploads;
 
 pub use accounts::{LoginRow, NewAccount};
 pub use calls::{CALLS_KEPT, CALLS_TTL_MS};
+pub use emoji::NewEmoji;
 pub use messages::{Cursor, MAX_PINS, MAX_REACTIONS, NewMessage};
 pub use passkeys::{MAX_PASSKEYS, PasskeyAuth};
 pub use push::{MAX_PUSH_DEVICES, NewPushSub, PushKind, PushTarget};
@@ -91,6 +93,10 @@ pub enum Conflict {
     TooManyPasskeys,
     /// That passkey is already registered.
     PasskeyExists,
+    /// A custom emoji with that name exists.
+    EmojiExists,
+    /// The server already has `EMOJI_MAX` custom emoji.
+    TooManyEmoji,
 }
 
 impl fmt::Display for Conflict {
@@ -121,6 +127,8 @@ impl fmt::Display for Conflict {
             Conflict::UsernameTaken => "username taken",
             Conflict::TooManyPasskeys => "too many passkeys",
             Conflict::PasskeyExists => "that passkey is already registered",
+            Conflict::EmojiExists => "an emoji with that name exists",
+            Conflict::TooManyEmoji => "the server has 200 emoji, the most it holds",
         })
     }
 }
