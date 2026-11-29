@@ -537,6 +537,8 @@ async fn upload_rows_sum_sweep_and_skip_attached() {
         mime: "application/octet-stream".into(),
         size,
         created_at,
+        width: None,
+        height: None,
     };
     let (old, new, attached) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
     s.insert_upload(&row(&old, 10, 1)).await.unwrap();

@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The files of one message. An image takes the largest box (360 x 280) before it loads, so a late image never pushes
-  // the list; once loaded the box takes the image's own shape, and keepView holds the reader's place. A click opens the
+  // The files of one message. An image whose size the server sent (v3.0) takes its exact box before it loads, so nothing
+  // moves when it comes. One without takes the largest box (360 x 280), so a late image never pushes the list; once
+  // loaded that box takes the image's own shape, and keepView holds the reader's place. A click opens the
   // viewer. Other files are a card with a Download link. Audio and video are the same card with the browser's player on
   // top, in a fixed box (a 16:9 frame or one control bar) so a late load never moves the list; a file the browser cannot
   // play (a codec it lacks) drops the player and leaves the card. A playable video's card also has a button that opens it in
@@ -19,8 +20,15 @@
   // Shown size by id, once the image loaded (or failed: a short box with a line of text).
   let shown = $state<Record<string, { w: number; h: number; failed?: boolean }>>({});
 
-  function settle(el: HTMLImageElement, id: string, failed: boolean) {
+  // The box before the image loads: the server's size when it sent one.
+  const known = (a: Attachment) => (a.width && a.height ? fit(a.width, a.height) : undefined);
+
+  function settle(el: HTMLImageElement, a: Attachment, failed: boolean) {
+    const id = a.id;
     if (shown[id]) return;
+    const box = known(a);
+    // Already in its exact box: only remember it (no keepView, nothing moves). A failure still shrinks it.
+    if (box && !failed) return void (shown[id] = box);
     void keepView(el, async () => {
       shown[id] = failed ? { w: BOX.w, h: 48, failed } : fit(el.naturalWidth, el.naturalHeight);
       await tick();
@@ -39,13 +47,14 @@
 
 {#each list as a (a.id)}
   {#if a.kind === 'image'}
-    {@const s = shown[a.id]}
+    {@const loaded = shown[a.id]}
+    {@const s = loaded ?? known(a)}
     <!-- focus() first: Safari does not focus a clicked button, and the viewer gives focus back to the focused element. -->
-    <button type="button" class="img" class:failed={s?.failed} class:shown={s && !s.failed} aria-label="Open image {a.name}"
+    <button type="button" class="img" class:failed={s?.failed} class:shown={loaded && !loaded.failed} aria-label="Open image {a.name}"
       style:width={s ? `${s.w}px` : null} style:aspect-ratio={s ? `${s.w} / ${s.h}` : null} onclick={(e) => { e.currentTarget.focus(); if (!s?.failed) onview(a.id); }}>
       <img src="/api/uploads/{a.id}" alt={a.name} draggable="false"
-        onload={(e) => settle(e.currentTarget as HTMLImageElement, a.id, false)} onerror={(e) => settle(e.currentTarget as HTMLImageElement, a.id, true)}
-        {@attach (el) => { if (el.complete && el.naturalWidth) settle(el, a.id, false); }} />
+        onload={(e) => settle(e.currentTarget as HTMLImageElement, a, false)} onerror={(e) => settle(e.currentTarget as HTMLImageElement, a, true)}
+        {@attach (el) => { if (el.complete && el.naturalWidth) settle(el, a, false); }} />
       {#if s?.failed}<span class="err">{UI_MESSAGES.imageFailed}</span>{/if}
     </button>
   {:else}
