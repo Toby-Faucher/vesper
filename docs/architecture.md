@@ -93,9 +93,13 @@ The "Not verified" list at the end says what was only read.
   The colours are the `--syn-*` tokens (no amber). Reply quotes, the reply bar, pins, search results, notifications and announcements show
   `plain(parse(body))`: the text without the syntax, on one line. The reply excerpt is the server's first 100 characters, so a marker cut
   in half shows as typed.
-  The composer is a live preview: the textarea's text is transparent and a layer under it draws the same characters from `decorate()`,
-  which cuts the source into styled runs by the same rules, markers dimmed. The layer changes only colour, background, stroke and
-  decoration, so its glyphs keep the textarea's widths; italic is therefore not slanted there.
+  The composer is a contenteditable box that holds only text, line breaks and one picture per known custom emoji
+  (`web/src/lib/ui/editbox.ts`). The draft is read back from it with `:name:` for each picture, so copies, drafts and the sent
+  message keep the text form. A typed or pasted `:name:` becomes its picture by `execCommand`, so undo gives the text back.
+  Formatting edits (Ctrl+B, pasted HTML) are turned away. The composer is also a live preview: the box's text is transparent and
+  a layer under it draws the same characters from `decorate()`, which cuts the source into styled runs by the same rules, markers
+  dimmed, with a blank where the box has a picture. The layer changes only colour, background, stroke and decoration, so its glyphs
+  keep the box's widths; italic is therefore not slanted there.
 
 ## Crates
 

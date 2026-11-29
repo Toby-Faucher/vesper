@@ -469,15 +469,10 @@ impl Vesper {
                 // The throwaway home has no keyring on purpose: its note is not part of any web scene.
                 self.model.not_remembered = false;
                 if let Some(text) = self.dev.draft.take() {
-                    self.composer.update(cx, |i, cx| {
-                        let end = text.len();
-                        i.set_value(text, window, cx);
-                        // The caret at the end, as after typing: the @ list reads the text before it.
-                        let pos = i.text().offset_to_position(end);
-                        i.set_cursor_position(pos, window, cx);
-                    });
+                    // The caret at the end, as after typing: the @ list reads the text before it.
+                    self.set_composer(&text, window, cx);
                     self.composer.update(cx, |i, cx| i.focus(window, cx));
-                    self.composer_changed(cx);
+                    self.composer_changed(window, cx);
                 } else {
                     // Nothing focused, as the web scenes' rest(): no caret or focus border in the picture.
                     self.key_focus.focus(window);

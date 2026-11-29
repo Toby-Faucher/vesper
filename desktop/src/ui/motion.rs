@@ -6,6 +6,7 @@
 //! - [`Roster`] and [`pose`]: things that come and go (people in voice, unread badges) and the preset pose of each
 //!   one at a time: [`ROW`] and [`BUMP`] in, a reversed shorter ease-in out, and `--dur-calm` opacity only under
 //!   reduced motion.
+//! - [`member`]: a voice row joining or leaving: it opens, then slides in; it greys, then closes.
 //! - [`Slide`]: a sliding selector (`slides`): the picked option's fill glides from the one picked before.
 //! - [`roll`]: number flip (`Roll.svelte`): each changed digit rolls out and the new one in.
 //! - [`reveal_radius`]: the theme switch's circle (`reveal`).
@@ -294,8 +295,76 @@ pub fn pose(m: &Motion, p: Preset, out: bool, start: Instant, now: Instant) -> O
     Some(Pose { opacity, t })
 }
 
+/// A voice row joining or leaving (`member` in motion-late.ts): `open`, how much of its height (or width, folded) it
+/// takes, 0 to 1; `opacity`; and `t`, its 8 px slide from the left, 0 at the start pose and 1 at rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Member {
+    pub open: f32,
+    pub opacity: f32,
+    pub t: f32,
+}
+
+/// How long a joining or leaving voice row moves: `--dur-3`, or `--dur-calm` under reduced motion.
+pub fn member_dur(m: &Motion) -> Duration {
+    if m.reduced { m.dur_calm } else { m.dur_3 }
+}
+
+/// The pose of a voice row that came (or left, `out`) at `start`. In: it opens over the first half of `--dur-3`, then
+/// slides in and fades up over the second, each half ease-out. Out: it greys to 0.4 over the first half, then fades
+/// out and closes, each half ease-in. The rows below move with it instead of jumping. GPUI has no element scale or
+/// grayscale, so the web's avatar pop and grey filter are left out: the fade carries it. Reduced motion: an opacity fade
+/// in place over `--dur-calm`. `None` once it is over.
+pub fn member(m: &Motion, out: bool, start: Instant, now: Instant) -> Option<Member> {
+    let x = fraction(start, now, member_dur(m));
+    if x >= 1. {
+        return None;
+    }
+    if m.reduced {
+        let o = ease(m.ease_out)(x);
+        let opacity = if out { 1. - o } else { o };
+        return Some(Member {
+            open: 1.,
+            opacity,
+            t: 1.,
+        });
+    }
+    let first = x < 0.5;
+    let h = if first { x * 2. } else { x * 2. - 1. };
+    Some(if out {
+        let e = ease(m.ease_in)(h);
+        if first {
+            Member {
+                open: 1.,
+                opacity: 1. - 0.6 * e,
+                t: 1.,
+            }
+        } else {
+            Member {
+                open: 1. - e,
+                opacity: 0.4 * (1. - e),
+                t: 1.,
+            }
+        }
+    } else {
+        let e = ease(m.ease_out)(h);
+        if first {
+            Member {
+                open: e,
+                opacity: 0.,
+                t: 0.,
+            }
+        } else {
+            Member {
+                open: 1.,
+                opacity: e,
+                t: e,
+            }
+        }
+    })
+}
+
 /// A sliding selector (`slides` in motion.ts): when the picked option changes, a fill glides from the old option's box
-/// to the new one's (place and width, `--dur-2`, ease-out), drawn first in the container so it sits under the text,
+/// to the new one's (place and width, `--dur-3` with a little overshoot, `--ease-glide`), drawn first in the container so it sits under the text,
 /// while the new option draws no fill of its own. Kept per id across frames. None under reduced motion.
 #[derive(Clone, Default)]
 pub struct Slide(Rc<RefCell<SlideState>>);
@@ -333,13 +402,13 @@ impl Slide {
         let mut st = self.0.borrow_mut();
         let (from, start) = st.from?;
         let to = *st.boxes.get(&st.at?)?;
-        let x = fraction(start, Instant::now(), m.dur_2);
+        let x = fraction(start, Instant::now(), m.dur_3);
         if x >= 1. {
             st.from = None;
             return None;
         }
         window.request_animation_frame();
-        let e = ease(m.ease_out)(x);
+        let e = ease(m.ease_glide)(x);
         let mid = |a: Pixels, b: Pixels| a + (b - a) * e;
         Some(Bounds {
             origin: point(
@@ -572,6 +641,48 @@ impl<K: Hash + Eq + Clone, V: Clone> Roster<K, V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn member_opens_first_then_slides_in_and_greys_first_then_closes() {
+        let m = Motion::default();
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // In, --dur-3 = 220 ms: the first half opens it, unseen and still left; the second slides and fades it in.
+        let a = member(&m, false, t0, at(55)).unwrap();
+        assert!(
+            a.open > 0. && a.open < 1. && a.opacity == 0. && a.t == 0.,
+            "{a:?}"
+        );
+        let b = member(&m, false, t0, at(110)).unwrap();
+        assert_eq!(b.open, 1.);
+        let c = member(&m, false, t0, at(165)).unwrap();
+        assert!(
+            c.open == 1. && c.opacity > 0. && c.opacity < 1. && c.t > 0.,
+            "{c:?}"
+        );
+        assert_eq!(member(&m, false, t0, at(220)), None);
+        // Out: greys to 0.4 at full height, then closes.
+        let d = member(&m, true, t0, at(109)).unwrap();
+        assert!(d.open == 1. && d.opacity > 0.4, "{d:?}");
+        let e = member(&m, true, t0, at(165)).unwrap();
+        assert!(e.open < 1. && e.opacity < 0.4, "{e:?}");
+        assert_eq!(member(&m, true, t0, at(220)), None);
+    }
+
+    #[test]
+    fn member_under_reduced_motion_only_fades_in_place() {
+        let m = Motion {
+            reduced: true,
+            ..Motion::default()
+        };
+        let t0 = Instant::now();
+        for out in [false, true] {
+            let p = member(&m, out, t0, t0 + Duration::from_millis(40)).unwrap();
+            assert_eq!((p.open, p.t), (1., 1.));
+            assert!(p.opacity > 0. && p.opacity < 1.);
+            assert_eq!(member(&m, out, t0, t0 + m.dur_calm), None);
+        }
+    }
 
     #[test]
     fn matches_css_cubic_bezier() {

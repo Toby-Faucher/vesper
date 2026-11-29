@@ -247,7 +247,8 @@ export type Run = { v: string; k: string };
 
 /**
  * The source cut into styled runs for the composer's highlight layer, by the same rules as `parse`. The runs join back
- * to exactly `src`, character for character, so the layer lines up with the textarea above it. Markers get `mk`.
+ * to exactly `src`, character for character, so the layer lines up with the textarea above it. Markers get `mk`. Each
+ * custom emoji's `:name:` is a run of its own with `emo`, never joined to its neighbours (see ui/editbox.ts).
  */
 export function decorate(src: string): Run[] {
   const lines = src.split('\n');
@@ -281,7 +282,7 @@ export function decorate(src: string): Run[] {
           add(s.slice(pos, pos + n.username.length + 1), cls);
           pos += n.username.length + 1;
         } else if (n.t === 'emoji') {
-          add(s.slice(pos, pos + n.name.length + 2), cls);
+          out.push({ v: s.slice(pos, pos + n.name.length + 2), k: join(cls, 'emo') }); // only emoji runs end in emo
           pos += n.name.length + 2;
         } else if (n.t === 'b' || n.t === 'i' || n.t === 's') {
           const mk = s.slice(pos, pos + (n.t === 'i' ? 1 : 2));
