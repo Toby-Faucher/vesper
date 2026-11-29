@@ -257,6 +257,15 @@ impl LastLayout {
     }
 }
 
+/// vesper patch: a picture drawn in the text in place of one char (see [`InputState::set_pictures`]).
+#[derive(Clone, PartialEq)]
+pub struct InlinePicture {
+    /// What a copy writes for it.
+    pub text: SharedString,
+    /// The picture, once loaded.
+    pub image: Option<std::sync::Arc<gpui::RenderImage>>,
+}
+
 /// InputState to keep editing state of the [`super::Input`].
 pub struct InputState {
     pub(super) focus_handle: FocusHandle,
@@ -289,6 +298,9 @@ pub struct InputState {
     pub(super) size: Size,
     pub(super) disabled: bool,
     pub(super) masked: bool,
+    /// vesper patch: inline pictures, see set_pictures.
+    pub(super) pictures: Rc<std::collections::HashMap<char, InlinePicture>>,
+    pub(super) picture_chars: Rc<std::collections::HashSet<char>>,
     pub(super) clean_on_escape: bool,
     pub(super) soft_wrap: bool,
     pub(super) pattern: Option<regex::Regex>,
@@ -389,6 +401,8 @@ impl InputState {
             selecting: false,
             disabled: false,
             masked: false,
+            pictures: Rc::default(),
+            picture_chars: Rc::default(),
             clean_on_escape: false,
             soft_wrap: true,
             loading: false,
@@ -682,6 +696,43 @@ impl InputState {
     pub(crate) fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
+    }
+
+    /// vesper patch: inline pictures. Each char of `pictures` stays in the value, is drawn as an em space with its image
+    /// on top (none while `image` is None), and is written as its `text` by a copy or cut. Only chars of 3 bytes in
+    /// UTF-8 (U+0800 to U+FFFF, such as the private use area U+E000 to U+F8FF) are taken, so the em space keeps every offset.
+    pub fn set_pictures(
+        &mut self,
+        pictures: std::collections::HashMap<char, InlinePicture>,
+        cx: &mut Context<Self>,
+    ) {
+        let pictures: std::collections::HashMap<char, InlinePicture> =
+            pictures.into_iter().filter(|(c, _)| c.len_utf8() == 3).collect();
+        let chars: std::collections::HashSet<char> = pictures.keys().copied().collect();
+        if *self.picture_chars != chars {
+            self.picture_chars = Rc::new(chars);
+            self.text_wrapper.set_pictures(self.picture_chars.clone(), cx);
+        }
+        self.pictures = Rc::new(pictures);
+        cx.notify();
+    }
+
+    /// vesper patch: the next change starts an undo step of its own (an edit made for the user, such as a picture).
+    pub fn break_undo_group(&mut self) {
+        self.history.break_group();
+    }
+
+    /// vesper patch: `range` of the value with each picture char written as its text, as a copy takes it.
+    pub fn plain_text(&self, range: Range<usize>) -> String {
+        self.text
+            .slice(range)
+            .to_string()
+            .chars()
+            .map(|c| match self.pictures.get(&c) {
+                Some(p) => p.text.to_string(),
+                None => c.to_string(),
+            })
+            .collect()
     }
 
     /// Set with password masked state.
@@ -1438,7 +1489,7 @@ impl InputState {
             return;
         }
 
-        let selected_text = self.text.slice(self.selected_range).to_string();
+        let selected_text = self.plain_text(self.selected_range.into()); // vesper patch
         cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
     }
 
@@ -1447,7 +1498,7 @@ impl InputState {
             return;
         }
 
-        let selected_text = self.text.slice(self.selected_range).to_string();
+        let selected_text = self.plain_text(self.selected_range.into()); // vesper patch
         cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
 
         self.replace_text_in_range_silent(None, "", window, cx);

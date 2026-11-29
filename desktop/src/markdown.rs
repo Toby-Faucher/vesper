@@ -250,6 +250,51 @@ fn fence_end(lines: &[&str], k: usize) -> Option<usize> {
     (k + 1..lines.len()).find(|&e| lines[e].starts_with("```"))
 }
 
+/// Where `src` has a custom emoji `:name:`, as byte ranges with the name, by the rules `parse` uses: not after a word
+/// character (so 10:30:45 has none), and not in code (a backtick span or a fenced block). The composer draws these.
+pub fn emoji_spans(src: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let lines: Vec<&str> = src.split('\n').collect();
+    let mut out = vec![];
+    let (mut k, mut base) = (0, 0);
+    let len =
+        |lines: &[&str], a: usize, b: usize| lines[a..b].iter().map(|l| l.len() + 1).sum::<usize>();
+    while k < lines.len() {
+        if let Some(e) = fence_end(&lines, k) {
+            base += len(&lines, k, e + 1);
+            k = e + 1;
+            continue;
+        }
+        let line = lines[k];
+        let s: Vec<char> = line.chars().collect();
+        let at: Vec<usize> = line
+            .char_indices()
+            .map(|(b, _)| b)
+            .chain([line.len()])
+            .collect();
+        let mut i = 0;
+        while i < s.len() {
+            let prev = i.checked_sub(1).map(|p| s[p]);
+            if s[i] == '`' {
+                match s[i + 1..].iter().position(|&c| c == '`') {
+                    Some(p) => i += p + 2,
+                    None => i += 1,
+                }
+            } else if s[i] == ':'
+                && !word(prev)
+                && let Some(j) = emoji_at(&s, i)
+            {
+                out.push((base + at[i]..base + at[j], s[i + 1..j - 1].iter().collect()));
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        base += line.len() + 1;
+        k += 1;
+    }
+    out
+}
+
 /// One word after ``` is the language.
 fn is_lang(s: &str) -> bool {
     (1..=20).contains(&s.len())
@@ -493,6 +538,16 @@ mod tests {
             ]
         );
         assert_eq!(parse("**:pog:**"), [B(vec![Emoji("pog".into())])]);
+        let spans = emoji_spans;
+        assert_eq!(
+            spans("a :pog: `:no:` 10:30:45 x:no: **:a_1:**\n```\n:no:\n```\né:pog:"),
+            [(2..7, "pog".into()), (32..37, "a_1".into())]
+        );
+        assert_eq!(
+            spans("\u{e000}:pog:"),
+            [(3..8, "pog".into())],
+            "a picture char is not a word"
+        );
         let long = format!(":{}:", "z".repeat(33));
         for s in [
             "10:30:45", "a:pog:", ":Pog:", ":a:", ":pog", ": pog :", ":<img>:", &long,
