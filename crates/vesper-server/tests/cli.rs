@@ -36,6 +36,7 @@ fn config(data: &TempDir) -> Config {
         body_total: vesper_server::config::BODY_TOTAL,
         metrics_bind: None,
         sounds_add: vesper_protocol::Role::Member,
+        dev_autologin: None,
     }
 }
 
@@ -796,4 +797,27 @@ async fn automatic_backup_skips_uploads_that_would_fill_the_disk() {
     let man: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(p.with_extension("json")).unwrap()).unwrap();
     assert_eq!(man["uploads"], false);
+}
+
+/// `VESPER_DEV_AUTOLOGIN` signs every visitor in, so the server refuses to start with it unless `VESPER_ENV=staging`.
+#[test]
+fn dev_autologin_outside_staging_does_not_start() {
+    let data = TempDir::new().unwrap();
+    for env in [None, Some("production")] {
+        // `help` only prints the usage once the config is read, so a config that passes ends the test too.
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_vesper-server"));
+        cmd.arg("help");
+        cmd.env("VESPER_DATA_DIR", data.path())
+            .env("VESPER_HTTP_BIND", "127.0.0.1:0")
+            .env("VESPER_UDP_BIND", "127.0.0.1:0")
+            .env("VESPER_DEV_AUTOLOGIN", "toby")
+            .env_remove("VESPER_ENV");
+        if let Some(e) = env {
+            cmd.env("VESPER_ENV", e);
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{env:?}: {out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("it needs VESPER_ENV=staging"), "{stderr}");
+    }
 }

@@ -278,6 +278,11 @@ pub async fn serve(
             sfu.set_advertised(vec![local]);
         }
     }
+    if let Some(name) = &cfg.dev_autologin {
+        warn!(
+            "STAGING: VESPER_DEV_AUTOLOGIN is on. Every visitor without a session is signed in as {name}, with no password. Never use this on a real server."
+        );
+    }
     if !cfg.web_dir.join("index.html").is_file() {
         warn!(
             "{}/index.html not found: the web app will 404 (set VESPER_WEB_DIR to the built web/dist)",

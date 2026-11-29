@@ -61,6 +61,9 @@ pub struct Config {
     pub metrics_bind: Option<SocketAddr>,
     /// Who may add soundboard clips (`VESPER_SOUNDS_ADD`). Moderators and the owner rename and remove them.
     pub sounds_add: vesper_protocol::Role,
+    /// Staging only: a visitor with no session is signed in as this account (`VESPER_DEV_AUTOLOGIN`, a username).
+    /// Refused unless `VESPER_ENV=staging`, and logged as a warning at start. None is off.
+    pub dev_autologin: Option<String>,
 }
 
 impl Config {
@@ -190,6 +193,7 @@ impl Config {
                     ));
                 }
             },
+            dev_autologin: dev_autologin(&get)?,
         })
     }
 
@@ -202,6 +206,22 @@ impl Config {
             min_protocol: vesper_protocol::MIN_PROTOCOL,
         }
     }
+}
+
+/// `VESPER_DEV_AUTOLOGIN`, only with `VESPER_ENV=staging`: it signs every visitor in, so a server without that
+/// second variable refuses to start with it.
+fn dev_autologin(get: impl Fn(&str) -> Option<String>) -> Result<Option<String>, String> {
+    let Some(name) = get("VESPER_DEV_AUTOLOGIN").filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    if get("VESPER_ENV").as_deref() != Some("staging") {
+        return Err(
+            "VESPER_DEV_AUTOLOGIN signs every visitor in: it needs VESPER_ENV=staging".into(),
+        );
+    }
+    crate::auth::valid_username(&name)
+        .map(Some)
+        .ok_or_else(|| format!("VESPER_DEV_AUTOLOGIN={name}: not a username"))
 }
 
 fn valid_build(s: &str) -> bool {
@@ -469,6 +489,29 @@ mod tests {
             with("-1")
                 .unwrap_err()
                 .starts_with("VESPER_UDP_RECV_BUFFER_KB=-1: ")
+        );
+    }
+
+    #[test]
+    fn dev_autologin_needs_staging() {
+        assert_eq!(lookup(&[]).unwrap().dev_autologin, None);
+        assert_eq!(
+            lookup(&[("VESPER_DEV_AUTOLOGIN", "")])
+                .unwrap()
+                .dev_autologin,
+            None
+        );
+        let need = "VESPER_DEV_AUTOLOGIN signs every visitor in: it needs VESPER_ENV=staging";
+        for env in [None, Some(""), Some("production"), Some("Staging")] {
+            let mut vars = vec![("VESPER_DEV_AUTOLOGIN", "toby")];
+            vars.extend(env.map(|e| ("VESPER_ENV", e)));
+            assert_eq!(lookup(&vars).unwrap_err(), need, "{env:?}");
+        }
+        let on = |u: &str| lookup(&[("VESPER_DEV_AUTOLOGIN", u), ("VESPER_ENV", "staging")]);
+        assert_eq!(on("Toby").unwrap().dev_autologin.as_deref(), Some("toby"));
+        assert_eq!(
+            on("no one").unwrap_err(),
+            "VESPER_DEV_AUTOLOGIN=no one: not a username"
         );
     }
 

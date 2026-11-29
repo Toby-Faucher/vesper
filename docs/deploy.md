@@ -232,6 +232,21 @@ The server sets the security headers itself, on every response: a strict Content
 and why each part is there: [decision 0008](decisions/0008-csp.md). Uploads keep their own sandbox policy. `deploy/Caddyfile.example` sets
 only HSTS (the same value), so the headers do not depend on Caddy. Verified in headless Chromium by the e2e test; not verified through Caddy.
 
+## Staging
+
+A staging server tries a release candidate with test data, away from the live instance: its own stack folder, `data/`,
+`.env` and ports. Two things make it quick to try:
+
+- `VESPER_ENV=staging` and `VESPER_DEV_AUTOLOGIN=<username>` in its `.env` sign every visitor in as that account, with no
+  password ([env.md](env.md)). Anyone who reaches the server is that account, so keep it on a private network.
+- `scripts/seed-staging.py` fills an empty server through the REST API: the owner (the autologin name), four members,
+  two more rooms with chat, replies and reactions, five custom emoji, an open poll with votes and four soundboard clips.
+  Run it once, from any machine that reaches the server:
+  `docker compose exec -T vesper vesper-server create-owner | scripts/seed-staging.py http://<host>:<port> <VESPER_ORIGIN> <username>`.
+
+Verified: the seed and the autologin against a local debug server. To start over, stop the stack, empty `data/`, start it,
+and seed again.
+
 ## Not verified
 
 Last updated 2026-11-01. Written and checked for syntax and against the real files, but not executed (no Docker or browser on the dev machine):
