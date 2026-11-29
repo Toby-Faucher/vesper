@@ -249,6 +249,7 @@ fn encode(pcm: &[f32]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     /// A 16-bit PCM wav of `samples` at `rate` with `channels` interleaved.
     fn wav(samples: &[f32], rate: u32, channels: u16) -> Vec<u8> {
@@ -345,10 +346,10 @@ mod tests {
     #[test]
     fn a_long_clip_is_refused_and_decoding_stops_early() {
         let long = wav(&tone(6.0, 16_000, 0.1), 16_000, 1);
-        assert!(matches!(
+        assert_matches!(
             transcode(&long, 5_000),
             Err(Refused::TooLong(ms)) if (5_990..=6_010).contains(&ms)
-        ));
+        );
         // Far past the decode cap: refused at the cap, not decoded to the end.
         let huge = wav(&tone(60.0, 8_000, 0.1), 8_000, 1);
         assert_eq!(

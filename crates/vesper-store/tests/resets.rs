@@ -1,3 +1,4 @@
+use std::assert_matches;
 use tempfile::TempDir;
 use vesper_protocol::{ResetNotice, Role};
 use vesper_store::{NewAccount, NewSession, RESET_TTL_MS, Store, StoreError, now_ms};
@@ -388,5 +389,5 @@ async fn reset_for_unknown_account_is_not_found() {
     let r = s
         .create_reset(&"0".repeat(32), &[1; 32], now_ms() + 1, None)
         .await;
-    assert!(matches!(r, Err(StoreError::NotFound)), "{r:?}");
+    assert_matches!(r, Err(StoreError::NotFound), "{r:?}");
 }

@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::assert_matches;
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -45,7 +46,7 @@ fn samples(body: &str) -> HashMap<String, f64> {
     for line in body.lines() {
         if let Some(rest) = line.strip_prefix("# TYPE ") {
             let (name, kind) = rest.split_once(' ').unwrap();
-            assert!(matches!(kind, "counter" | "gauge"), "{line}");
+            assert_matches!(kind, "counter" | "gauge", "{line}");
             assert!(typed.insert(name.to_string()), "family typed twice: {line}");
             continue;
         }
@@ -187,12 +188,12 @@ async fn metrics_carry_the_key_series_on_their_own_port() {
     // Refused upgrades are counted by reason.
     let s = server.account("mel", Role::Member).await;
     let other = upgrade(server.addr, Some(&s.cookie), "http://evil.example").await;
-    assert!(
-        matches!(other, Err(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 403)
+    assert_matches!(
+        other, Err(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 403
     );
     let anon = upgrade(server.addr, None, ORIGIN).await;
-    assert!(
-        matches!(anon, Err(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 401)
+    assert_matches!(
+        anon, Err(tokio_tungstenite::tungstenite::Error::Http(r)) if r.status() == 401
     );
 
     // A signed-in socket in a call.

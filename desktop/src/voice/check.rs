@@ -76,6 +76,7 @@ fn run(
 
 #[cfg(test)]
 mod tests {
+    use std::assert_matches;
     use std::sync::Mutex;
 
     use super::*;
@@ -122,8 +123,8 @@ mod tests {
             move |ev| drop(tx.send(ev)),
         );
         let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(
-            matches!(ev, VoiceEvent::Level(db) if db > -7.0 && db < -5.0),
+        assert_matches!(
+            ev, VoiceEvent::Level(db) if db > -7.0 && db < -5.0,
             "{ev:?}"
         );
         // The player runs on its own thread: on a busy machine it can trail the first level, so wait for it.

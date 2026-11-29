@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::assert_matches;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -191,10 +192,7 @@ impl Conn {
             .await
             .expect("Hello in time")
             .expect("socket open");
-        assert!(
-            matches!(hello, ServerMsg::Hello { .. }),
-            "first message: {hello:?}"
-        );
+        assert_matches!(hello, ServerMsg::Hello { .. }, "first message: {hello:?}");
         Conn {
             client,
             out,
@@ -494,7 +492,7 @@ async fn second_tab_join_replaces_first_voice_session() {
     let bob = server.account("bob", Role::Member).await;
     let (mut a1, a_id, _) = Conn::joined(&server, &alice, room).await;
     let (mut b, _, _) = Conn::joined(&server, &bob, room).await;
-    assert!(matches!(a1.next().await, ServerMsg::PeerJoined { .. }));
+    assert_matches!(a1.next().await, ServerMsg::PeerJoined { .. });
 
     let (a2, a2_id, peers) = Conn::joined(&server, &alice, room).await;
     assert_eq!(a2_id, a_id);
@@ -513,9 +511,9 @@ async fn second_tab_join_replaces_first_voice_session() {
 
     a2.mute(true);
     let seen = b.until_state(&a_id).await;
-    assert!(
-        matches!(&seen[..], [ServerMsg::PeerLeft { user_id: l }, ServerMsg::PeerJoined { peer }]
-            if *l == a_id && peer.user_id == a_id),
+    assert_matches!(
+        &seen[..], [ServerMsg::PeerLeft { user_id: l }, ServerMsg::PeerJoined { peer }]
+            if *l == a_id && peer.user_id == a_id,
         "{seen:?}"
     );
     let carol = server.account("carol", Role::Member).await;
@@ -667,14 +665,12 @@ async fn restricted_room_presence_is_private() {
     // An unknown room id is refused the same way, word for word.
     c.join(999_999);
     let unknown = c.next().await;
-    assert!(
-        matches!(
-            &hidden,
-            ServerMsg::Error {
-                code: ErrorCode::Forbidden,
-                ..
-            }
-        ),
+    assert_matches!(
+        &hidden,
+        ServerMsg::Error {
+            code: ErrorCode::Forbidden,
+            ..
+        },
         "{hidden:?}"
     );
     assert_eq!(hidden, unknown);
@@ -923,11 +919,9 @@ async fn two_joins_race_for_the_twelfth_place() {
         voice.join(&x.user, &room, x_offer, 0, x_tx),
         voice.join(&y.user, &room, y_offer, 0, y_tx),
     );
-    assert!(
-        matches!(
-            (&rx, &ry),
-            (Ok(_), Err(ErrorCode::RoomFull)) | (Err(ErrorCode::RoomFull), Ok(_))
-        ),
+    assert_matches!(
+        (&rx, &ry),
+        (Ok(_), Err(ErrorCode::RoomFull)) | (Err(ErrorCode::RoomFull), Ok(_)),
         "{rx:?} {ry:?}"
     );
     assert_eq!(voice.peers(|_| true).len(), 12);
@@ -944,7 +938,7 @@ async fn losing_access_leaves_voice() {
     let mut o = Conn::open(&server, &owner).await;
     let (mut b, b_id, _) = Conn::joined(&server, &bob, secret).await;
     let (mut m, m_id, _) = Conn::joined(&server, &moder, secret).await;
-    assert!(matches!(b.next().await, ServerMsg::PeerJoined { .. }));
+    assert_matches!(b.next().await, ServerMsg::PeerJoined { .. });
 
     set_members(&server, &owner, secret, &[]).await;
     assert_eq!(
@@ -1011,7 +1005,7 @@ async fn force_mute_holds_until_lifted() {
     let bob = server.account("bob", Role::Member).await;
     let (mut a, a_id, _) = Conn::joined(&server, &alice, room).await;
     let (mut b, _, _) = Conn::joined(&server, &bob, room).await;
-    assert!(matches!(a.next().await, ServerMsg::PeerJoined { .. }));
+    assert_matches!(a.next().await, ServerMsg::PeerJoined { .. });
     let path = format!("/api/users/{a_id}/force-mute");
     let state = |muted, deafened, force_muted| ServerMsg::PeerState {
         user_id: a_id.clone(),
@@ -1086,7 +1080,7 @@ async fn timed_force_mute_lifts_on_its_own() {
     let bob = server.account("bob", Role::Member).await;
     let (mut a, a_id, _) = Conn::joined(&server, &alice, room).await;
     let (mut b, _, _) = Conn::joined(&server, &bob, room).await;
-    assert!(matches!(a.next().await, ServerMsg::PeerJoined { .. }));
+    assert_matches!(a.next().await, ServerMsg::PeerJoined { .. });
     let path = format!("/api/users/{a_id}/force-mute");
 
     for bad in [
@@ -1111,18 +1105,18 @@ async fn timed_force_mute_lifts_on_its_own() {
         other => panic!("expected a timed ForceMuted, got {other:?}"),
     };
     assert!((before + 2_000..before + 3_000).contains(&until), "{until}");
-    assert!(matches!(
+    assert_matches!(
         b.next().await,
         ServerMsg::PeerState {
             force_muted: true,
             ..
         }
-    ));
+    );
 
     // A rejoin gets the same end time.
     a.send(&ClientMsg::Leave);
-    assert!(matches!(a.next().await, ServerMsg::PeerLeft { .. }));
-    assert!(matches!(b.next().await, ServerMsg::PeerLeft { .. }));
+    assert_matches!(a.next().await, ServerMsg::PeerLeft { .. });
+    assert_matches!(b.next().await, ServerMsg::PeerLeft { .. });
     let (mut a, _, _) = Conn::joined(&server, &alice, room).await;
     assert_eq!(
         a.next().await,
@@ -1131,7 +1125,7 @@ async fn timed_force_mute_lifts_on_its_own() {
             until_ms: Some(until),
         }
     );
-    assert!(matches!(b.next().await, ServerMsg::PeerJoined { .. }));
+    assert_matches!(b.next().await, ServerMsg::PeerJoined { .. });
 
     // It lifts on its own; like a moderator's lift, it does not unmute.
     let lifted = tokio::time::timeout(Duration::from_secs(5), a.next())
@@ -1394,7 +1388,7 @@ async fn check_ends_on_leave_and_on_close() {
         c.send(&ClientMsg::Check {
             offer: c.client.offer().into(),
         });
-        assert!(matches!(c.next().await, ServerMsg::Joined { .. }));
+        assert_matches!(c.next().await, ServerMsg::Joined { .. });
         c
     };
     let mut c = check().await;
@@ -1421,7 +1415,7 @@ async fn check_does_not_touch_presence_or_own_call() {
     let bob = server.account("bob", Role::Member).await;
     let (mut a1, a_id, _) = Conn::joined(&server, &alice, room).await;
     let (b, b_id, _) = Conn::joined(&server, &bob, room).await;
-    assert!(matches!(a1.next().await, ServerMsg::PeerJoined { .. }));
+    assert_matches!(a1.next().await, ServerMsg::PeerJoined { .. });
     let mut a2 = Conn::open(&server, &alice).await;
     a2.send(&ClientMsg::Check {
         offer: a2.client.offer().into(),
@@ -1478,7 +1472,7 @@ async fn malformed_and_oversized_messages_do_not_crash() {
 
     // Still usable after all that.
     let (mut x, x_id, _) = x.join_as(room).await;
-    assert!(matches!(a.next().await, ServerMsg::PeerJoined { .. }));
+    assert_matches!(a.next().await, ServerMsg::PeerJoined { .. });
 
     x.send_raw("x".repeat(MAX_MSG_BYTES + 1));
     x.expect_closed().await;
@@ -1503,7 +1497,7 @@ async fn abrupt_close_removes_presence_after_the_grace() {
     let bob = server.account("bob", Role::Member).await;
     let (mut a, _, _) = Conn::joined(&server, &alice, room).await;
     let (b, b_id, _) = Conn::joined(&server, &bob, room).await;
-    assert!(matches!(a.next().await, ServerMsg::PeerJoined { .. }));
+    assert_matches!(a.next().await, ServerMsg::PeerJoined { .. });
 
     b.drop_abruptly();
     let got = tokio::time::timeout(Duration::from_secs(15), a.msgs.recv())
@@ -1815,7 +1809,7 @@ async fn full_queue_closes_only_that_socket() {
             ))
             .await;
         assert_eq!(status, StatusCode::OK);
-        assert!(matches!(fast.next().await, ServerMsg::RoomsChanged { .. }));
+        assert_matches!(fast.next().await, ServerMsg::RoomsChanged { .. });
         sent += 1;
     }
     assert!(
@@ -1845,7 +1839,7 @@ async fn full_queue_closes_only_that_socket() {
         ))
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(matches!(fast.next().await, ServerMsg::RoomsChanged { .. }));
+    assert_matches!(fast.next().await, ServerMsg::RoomsChanged { .. });
 }
 
 #[tokio::test]
@@ -1946,7 +1940,7 @@ async fn unanswered_pings_remove_presence() {
     let bob = server.account("bob", Role::Member).await;
     let (mut a, _, _) = Conn::joined(&server, &alice, room).await;
     let (mut b, b_id, _) = Conn::joined(&server, &bob, room).await;
-    assert!(matches!(a.next().await, ServerMsg::PeerJoined { .. }));
+    assert_matches!(a.next().await, ServerMsg::PeerJoined { .. });
     // Renegotiation done, so the SFU's answer timeout cannot be what removes bob.
     wait_until("tracks negotiated", || {
         a.client.remote_tracks() == 1 && b.client.remote_tracks() == 1
@@ -1995,7 +1989,7 @@ async fn rejoin_while_old_socket_closes_keeps_new_session() {
         let bob = server.account("bob", Role::Member).await;
         let (mut b, b_id, _) = Conn::joined(&server, &bob, room).await;
         let (a1, _, _) = Conn::joined(&server, &alice, room).await;
-        assert!(matches!(b.next().await, ServerMsg::PeerJoined { .. }));
+        assert_matches!(b.next().await, ServerMsg::PeerJoined { .. });
         let a2 = Conn::open(&server, &alice).await;
         a1.drop_abruptly();
         if i % 2 == 0 {
@@ -2153,14 +2147,12 @@ async fn archive_ends_voice_in_the_room() {
     let refused = b
         .until("Error", |m| matches!(m, ServerMsg::Error { .. }))
         .await;
-    assert!(
-        matches!(
-            refused,
-            ServerMsg::Error {
-                code: ErrorCode::Forbidden,
-                ..
-            }
-        ),
+    assert_matches!(
+        refused,
+        ServerMsg::Error {
+            code: ErrorCode::Forbidden,
+            ..
+        },
         "{refused:?}"
     );
 }
@@ -2508,13 +2500,13 @@ async fn share_over_the_room_total_is_lowered_then_refused() {
     let m = conns[2]
         .until("ShareCap", |m| matches!(m, ServerMsg::Error { .. }))
         .await;
-    assert!(matches!(
+    assert_matches!(
         m,
         ServerMsg::Error {
             code: ErrorCode::ShareCap,
             ..
         }
-    ));
+    );
 }
 
 #[tokio::test]
@@ -2833,7 +2825,7 @@ async fn a_dropped_socket_keeps_its_call_and_a_resume_takes_it_back() {
     let st = b
         .until("PeerState", |m| matches!(m, ServerMsg::PeerState { .. }))
         .await;
-    assert!(matches!(st, ServerMsg::PeerState { user_id, muted: true, .. } if user_id == a_id));
+    assert_matches!(st, ServerMsg::PeerState { user_id, muted: true, .. } if user_id == a_id);
     // Later SFU offers go to the new socket: carol's track reaches alice's old media session.
     let carol = server.account("carol", Role::Member).await;
     let (c, _, _) = Conn::joined(&server, &carol, room).await;
@@ -3001,14 +2993,12 @@ async fn restart_ice_brings_the_media_back_on_the_same_call() {
     let joined = a
         .until("Joined", |m| matches!(m, ServerMsg::Joined { .. }))
         .await;
-    assert!(
-        matches!(
-            joined,
-            ServerMsg::Joined {
-                ice_restart: true,
-                ..
-            }
-        ),
+    assert_matches!(
+        joined,
+        ServerMsg::Joined {
+            ice_restart: true,
+            ..
+        },
         "{joined:?}"
     );
     let (mut b, _, _) = Conn::joined(&server, &bob, room).await;

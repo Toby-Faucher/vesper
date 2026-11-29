@@ -218,6 +218,7 @@ impl Tray {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
     use vesper_protocol::{ApiErrorCode, AttachmentKind};
 
     fn att(id: &str) -> Attachment {
@@ -249,7 +250,7 @@ mod tests {
         assert!(t.busy(1) && !t.busy(2));
         // Cancel a running one: the next waiting one starts.
         let cmds = t.remove(2);
-        assert!(matches!(cmds[0], Cmd::CancelUpload(2)));
+        assert_matches!(cmds[0], Cmd::CancelUpload(2));
         assert_eq!(uploads(&cmds), [4]);
         t.progress(1, 0.5);
         assert_eq!(t.items[0].progress, 0.5);
@@ -269,10 +270,10 @@ mod tests {
         assert_eq!(t.done(1), [(1, "u1".to_string()), (4, "u4".to_string())]);
         t.sent(&[1, 4]);
         assert_eq!(t.items.iter().map(|i| i.key).collect::<Vec<_>>(), [3, 5]);
-        assert!(matches!(
+        assert_matches!(
             t.clear().as_slice(),
             [Cmd::CancelUpload(3), Cmd::CancelUpload(5)]
-        ));
+        );
     }
 
     #[test]

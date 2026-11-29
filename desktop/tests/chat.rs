@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::assert_matches;
 use std::time::{Duration, Instant};
 
 use common::{Client, two};
@@ -320,7 +321,7 @@ async fn a_cancelled_upload_leaves_the_tray_and_too_large_is_refused_before_send
     a.run(cmds);
     let key = a.model.tray.items[0].key;
     let cmds = a.model.remove_upload(key);
-    assert!(matches!(cmds.as_slice(), [Cmd::CancelUpload(k)] if *k == key));
+    assert_matches!(cmds.as_slice(), [Cmd::CancelUpload(k)] if *k == key);
     a.run(cmds);
     assert!(a.model.tray.items.is_empty());
 

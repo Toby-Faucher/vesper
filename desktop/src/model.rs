@@ -2322,6 +2322,7 @@ impl Model {
 mod tests {
     use super::*;
     use crate::state::tests::{hello, msg};
+    use std::assert_matches;
     use vesper_protocol::MessagePage;
 
     fn signed_in() -> Model {
@@ -2350,8 +2351,8 @@ mod tests {
         let cmds = m.apply(Event::Server(Box::new(hello())));
         assert!(m.online);
         assert_eq!(m.active, Some(1));
-        assert!(
-            matches!(cmds.as_slice(), [Cmd::LoadLatest(1), Cmd::SeedActivity(d)] if d == &[3, 4])
+        assert_matches!(
+            cmds.as_slice(), [Cmd::LoadLatest(1), Cmd::SeedActivity(d)] if d == &[3, 4]
         );
     }
 
@@ -2363,19 +2364,16 @@ mod tests {
             room: 1,
             page: page(&[10, 11, 12], true),
         });
-        assert!(matches!(
-            cmds.as_slice(),
-            [Cmd::MarkRead { room: 1, id: 12 }]
-        ));
+        assert_matches!(cmds.as_slice(), [Cmd::MarkRead { room: 1, id: 12 }]);
         assert!(m.apply(Event::Activity(vec![])).is_empty(), "sent once");
         m.set_focused(false);
         m.apply(Event::Server(Box::new(ServerMsg::MessageNew {
             message: msg(13, 1, "b", "x"),
         })));
-        assert!(matches!(
+        assert_matches!(
             m.set_focused(true).as_slice(),
             [Cmd::MarkRead { room: 1, id: 13 }]
-        ));
+        );
     }
 
     #[test]
@@ -2387,13 +2385,13 @@ mod tests {
             page: page(&[10, 11], true),
         });
         let cmds = m.scrolled(true, false);
-        assert!(matches!(
+        assert_matches!(
             cmds.as_slice(),
             [Cmd::LoadOlder {
                 room: 1,
                 before: 10
             }]
-        ));
+        );
         assert!(m.scrolled(true, false).is_empty(), "one at a time");
         m.apply(Event::Older {
             room: 1,
@@ -2411,14 +2409,14 @@ mod tests {
             room: 1,
             page: page(&[10], false),
         });
-        assert!(matches!(m.open_room(3).as_slice(), [Cmd::LoadLatest(3)]));
+        assert_matches!(m.open_room(3).as_slice(), [Cmd::LoadLatest(3)]);
         m.apply(Event::Offline {
             retry_in: std::time::Duration::from_secs(1),
         });
         assert!(!m.online);
         let cmds = m.apply(Event::Server(Box::new(hello())));
         assert_eq!(m.active, Some(3));
-        assert!(matches!(cmds.first(), Some(Cmd::LoadLatest(3))));
+        assert_matches!(cmds.first(), Some(Cmd::LoadLatest(3)));
         assert_eq!(m.chat.rooms.keys().collect::<Vec<_>>(), [&3]);
     }
 
@@ -2427,7 +2425,7 @@ mod tests {
         let mut m = signed_in();
         m.apply(Event::Server(Box::new(hello())));
         let cmds = m.apply(Event::SessionEnded);
-        assert!(matches!(cmds.as_slice(), [Cmd::Forget]));
+        assert_matches!(cmds.as_slice(), [Cmd::Forget]);
         assert_eq!(
             (m.screen, m.notice.as_str()),
             (Screen::SignIn, SESSION_ENDED)
@@ -2442,7 +2440,7 @@ mod tests {
             "late events are dropped"
         );
         let mut m = signed_in();
-        assert!(matches!(m.sign_out().as_slice(), [Cmd::Logout]));
+        assert_matches!(m.sign_out().as_slice(), [Cmd::Logout]);
         assert_eq!(m.screen, Screen::SignIn);
     }
 
@@ -2463,7 +2461,7 @@ mod tests {
         assert_eq!(m.invite, Some(code.clone()), "kept on the sign in screen");
         assert!(m.sign_up("https://v.example", "ann", "", "pw").is_empty());
         let cmds = m.sign_up("https://v.example", "ann", "Ann", "test-password-1");
-        assert!(matches!(&cmds[..], [Cmd::Signup { invite, .. }] if *invite == code));
+        assert_matches!(&cmds[..], [Cmd::Signup { invite, .. }] if *invite == code);
         assert!(
             m.sign_up("https://v.example", "ann", "Ann", "test-password-1")
                 .is_empty(),
@@ -2508,14 +2506,14 @@ mod tests {
     fn an_update_downloads_quietly_and_installs_only_on_the_click() {
         let now = Instant::now();
         let mut m = signed_in();
-        assert!(matches!(m.tick_update(now).as_slice(), [Cmd::CheckUpdate]));
+        assert_matches!(m.tick_update(now).as_slice(), [Cmd::CheckUpdate]);
         assert!(m.tick_update(now).is_empty(), "one at a time");
         let o = an_offer("99.0.0", true);
-        assert!(matches!(
+        assert_matches!(
             m.apply(Event::UpdateChecked(Ok(Some(o.clone()))))
                 .as_slice(),
             [Cmd::DownloadUpdate(_)]
-        ));
+        );
         assert_eq!(m.update, Update::Downloading(o.clone()));
         assert!(m.install_update().is_empty(), "nothing to install yet");
         let s = crate::update::Staged {
@@ -2528,10 +2526,7 @@ mod tests {
         assert_eq!(m.update, Update::Ready(s.clone()), "kept over a sign out");
         // The same version again: nothing new.
         assert!(m.apply(Event::UpdateChecked(Ok(Some(o)))).is_empty());
-        assert!(matches!(
-            m.install_update().as_slice(),
-            [Cmd::InstallUpdate(_)]
-        ));
+        assert_matches!(m.install_update().as_slice(), [Cmd::InstallUpdate(_)]);
         assert!(m.install_update().is_empty(), "once");
         assert!(
             m.apply(Event::UpdateChecked(Ok(Some(an_offer("100.0.0", true)))))
@@ -2541,10 +2536,7 @@ mod tests {
         assert_eq!(m.update, Update::Installing(s.clone()));
         m.apply(Event::UpdateFailed("The download is gone.".into()));
         assert_eq!(m.update, Update::Failed(s, "The download is gone.".into()));
-        assert!(matches!(
-            m.install_update().as_slice(),
-            [Cmd::InstallUpdate(_)]
-        ));
+        assert_matches!(m.install_update().as_slice(), [Cmd::InstallUpdate(_)]);
     }
 
     #[test]
@@ -2585,10 +2577,10 @@ mod tests {
         let mut m = Model::default();
         assert!(m.sign_in("", "ann", "pw").is_empty());
         assert!(!m.error.is_empty());
-        assert!(matches!(
+        assert_matches!(
             m.sign_in(" v.example ", "ann", "pw").as_slice(),
             [Cmd::Login { .. }]
-        ));
+        );
         assert!(m.sign_in("v.example", "ann", "pw").is_empty(), "busy");
         m.apply(Event::SignInFailed("Wrong username or password.".into()));
         assert!(!m.busy);
@@ -2612,8 +2604,8 @@ mod tests {
         server(&mut m, hello());
         assert!(m.set_mic_open(true).is_empty(), "no call: nothing to meter");
         let cmds = m.mic_test();
-        assert!(
-            matches!(cmds.as_slice(), [Cmd::MicTest(Some(Setup { gate_db: Some(g), .. }))] if *g == -50.0),
+        assert_matches!(
+            cmds.as_slice(), [Cmd::MicTest(Some(Setup { gate_db: Some(g), .. }))] if *g == -50.0,
             "{cmds:?}"
         );
         for _ in 0..30 {
@@ -2631,28 +2623,24 @@ mod tests {
             (-100.0, "No microphone was found.")
         );
 
-        assert!(matches!(m.mic_test().as_slice(), [Cmd::MicTest(Some(_))]));
+        assert_matches!(m.mic_test().as_slice(), [Cmd::MicTest(Some(_))]);
         let cmds = m.join_voice(1);
         assert!(!m.mic.testing, "the call takes the mic");
-        assert!(
-            matches!(cmds.last(), Some(Cmd::Voice(VoiceCmd::Meter(true)))),
+        assert_matches!(
+            cmds.last(),
+            Some(Cmd::Voice(VoiceCmd::Meter(true))),
             "{cmds:?}"
         );
-        assert!(matches!(
-            m.mic_test().as_slice(),
-            [Cmd::Voice(VoiceCmd::Hear(true))]
-        ));
+        assert_matches!(m.mic_test().as_slice(), [Cmd::Voice(VoiceCmd::Hear(true))]);
         voice(&mut m, VoiceEvent::Level(-20.0));
         assert_eq!(m.mic.db, -20.0);
         let cmds = m.set_mic_open(false);
-        assert!(
-            matches!(
-                cmds.as_slice(),
-                [
-                    Cmd::Voice(VoiceCmd::Hear(false)),
-                    Cmd::Voice(VoiceCmd::Meter(false))
-                ]
-            ),
+        assert_matches!(
+            cmds.as_slice(),
+            [
+                Cmd::Voice(VoiceCmd::Hear(false)),
+                Cmd::Voice(VoiceCmd::Meter(false))
+            ],
             "leaving Settings > Voice stops the test: {cmds:?}"
         );
         m.set_mic_open(true);
@@ -2665,7 +2653,7 @@ mod tests {
     fn in_call() -> Model {
         let mut m = signed_in();
         server(&mut m, hello());
-        assert!(matches!(
+        assert_matches!(
             m.join_voice(1).as_slice(),
             [Cmd::Voice(VoiceCmd::Start {
                 setup: Setup {
@@ -2674,10 +2662,10 @@ mod tests {
                 },
                 ..
             })]
-        ));
+        );
         let cmds = voice(&mut m, VoiceEvent::Offer("o".into()));
-        assert!(
-            matches!(cmds.as_slice(), [Cmd::Signal(ClientMsg::Join { room_id: 1, offer })] if offer == "o")
+        assert_matches!(
+            cmds.as_slice(), [Cmd::Signal(ClientMsg::Join { room_id: 1, offer })] if offer == "o"
         );
         let joined = ServerMsg::Joined {
             user_id: "a".into(),
@@ -2686,8 +2674,8 @@ mod tests {
             session: 0,
             ice_restart: false,
         };
-        assert!(
-            matches!(server(&mut m, joined).as_slice(), [Cmd::Voice(VoiceCmd::Answer(a))] if a == "ans")
+        assert_matches!(
+            server(&mut m, joined).as_slice(), [Cmd::Voice(VoiceCmd::Answer(a))] if a == "ans"
         );
         assert_eq!(m.call.phase, Phase::Joined);
         m
@@ -2815,9 +2803,9 @@ mod tests {
         assert!(!m.call.headphones, "echo cancellation is on");
         assert!(m.join_voice(1).is_empty(), "already in it");
         let cmds = server(&mut m, ServerMsg::Offer { sdp: "re".into() });
-        assert!(matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Offer(s))] if s == "re"));
+        assert_matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Offer(s))] if s == "re");
         let cmds = voice(&mut m, VoiceEvent::Answer("ra".into()));
-        assert!(matches!(cmds.as_slice(), [Cmd::Signal(ClientMsg::Answer { sdp })] if sdp == "ra"));
+        assert_matches!(cmds.as_slice(), [Cmd::Signal(ClientMsg::Answer { sdp })] if sdp == "ra");
         voice(&mut m, VoiceEvent::Connected);
         voice(
             &mut m,
@@ -2838,14 +2826,14 @@ mod tests {
         assert_eq!(m.call.phase, Phase::Joined);
         // Another room: leave this call, start the next.
         let cmds = m.join_voice(3);
-        assert!(matches!(
+        assert_matches!(
             cmds.as_slice(),
             [
                 Cmd::Signal(ClientMsg::Leave),
                 Cmd::Voice(VoiceCmd::Stop),
                 Cmd::Voice(VoiceCmd::Start { .. })
             ]
-        ));
+        );
         assert_eq!((m.call.room, m.call.phase), (Some(3), Phase::Starting));
     }
 
@@ -2853,7 +2841,7 @@ mod tests {
     fn mute_deafen_volume_and_leave() {
         let mut m = in_call();
         let cmds = m.toggle_mute();
-        assert!(matches!(
+        assert_matches!(
             cmds.as_slice(),
             [
                 Cmd::Voice(VoiceCmd::Muted(true)),
@@ -2863,9 +2851,9 @@ mod tests {
                     deafened: false
                 })
             ]
-        ));
+        );
         let cmds = m.toggle_deafen();
-        assert!(matches!(
+        assert_matches!(
             cmds.as_slice(),
             [
                 Cmd::Voice(VoiceCmd::Deafened(true)),
@@ -2875,16 +2863,16 @@ mod tests {
                     deafened: true
                 })
             ]
-        ));
+        );
         let cmds = m.set_volume("b", 900.0);
-        assert!(
-            matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Volume { percent, .. })] if *percent == 400.0)
+        assert_matches!(
+            cmds.as_slice(), [Cmd::Voice(VoiceCmd::Volume { percent, .. })] if *percent == 400.0
         );
         let cmds = m.leave_voice();
-        assert!(matches!(
+        assert_matches!(
             cmds.as_slice(),
             [Cmd::Signal(ClientMsg::Leave), Cmd::Voice(VoiceCmd::Stop)]
-        ));
+        );
         assert_eq!(m.call.phase, Phase::Idle);
         assert_eq!(m.volume("b"), 400.0, "volumes outlive the call");
         assert_eq!(
@@ -2893,8 +2881,8 @@ mod tests {
         );
         assert!(m.toggle_mute().is_empty());
         let cmds = m.join_voice(1);
-        assert!(
-            matches!(&cmds[..], [Cmd::Voice(VoiceCmd::Start { setup, .. })] if setup.volumes["b"] == 400.0)
+        assert_matches!(
+            &cmds[..], [Cmd::Voice(VoiceCmd::Start { setup, .. })] if setup.volumes["b"] == 400.0
         );
         assert!(
             !m.call.muted && !m.call.deafened,
@@ -2926,17 +2914,17 @@ mod tests {
 
         // Mute wins over the key, and the key does not unmute.
         m.set_ptt(true);
-        assert!(matches!(
+        assert_matches!(
             m.toggle_mute().as_slice(),
             [Cmd::Voice(VoiceCmd::Muted(true)), ..]
-        ));
+        );
         assert_eq!(muted(&m.set_ptt(false)), None);
         assert_eq!(muted(&m.set_ptt(true)), None);
         assert!(!m.live());
-        assert!(matches!(
+        assert_matches!(
             m.toggle_mute().as_slice(),
             [Cmd::Voice(VoiceCmd::Muted(false)), ..]
-        ));
+        );
         // A force mute closes it while the key is held.
         assert_eq!(
             muted(&server(
@@ -2965,13 +2953,13 @@ mod tests {
         m.set_settings(ptt);
         m.leave_voice();
         let cmds = m.join_voice(1);
-        assert!(matches!(
+        assert_matches!(
             cmds.as_slice(),
             [
                 Cmd::Voice(VoiceCmd::Start { .. }),
                 Cmd::Voice(VoiceCmd::Muted(true))
             ]
-        ));
+        );
         assert!(m.set_ptt(true).len() == 1 && m.live());
     }
 
@@ -3018,7 +3006,7 @@ mod tests {
         m.leave_voice();
         assert!(m.call.devices.is_empty() && m.call.echo_off.is_empty());
         let cmds = m.join_voice(1);
-        assert!(matches!(&cmds[..], [Cmd::Voice(VoiceCmd::Start { setup, .. })] if !setup.echo));
+        assert_matches!(&cmds[..], [Cmd::Voice(VoiceCmd::Start { setup, .. })] if !setup.echo);
         assert!(m.call.headphones);
         m.call.headphones = false;
         m.leave_voice();
@@ -3088,10 +3076,7 @@ mod tests {
                 until_ms: None,
             },
         );
-        assert!(matches!(
-            cmds.as_slice(),
-            [Cmd::Voice(VoiceCmd::Muted(true))]
-        ));
+        assert_matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Muted(true))]);
         assert!(m.toggle_mute().is_empty());
         server(
             &mut m,
@@ -3145,7 +3130,7 @@ mod tests {
                 user_id: "a".into(),
             },
         );
-        assert!(matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Stop)]));
+        assert_matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Stop)]);
         assert_eq!(m.call.error, CALL_ENDED);
 
         let mut m = in_call();
@@ -3160,10 +3145,10 @@ mod tests {
                 )],
             },
         );
-        assert!(matches!(
+        assert_matches!(
             cmds.as_slice(),
             [Cmd::Signal(ClientMsg::Leave), Cmd::Voice(VoiceCmd::Stop)]
-        ));
+        );
         assert_eq!(m.call.error, ROOM_GONE);
 
         let mut m = in_call();
@@ -3203,10 +3188,7 @@ mod tests {
         );
         m.call.ice_restart = true;
         let cmds = voice(&mut m, VoiceEvent::RestartIce);
-        assert!(matches!(
-            cmds.as_slice(),
-            [Cmd::Signal(ClientMsg::RestartIce)]
-        ));
+        assert_matches!(cmds.as_slice(), [Cmd::Signal(ClientMsg::RestartIce)]);
         m.call.session = 5;
         m.apply(Event::Offline {
             retry_in: std::time::Duration::from_secs(1),
@@ -3222,10 +3204,7 @@ mod tests {
     fn lost_media_joins_the_call_again() {
         let mut m = in_call();
         let cmds = voice(&mut m, VoiceEvent::Lost);
-        assert!(
-            matches!(cmds.first(), Some(Cmd::Voice(VoiceCmd::Stop))),
-            "{cmds:?}"
-        );
+        assert_matches!(cmds.first(), Some(Cmd::Voice(VoiceCmd::Stop)), "{cmds:?}");
         assert!(
             !cmds
                 .iter()
@@ -3241,7 +3220,7 @@ mod tests {
         let mut m = in_call();
         m.online = false;
         let cmds = voice(&mut m, VoiceEvent::Lost);
-        assert!(matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Stop)]));
+        assert_matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Stop)]);
         assert!(m.call.rejoin.is_some_and(|(r, _)| r == 1));
     }
 
@@ -3251,7 +3230,7 @@ mod tests {
         let cmds = m.apply(Event::Offline {
             retry_in: std::time::Duration::from_secs(1),
         });
-        assert!(matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Stop)]));
+        assert_matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Stop)]);
         assert!(m.call.rejoin.is_some_and(|(r, _)| r == 1));
         assert!(
             m.apply(Event::Offline {
@@ -3326,7 +3305,7 @@ mod tests {
         assert_eq!(m.call.phase, Phase::Joined);
         // Offers on the new socket reach the same engine.
         let cmds = server(&mut m, ServerMsg::Offer { sdp: "o2".into() });
-        assert!(matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Offer(s))] if s == "o2"));
+        assert_matches!(cmds.as_slice(), [Cmd::Voice(VoiceCmd::Offer(s))] if s == "o2");
     }
 
     #[test]
@@ -3370,8 +3349,8 @@ mod tests {
         let mut m = signed_in();
         m.apply(Event::Server(Box::new(hello())));
         assert!(m.send("  \n ").is_empty());
-        assert!(
-            matches!(m.send(" hi\n").as_slice(), [Cmd::Send { room: 1, body, .. }] if body == "hi")
+        assert_matches!(
+            m.send(" hi\n").as_slice(), [Cmd::Send { room: 1, body, .. }] if body == "hi"
         );
         m.apply(Event::SendFailed {
             room: 1,
@@ -3706,8 +3685,8 @@ mod tests {
 
         // A point goes to the server; one at a share shows for `MARKER_FOR`.
         let cmds = m.point_at("b", 0.5, 0.25);
-        assert!(
-            matches!(cmds.as_slice(), [Cmd::Signal(ClientMsg::Point { user_id, x, y })] if user_id == "b" && *x == 0.5 && *y == 0.25),
+        assert_matches!(
+            cmds.as_slice(), [Cmd::Signal(ClientMsg::Point { user_id, x, y })] if user_id == "b" && *x == 0.5 && *y == 0.25,
             "{cmds:?}"
         );
         let before = Instant::now();
@@ -3827,13 +3806,13 @@ mod tests {
         assert_ne!(m.edit_last().map(|e| e.0), Some(14));
 
         // A click votes; a click on mine takes it back; another option changes it.
-        assert!(matches!(
+        assert_matches!(
             m.vote(14, 0).as_slice(),
             [Cmd::Vote {
                 id: 14,
                 option: Some(0)
             }]
-        ));
+        );
         assert!(m.vote(14, 9).is_empty(), "no such option");
         assert!(m.vote(999, 0).is_empty(), "no such message");
         server(
@@ -3850,20 +3829,20 @@ mod tests {
             held.updated_at, 14,
             "updated_at stays, so a later copy still wins"
         );
-        assert!(matches!(
+        assert_matches!(
             m.vote(14, 0).as_slice(),
             [Cmd::Vote {
                 id: 14,
                 option: None
             }]
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             m.vote(14, 2).as_slice(),
             [Cmd::Vote {
                 id: 14,
                 option: Some(2)
             }]
-        ));
+        );
         // A poll in a room not loaded is left alone.
         server(
             &mut m,
@@ -3896,9 +3875,9 @@ mod tests {
         assert!(m.post_poll("q", &opts(&["a", &long])).is_empty());
         assert_eq!(m.new_poll.as_ref().unwrap().error, POLL_OPTION_LONG);
         let cmds = m.post_poll(" Which? ", &opts(&[" a ", "", "b"]));
-        assert!(
-            matches!(cmds.as_slice(), [Cmd::SendPoll { room: 1, poll }]
-                if poll.question == "Which?" && poll.options == ["a", "b"]),
+        assert_matches!(
+            cmds.as_slice(), [Cmd::SendPoll { room: 1, poll }]
+                if poll.question == "Which?" && poll.options == ["a", "b"],
             "{cmds:?}"
         );
         assert!(m.new_poll.as_ref().unwrap().busy);
@@ -3923,14 +3902,12 @@ mod tests {
         let mut m = chat();
         m.reply(10);
         let cmds = m.send("ok");
-        assert!(
-            matches!(
-                cmds.as_slice(),
-                [Cmd::Send {
-                    reply_to: Some(10),
-                    ..
-                }]
-            ),
+        assert_matches!(
+            cmds.as_slice(),
+            [Cmd::Send {
+                reply_to: Some(10),
+                ..
+            }],
             "{cmds:?}"
         );
         let mut sent = msg(14, 1, "a", "ok");
@@ -3948,8 +3925,8 @@ mod tests {
         // Up in an empty composer opens my newest message.
         assert_eq!(m.edit_last(), Some((14, "ok".into())));
         assert!(m.start_edit(10).is_none(), "not someone else's");
-        assert!(
-            matches!(m.save_edit(" fixed ").as_slice(), [Cmd::Edit { id: 14, body }] if body == "fixed")
+        assert_matches!(
+            m.save_edit(" fixed ").as_slice(), [Cmd::Edit { id: 14, body }] if body == "fixed"
         );
         m.apply(Event::ChangeFailed("A reaction failed.".into()));
         assert_eq!(
@@ -3976,36 +3953,34 @@ mod tests {
         // Delete asks first; a member cannot delete someone else's.
         assert!(m.delete(11, false).is_empty());
         assert_eq!(m.confirm_delete, Some(11));
-        assert!(matches!(m.delete(11, true).as_slice(), [Cmd::Delete(11)]));
+        assert_matches!(m.delete(11, true).as_slice(), [Cmd::Delete(11)]);
         assert!(m.delete(10, false).is_empty() && m.confirm_delete.is_none());
         m.state.me.as_mut().unwrap().user.role = Role::Moderator;
-        assert!(
-            matches!(m.delete(10, true).as_slice(), [Cmd::Delete(10)]),
+        assert_matches!(
+            m.delete(10, true).as_slice(),
+            [Cmd::Delete(10)],
             "a moderator can"
         );
 
         // My reaction comes off, a new one goes on.
-        assert!(matches!(
+        assert_matches!(
             m.react(11, EMOJIS[0]).as_slice(),
             [Cmd::React {
                 id: 11,
                 on: false,
                 ..
             }]
-        ));
-        assert!(matches!(
+        );
+        assert_matches!(
             m.react(11, EMOJIS[1]).as_slice(),
             [Cmd::React {
                 id: 11,
                 on: true,
                 ..
             }]
-        ));
-        assert!(matches!(
-            m.pin(10).as_slice(),
-            [Cmd::Pin { id: 10, on: true }]
-        ));
-        assert!(matches!(m.toggle_pins().as_slice(), [Cmd::LoadPins(1)]));
+        );
+        assert_matches!(m.pin(10).as_slice(), [Cmd::Pin { id: 10, on: true }]);
+        assert_matches!(m.toggle_pins().as_slice(), [Cmd::LoadPins(1)]);
         m.apply(Event::Pins {
             room: 1,
             pins: Ok(vec![]),
@@ -4013,8 +3988,9 @@ mod tests {
         let mut pinned = msg(10, 1, "b", "theirs");
         (pinned.pinned, pinned.updated_at) = (true, 50);
         let cmds = m.apply(Event::Changed(Box::new(pinned)));
-        assert!(
-            matches!(cmds.as_slice(), [Cmd::LoadPins(1)]),
+        assert_matches!(
+            cmds.as_slice(),
+            [Cmd::LoadPins(1)],
             "the open panel loads again: {cmds:?}"
         );
         assert!(m.jump_to(10) && m.jump == Some(10));
@@ -4028,14 +4004,14 @@ mod tests {
         let mut m = chat();
         m.state.me.as_mut().unwrap().upload_max = 1 << 20;
         let cmds = m.attach(vec![("/tmp/a.txt".into(), 3)]);
-        assert!(matches!(
+        assert_matches!(
             cmds.as_slice(),
             [Cmd::Upload {
                 key: 1,
                 room: 1,
                 ..
             }]
-        ));
+        );
         assert!(m.send("x").is_empty());
         assert_eq!(m.error, UPLOADS_BUSY);
         let att = vesper_protocol::Attachment {
@@ -4050,8 +4026,8 @@ mod tests {
             attachment: att,
         });
         let cmds = m.send("");
-        assert!(
-            matches!(cmds.as_slice(), [Cmd::Send { body, attachments, .. }] if body.is_empty() && attachments == &[(1, "u1".to_string())]),
+        assert_matches!(
+            cmds.as_slice(), [Cmd::Send { body, attachments, .. }] if body.is_empty() && attachments == &[(1, "u1".to_string())],
             "{cmds:?}"
         );
         m.apply(Event::Sent {
@@ -4117,7 +4093,7 @@ mod tests {
             max_ms: 5000,
             max_bytes: 1 << 19,
         })));
-        assert!(matches!(cmds.as_slice(), [Cmd::FetchClip(u)] if u == "/api/sounds/7/audio?v=abc"));
+        assert_matches!(cmds.as_slice(), [Cmd::FetchClip(u)] if u == "/api/sounds/7/audio?v=abc");
         m.apply(Event::ClipFile {
             url: "/api/sounds/7/audio?v=abc".into(),
             file: Ok(b"OggS".to_vec()),
@@ -4125,10 +4101,10 @@ mod tests {
         assert_eq!(m.sound_at(0), Some(7));
         assert_eq!(m.sound_at(1), None);
         let cmds = m.play_sound(7);
-        assert!(matches!(
+        assert_matches!(
             cmds.as_slice(),
             [Cmd::Signal(ClientMsg::PlaySound { sound_id: 7 })]
-        ));
+        );
         // The server's answer is the board's, not a call error.
         server(
             &mut m,
@@ -4313,11 +4289,11 @@ mod tests {
             key: 1,
             attachment: att,
         });
-        assert!(
-            matches!(m.send("one").as_slice(), [Cmd::Send { attachments, .. }] if attachments.len() == 1)
+        assert_matches!(
+            m.send("one").as_slice(), [Cmd::Send { attachments, .. }] if attachments.len() == 1
         );
-        assert!(
-            matches!(m.send("two").as_slice(), [Cmd::Send { attachments, .. }] if attachments.is_empty()),
+        assert_matches!(
+            m.send("two").as_slice(), [Cmd::Send { attachments, .. }] if attachments.is_empty(),
             "the files are in the first send"
         );
         assert!(m.send("").is_empty(), "no files left to send alone");
@@ -4327,8 +4303,8 @@ mod tests {
             error: "x".into(),
             keys: vec![1],
         });
-        assert!(
-            matches!(m.send("again").as_slice(), [Cmd::Send { attachments, .. }] if attachments.len() == 1),
+        assert_matches!(
+            m.send("again").as_slice(), [Cmd::Send { attachments, .. }] if attachments.len() == 1,
             "a failed send gives them back"
         );
     }

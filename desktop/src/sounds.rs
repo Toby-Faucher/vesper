@@ -233,6 +233,7 @@ impl Sounds {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::assert_matches;
 
     fn clip(id: i64, name: &str) -> Sound {
         Sound {
@@ -259,9 +260,9 @@ mod tests {
         let mut s = Sounds::default();
         assert!(s.changed(vec![clip(1, "x")]).is_empty(), "not loaded yet");
         let cmds = s.listed(list());
-        assert!(
-            matches!(cmds.as_slice(), [Cmd::FetchClip(a), Cmd::FetchClip(b)]
-            if a == "/api/sounds/1/audio?v=v1" && b == "/api/sounds/2/audio?v=v2")
+        assert_matches!(
+            cmds.as_slice(), [Cmd::FetchClip(a), Cmd::FetchClip(b)]
+            if a == "/api/sounds/1/audio?v=v1" && b == "/api/sounds/2/audio?v=v2"
         );
         let now = Instant::now();
         s.fetched(
@@ -271,7 +272,7 @@ mod tests {
         );
         // Clip 2 is in flight, clip 1 is here: a new list asks only for clip 3.
         let cmds = s.changed(vec![clip(1, "bruh"), clip(2, "x"), clip(3, "gg")]);
-        assert!(matches!(cmds.as_slice(), [Cmd::FetchClip(u)] if u.ends_with("/3/audio?v=v3")));
+        assert_matches!(cmds.as_slice(), [Cmd::FetchClip(u)] if u.ends_with("/3/audio?v=v3"));
         let cmds = s.changed(vec![clip(2, "x")]);
         assert!(cmds.is_empty());
         assert!(s.files.is_empty(), "clip 1's file went with it");
@@ -283,10 +284,10 @@ mod tests {
         s.listed(list());
         let now = Instant::now();
         let cmds = s.play(2, now);
-        assert!(matches!(
+        assert_matches!(
             cmds.as_slice(),
             [Cmd::Signal(ClientMsg::PlaySound { sound_id: 2 })]
-        ));
+        );
         assert!(
             s.to_play.is_empty(),
             "nothing plays before the server says so"
