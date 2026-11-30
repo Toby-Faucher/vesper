@@ -127,10 +127,15 @@ try {
   // Bob reacts with it: the pill shows the picture.
   await msg.hover();
   await msg.getByRole('button', { name: 'Add reaction' }).click();
+  // His own pick throws sparks from the pill once it shows (reaction-motion.ts); they are gone after the burst.
+  const sparked = b.waitForFunction(() => document.querySelectorAll('.pill .spark').length === 5, null, { polling: 'raf', timeout: 10_000 });
   await b.getByRole('button', { name: 'React :sambruh:' }).click();
   const pill = a.locator('article', { hasText: 'count me in' }).getByRole('button', { name: 'React :sambruh:, 1' });
   await pill.locator('img').waitFor();
-  console.log('reaction with a custom emoji: ok');
+  await sparked;
+  await b.waitForFunction(() => !document.querySelector('.spark'));
+  assert.equal(await a.locator('.spark').count(), 0, 'sparks on a page that did not react');
+  console.log('reaction with a custom emoji, sparks for the one who reacted: ok');
 
   // Alice (the owner) deletes it in Admin > Emoji. The message and the reaction keep the name as text.
   await a.goto(`${ORIGIN}/admin/emoji`);

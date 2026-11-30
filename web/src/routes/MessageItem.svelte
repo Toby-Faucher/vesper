@@ -37,6 +37,8 @@
   import PersonButton from '../lib/ui/c/PersonButton.svelte';
   import Popover from '../lib/ui/c/Popover.svelte';
   import { motion } from '../lib/ui/motion';
+  import { grow, sparks } from '../lib/ui/reaction-motion';
+  import Roll from '../lib/ui/c/Roll.svelte';
 
   let {
     m,
@@ -128,9 +130,16 @@
       void save();
     }
   }
+  // Your own reaction throws sparks: at once on a pill you tap, or on the pill your pick makes when it shows.
+  let sparkFor = $state<string | null>(null);
   function pick(e: string) {
     picker.open = false;
+    if (!has(e)) sparkFor = e;
     void toggle(e, !has(e));
+  }
+  function tap(el: HTMLElement, e: string, on: boolean) {
+    if (!on) sparks(el);
+    void toggle(e, !on);
   }
   const copy = (text: string) => copyText(text).then((ok) => ok || onsay(UI_MESSAGES.copyFailed));
 
@@ -219,8 +228,9 @@
             {@const t = emojiToken(r.emoji)}
             {@const ce = t ? findEmoji(t) : undefined}
             <button type="button" class="pill" class:on aria-pressed={on} aria-label="React {r.emoji}, {r.user_ids.length}"
-              title={names(r.user_ids)} onclick={() => toggle(r.emoji, !on)} in:motion={'bump'} out:motion={'bump'}>
-              {#if ce}<img class="cemo" src={emojiUrl(ce)} alt={r.emoji} draggable="false" />{:else if isEmoji(r.emoji)}<Emoji ch={r.emoji} class="cemo" />{:else}<span>{r.emoji}</span>{/if}{#key r.user_ids.length}<span class="inline-block tabular-nums" in:motion={'bump'}>{r.user_ids.length}</span>{/key}
+              title={names(r.user_ids)} onclick={(e) => tap(e.currentTarget, r.emoji, on)} in:motion={'bump'} out:motion={'bump'}
+              {@attach (el) => { if (on && sparkFor === r.emoji) { sparkFor = null; sparks(el); } }}>
+              {#if ce}<img class="cemo" src={emojiUrl(ce)} alt={r.emoji} draggable="false" />{:else if isEmoji(r.emoji)}<Emoji ch={r.emoji} class="cemo" />{:else}<span>{r.emoji}</span>{/if}<Roll text={String(r.user_ids.length)} />
             </button>
           {/each}
       </div>
@@ -251,7 +261,7 @@
 
 {#if picker.mounted}
   <Popover anchor={reactEl} open={picker.open} onclose={() => (picker.open = false)} label="Add reaction" width={PICKER_POPOVER_WIDTH}
-    onopen={(el) => el.querySelector<HTMLElement>('input')?.focus()}>
+    onopen={(el) => { grow(el); el.querySelector<HTMLElement>('input')?.focus(); }}>
     <EmojiPicker verb="React" pressed={has} onpick={pick} />
   </Popover>
 {/if}
@@ -380,6 +390,9 @@
   .tb:focus-visible { outline-offset: -2px; }
   .tb:global([aria-expanded='true']) { background: var(--bg-selected); color: var(--fg); }
   .cemo, .pill :global(.cemo) { width: 16px; height: 16px; object-fit: contain; }
+  /* reaction-motion.ts: the dots thrown from a pill, from its middle. */
+  .pill { position: relative; }
+  .pill :global(.spark) { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; }
   @media (prefers-reduced-motion: reduce) {
     .msg, .tools, .gtime, .quiet { transition: none; }
   }
