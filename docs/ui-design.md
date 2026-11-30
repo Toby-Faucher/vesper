@@ -154,6 +154,13 @@ the steps change at once.
 
 Enter eases out (`--ease-out`, `--ease-pop` for `bump`); exit runs the pose backwards in 120 ms, easing in.
 
+**The room switch** (`room-switch.ts`, in the chat chunk): opening another room crossfades the header (and the
+composer) in place over `--dur-2`, then the messages on screen rise 10 px and fade in one after another, newest first,
+24 ms apart, each over `--dur-2` x 1.1, starting at `--dur-2` x 0.3. At most nine rows move; the rest, and rows off
+screen, are there at once. It replaces the `swap` preset there. Each room opens where it always has (the New row, else
+the bottom). In a call the switch is instant, so the call screen stays cheap; under reduced motion the pane fades in over
+100 ms. The desktop does the same with the rows its list draws.
+
 **People in the voice list** (`member`, a Svelte transition in `PresenceList.svelte`): a person who joins opens their row
 first (its height, the first half of `--dur-3`), then the row slides 8 px in from the left as it fades in, and the avatar
 pops from scale 0.4 with `--ease-pop` over `--dur-2`. A person who leaves greys out (opacity 0.4 and grayscale), then the
@@ -214,13 +221,6 @@ When you add your reaction, by a tap on its pill or a pick in the picker, five 4
 and fade (`--dur-3` plus `--dur-2`). Only your own reaction sparks; someone else's only bumps. Reduced motion: no grow move
 and no sparks; the lift is instant and the count fades. The desktop does the same with a 6 px rise for the grow (no element scale), a 30 px emoji for the lift,
 and the count's existing bump.
-
-**The room switch** (`room-switch.ts`, in the chat chunk): opening another room crossfades the header (and the
-composer) in place over `--dur-2`, then the messages on screen rise 10 px and fade in one after another, newest first,
-24 ms apart, each over `--dur-2` x 1.1, starting at `--dur-2` x 0.3. At most nine rows move; the rest, and rows off
-screen, are there at once. It replaces the `swap` preset there. Each room opens where it always has (the New row, else
-the bottom). In a call the switch is instant, so the call screen stays cheap; under reduced motion the pane fades in over
-100 ms. The desktop does the same with the rows its list draws.
 
 Also: the fold chevron of a room's people turns over `--dur-2` (one icon rotated, not two swapped), and the reply bar
 comes in with `swap`. An unpinned row leaves with `row`. The call timer counts from when the bar appeared on this
