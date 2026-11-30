@@ -51,10 +51,14 @@ pub const RECONNECTING_AFTER: Duration = Duration::from_secs(4);
 /// A share stops being watched this long after its view went away, like the web's `WATCH_GRACE_MS`, so a quick
 /// look at another room costs no keyframe wait.
 pub const WATCH_GRACE: Duration = Duration::from_secs(10);
-/// Typing is sent at most this often (the web's `TYPING_EVERY_MS`; the server takes one per 3 s).
-pub const TYPING_EVERY: Duration = Duration::from_secs(3);
-/// "X is typing" shows this long after the last typing event (the web's `TYPING_MS`).
+/// Typing is sent once per keystroke, at most this often (the web's `TYPING_EVERY_MS`; the server takes a burst of 4,
+/// then 4 a second).
+pub const TYPING_EVERY: Duration = Duration::from_millis(250);
+/// "X is typing" shows this long after a typing event (the web's `TYPING_MS`): a first one, or one from a client that
+/// sends every 3 s (before 3.0).
 pub const TYPING_FOR: Duration = Duration::from_secs(5);
+/// While events come within a second of each other, the line ends this long after the last (`TYPING_QUIET_MS`).
+pub const TYPING_QUIET: Duration = Duration::from_millis(1500);
 /// The upload limit until the first `Me` says it, as the web.
 const UPLOAD_MAX: i64 = 25 << 20;
 pub const UPLOADS_BUSY: &str = "Wait for the files to finish uploading.";
@@ -408,6 +412,8 @@ pub struct Model {
     pub picking: Option<i64>,
     /// Room id, then user id, then when the "is typing" line ends.
     pub typing: HashMap<i64, HashMap<String, Instant>>,
+    /// Room id, then user id, then when their last typing event came: the typing dots hop on each.
+    pub typing_at: HashMap<i64, HashMap<String, Instant>>,
     last_typing: Option<Instant>,
     pub tray: Tray,
     /// The pins panel: its room, and the pins once loaded.
@@ -571,6 +577,7 @@ impl Default for Model {
             confirm_delete: None,
             picking: None,
             typing: HashMap::new(),
+            typing_at: HashMap::new(),
             last_typing: None,
             tray: Tray::default(),
             pins: None,
@@ -874,7 +881,12 @@ impl Model {
         match &m {
             ServerMsg::EmojiChanged { emoji } => self.emoji = emoji.clone(),
             ServerMsg::Typing { room_id, user_id } => {
-                let until = Instant::now() + TYPING_FOR;
+                let now = Instant::now();
+                let at = self.typing_at.entry(*room_id).or_default();
+                let fast = at
+                    .insert(user_id.clone(), now)
+                    .is_some_and(|last| now.duration_since(last) < Duration::from_secs(1));
+                let until = now + if fast { TYPING_QUIET } else { TYPING_FOR };
                 self.typing
                     .entry(*room_id)
                     .or_default()
@@ -2025,6 +2037,17 @@ impl Model {
 
     /// The names of the others typing in `room` at `now`, sorted.
     pub fn typers(&self, room: i64, now: Instant) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .typer_ids(room, now)
+            .iter()
+            .map(|id| self.state.name_of(id))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// The user ids of the others typing in `room` at `now`, by name.
+    pub fn typer_ids(&self, room: i64, now: Instant) -> Vec<String> {
         let me = self.state.my_id();
         let mut v: Vec<String> = self
             .typing
@@ -2032,10 +2055,21 @@ impl Model {
             .into_iter()
             .flatten()
             .filter(|(id, until)| **until > now && *id != me)
-            .map(|(id, _)| self.state.name_of(id))
+            .map(|(id, _)| id.clone())
             .collect();
-        v.sort();
+        v.sort_by_key(|id| self.state.name_of(id));
         v
+    }
+
+    /// When the last typing event of someone else came in `room`: the typing dots hop from then.
+    pub fn typing_beat(&self, room: i64) -> Option<Instant> {
+        let me = self.state.my_id();
+        self.typing_at
+            .get(&room)?
+            .iter()
+            .filter(|(id, _)| *id != me)
+            .map(|(_, at)| *at)
+            .max()
     }
 
     /// When the soonest "is typing" line still shown ends, for the view's timer.
@@ -3827,13 +3861,13 @@ mod tests {
     }
 
     #[test]
-    fn typing_goes_out_at_most_every_3_s_and_shows_for_5_s() {
+    fn typing_goes_out_at_most_every_250_ms_and_shows_for_5_s() {
         let mut m = chat();
         let t0 = Instant::now();
         assert!(m.typed("  ", t0).is_empty(), "blank text is not typing");
         let typing = |c: &[Cmd]| matches!(c, [Cmd::Signal(ClientMsg::Typing { room_id: 1 })]);
         assert!(typing(&m.typed("h", t0)));
-        assert!(m.typed("hi", t0 + Duration::from_millis(2999)).is_empty());
+        assert!(m.typed("hi", t0 + Duration::from_millis(249)).is_empty());
         assert!(typing(&m.typed("hi!", t0 + TYPING_EVERY)));
         m.online = false;
         assert!(
@@ -3873,6 +3907,25 @@ mod tests {
             },
         );
         assert!(m.typers(1, now).is_empty(), "a message ends it");
+    }
+
+    #[test]
+    fn a_fast_typist_s_line_ends_soon_after_the_last_event_and_each_event_is_a_beat() {
+        let mut m = chat();
+        let typing = || ServerMsg::Typing {
+            room_id: 1,
+            user_id: "b".into(),
+        };
+        server(&mut m, typing());
+        let first = m.typing_beat(1).unwrap();
+        server(&mut m, typing());
+        let now = Instant::now();
+        assert!(m.typing_beat(1).unwrap() >= first, "a new beat");
+        assert_eq!(m.typer_ids(1, now), ["b"]);
+        assert!(
+            m.typers(1, now + TYPING_QUIET + Duration::from_millis(10))
+                .is_empty()
+        );
     }
 
     fn a_poll(voters: [&[&str]; 3]) -> vesper_protocol::Poll {
