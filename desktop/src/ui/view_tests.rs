@@ -631,6 +631,73 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
 }
 
 /// A sharer in room 1's call: `{ "user_id": id, "name": name, ... "share": ... }`.
+/// A narrow window squeezes the call bar: the noise filter line and the room's name go instead of showing a cut "…"
+/// (Toby's "three dots at the bottom getting cut off"), Call details turns into an icon so the buttons stay in, and the timer keeps
+/// its place clear of the mic. Wide, all show. (debug_bounds keep an element once drawn, so the narrow case comes first.)
+#[gpui::test]
+fn a_narrow_call_bar_drops_its_cut_lines(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    cx.simulate_resize(gpui::size(gpui::px(840.), gpui::px(600.)));
+    signed_in(&view, cx);
+    click(cx, "join-voice");
+    let call = |ev| Event::Voice { call: 1, ev };
+    apply(&view, cx, call(VoiceEvent::Offer("offer".into())));
+    let joined = ServerMsg::Joined {
+        user_id: "a".into(),
+        answer: "answer".into(),
+        peers: vec![],
+        session: 0,
+        ice_restart: false,
+    };
+    apply(&view, cx, Event::Server(Box::new(joined)));
+    apply(&view, cx, call(VoiceEvent::Connected));
+    let why = "DeepFilterNet is not available (404), so the noise gate runs for this call.";
+    apply(&view, cx, call(VoiceEvent::Filter(why.into())));
+    drain(&mut rx);
+    settle(cx);
+    let filter = cx.debug_bounds("call-filter").expect("the filter's place");
+    assert!(
+        filter.size.width < gpui::px(56.),
+        "squeezed at 840 px: {filter:?}"
+    );
+    assert!(
+        cx.debug_bounds("call-filter-text").is_none(),
+        "no cut line in a squeezed place"
+    );
+    assert!(
+        cx.debug_bounds("call-details").is_none() && cx.debug_bounds("call-details-icon").is_some(),
+        "Call details is an icon in a narrow bar"
+    );
+    let small = cx.debug_bounds("call-small").unwrap();
+    let bar = cx.debug_bounds("call-bar").unwrap();
+    assert!(
+        small.right() <= bar.right(),
+        "the size button stays in: {small:?} {bar:?}"
+    );
+    let time = cx.debug_bounds("call-timer").unwrap();
+    let mic = cx.debug_bounds("call-mute").unwrap();
+    assert!(
+        time.right() <= mic.left(),
+        "the timer is clear of the mic: {time:?} {mic:?}"
+    );
+
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+    settle(cx);
+    settle(cx);
+    assert!(
+        cx.debug_bounds("call-filter-text").is_some(),
+        "wide, the filter line shows"
+    );
+    assert!(
+        cx.debug_bounds("call-room-text").is_some(),
+        "and the room's name"
+    );
+    assert!(
+        cx.debug_bounds("call-details").is_some(),
+        "and Call details"
+    );
+}
+
 fn sharer(id: &str, name: &str) -> vesper_protocol::Peer {
     serde_json::from_value(
         json!({ "user_id": id, "name": name, "room_id": 1, "muted": false,
@@ -1759,6 +1826,77 @@ fn a_minimised_window_stops_watching(cx: &mut TestAppContext) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     assert_off_due(&view, cx);
+}
+
+/// A share tile's controls show while the pointer is on the tile or on the controls themselves, and go once it
+/// leaves both. They occlude the tile (a click on a button never points), so the tile alone counted as left the moment
+/// the pointer reached them, and they faded out under it.
+#[gpui::test]
+fn share_controls_stay_while_the_pointer_is_on_them(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    watching_bob(&view, cx, &mut rx);
+    apply(
+        &view,
+        cx,
+        Event::Voice {
+            call: 1,
+            ev: VoiceEvent::Frame(frame()),
+        },
+    );
+    let shown = |view: &Entity<Vesper>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.share.controls_shown("b-Big"))
+    };
+    let mv = |cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.run_until_parked();
+    };
+    let tile = cx.debug_bounds("share-tile-b").expect("the tile");
+    let controls = cx.debug_bounds("share-controls-b").expect("the controls");
+    let zoom = cx.debug_bounds("share-zoom-b").expect("a button");
+    assert!(inside(controls, tile));
+    assert!(!shown(&view, cx));
+
+    mv(cx, tile.center());
+    assert!(shown(&view, cx), "on the picture");
+    mv(
+        cx,
+        controls.origin + gpui::point(gpui::px(1.), gpui::px(1.)),
+    );
+    assert!(shown(&view, cx), "on the controls' edge");
+    mv(cx, zoom.center());
+    assert!(shown(&view, cx), "on a button");
+    // Still there once a fade would have run out.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(shown(&view, cx), "still on a button");
+    // Back on the picture, then off the tile.
+    mv(cx, tile.center());
+    assert!(shown(&view, cx));
+    mv(
+        cx,
+        gpui::point(
+            tile.origin.x + tile.size.width / 2.,
+            tile.origin.y - gpui::px(4.),
+        ),
+    );
+    assert!(!shown(&view, cx), "off the tile");
+    // Straight from outside onto the controls.
+    mv(cx, zoom.center());
+    assert!(shown(&view, cx));
+    // A click on Zoom zooms, and does not point (the controls still take the click).
+    drain(&mut rx);
+    cx.simulate_click(zoom.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(v.share.zoom.contains_key("b"));
+        assert!(v.model.call.markers.is_empty());
+    });
+    assert!(
+        !drain(&mut rx)
+            .iter()
+            .any(|c| matches!(c, Cmd::Signal(ClientMsg::Point { .. })))
+    );
 }
 
 /// Each room keeps its own draft, like the web: text typed in one never goes to another.
