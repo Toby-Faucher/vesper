@@ -100,7 +100,7 @@ Last updated 2026-11-26. Nothing here was run in a headed browser or a real depl
   (a laptop waking up) counts as closed until it reconnects.
 
 - **"Your current password is not right." relies on the server's message.** A wrong current password is a 403 with the generic `forbidden` code; the client tells it apart from other 403s by the message text "wrong password". A server wording change would show the plain forbidden text instead.
-- **Image boxes change shape when the image loads.** `Attachment` has no width or height, so the timeline keeps a 360 x 280 box and resizes it on load; the reader's place is kept, but rows under an image in view can move.
+- **Some image boxes still change shape when the image loads.** An image whose header the server cannot read has no size, so the timeline keeps a 360 x 280 box and resizes it on load; the reader's place is kept, but rows under an image in view can move. The desktop app does not turn a JPEG by its EXIF orientation, so a photo taken on its side shows sideways there and its box changes when it loads (the web turns it, as the server's size does).
 - **The keyboard, focus and motion checks run in headless Chromium only.** Safari does not focus a clicked button (the image viewer focuses it itself); other focus returns are not checked there.
 
 - **A very slow first visit can still fall back.** The denoiser files (about 10 MB, see Denoiser) start downloading when the page loads, and the worker waits 20 s after Join. A link that cannot fetch them in that time gets browser suppression for that call.

@@ -23,12 +23,13 @@ use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 use tower_http::services::ServeFile;
 use vesper_protocol::{ApiErrorCode, Attachment, AttachmentKind, DiskUse, Role, UploadDone};
-use vesper_store::{StoreError, UploadRow, now_ms, random_hex};
+use vesper_store::{StoreError, UploadRow, drawn_size, now_ms, random_hex};
 
 use crate::api_accounts::limit;
 use crate::api_admin::{bad, path, require};
 use crate::api_rooms::visible_room;
 use crate::auth::is_hidden_format;
+use crate::image_size;
 use crate::limits::Kind;
 use crate::{ApiError, AppState, Authed};
 
@@ -368,12 +369,48 @@ pub async fn retype_octet(st: &AppState) -> Result<usize, StoreError> {
     Ok(n)
 }
 
-/// Runs `retype_octet` once, in the background so start is not held up.
+/// The drawn size of the image file at `p`, from its first `image_size::HEAD` bytes. None when the
+/// file cannot be read or its header says nothing usable.
+pub async fn measure(p: &FsPath) -> Option<(u32, u32)> {
+    use tokio::io::AsyncReadExt;
+    let mut head = Vec::new();
+    let f = tokio::fs::File::open(p).await.ok()?;
+    f.take(image_size::HEAD).read_to_end(&mut head).await.ok()?;
+    image_size::image_size(&head)
+}
+
+/// Measures the image uploads kept before sizes were stored (v3.0), once each: an unreadable header
+/// is stored as 0 and 0, so it is not read again. A missing file is skipped. Returns how many it measured.
+pub async fn measure_old(st: &AppState) -> Result<usize, StoreError> {
+    let mut n = 0;
+    for id in st.store.unmeasured_images().await? {
+        let Some(p) = upload_path(&st.cfg.data_dir, &id) else {
+            continue;
+        };
+        if !tokio::fs::try_exists(&p).await.unwrap_or(false) {
+            continue;
+        }
+        let (w, h) = measure(&p).await.unwrap_or((0, 0));
+        st.store
+            .set_upload_size(&id, i64::from(w), i64::from(h))
+            .await?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Runs `retype_octet`, then `measure_old` (so a retyped image is measured too), once, in the
+/// background so start is not held up.
 pub fn spawn_retype(st: AppState) {
     tokio::spawn(async move {
         match retype_octet(&st).await {
             Ok(n) => tracing::info!("gave {n} old uploads an image or media type"),
             Err(e) => tracing::error!("upload retype: {e}"),
+        }
+        match measure_old(&st).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("measured {n} old image uploads"),
+            Err(e) => tracing::error!("upload measure: {e}"),
         }
     });
 }
@@ -426,6 +463,12 @@ async fn upload(
     drop(file);
 
     let mime = sniff(&head);
+    let (width, height) = match mime.filter(|m| m.starts_with("image/")) {
+        Some(_) => measure(&tmp).await.map_or((Some(0), Some(0)), |(w, h)| {
+            (Some(i64::from(w)), Some(i64::from(h)))
+        }),
+        None => (None, None),
+    };
     let row = UploadRow {
         id,
         room_id: room.id,
@@ -435,6 +478,8 @@ async fn upload(
         mime: mime.unwrap_or(OCTET).into(),
         size: size as i64,
         created_at: now_ms(),
+        width,
+        height,
     };
     let dest = upload_path(&st.cfg.data_dir, &row.id).expect("random_hex(16) is 32 lowercase hex");
     {
@@ -449,8 +494,11 @@ async fn upload(
         st.store.insert_upload(&row).await?;
         cleanup.keep();
     }
+    let (width, height) = drawn_size(row.width, row.height);
     let attachment = Attachment {
         kind: AttachmentKind::of(&row.mime),
+        width,
+        height,
         id: row.id,
         name: row.name,
         mime: row.mime,

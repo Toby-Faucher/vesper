@@ -11,6 +11,7 @@ mod chat;
 mod chrome;
 #[cfg(debug_assertions)]
 mod dev;
+mod face;
 mod find;
 pub mod icons;
 mod md;

@@ -10,6 +10,8 @@
 //! - [`Slide`]: a sliding selector (`slides`): the picked option's fill glides from the one picked before.
 //! - [`roll`]: number flip (`Roll.svelte`): each changed digit rolls out and the new one in.
 //! - [`reveal_radius`]: the theme switch's circle (`reveal`).
+//! - 3.0 motion B: [`sun`], [`breathe`] and [`sunrise`] (the call connecting), [`shake`] (talking while muted) and
+//!   [`blink`] (the empty states' face, two frames).
 //!
 //! The tokens and reduced motion live in `theme::Motion`. Anything moving asks for the next frame itself
 //! (`window.request_animation_frame()`), so an idle window draws nothing.
@@ -179,6 +181,18 @@ pub fn follow(
     cx: &mut App,
 ) -> f32 {
     let ease = tokens(cx).motion.ease_out;
+    follow_eased(id, target, dur, ease, window, cx)
+}
+
+/// [`follow`] with its own easing: a switch's knob lands with `--ease-pop`.
+pub fn follow_eased(
+    id: impl Into<ElementId>,
+    target: f32,
+    dur: Duration,
+    ease: [f32; 4],
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
     let state = window.use_keyed_state(id, cx, |_, _| Tween::new(target));
     let now = Instant::now();
     state.update(cx, |t, _| t.go(target, now, dur, ease));
@@ -592,6 +606,99 @@ pub fn roll(
     }))
 }
 
+/// The call connecting, on the main pane's foot (`sunrise.ts` on the web). While you join, or a dropped call comes
+/// back, the band breathes; when the call is up the sun rises once and fades into the static band. Then nothing moves
+/// while the call runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sun {
+    Breathe,
+    Rise,
+}
+
+/// The next phase from the last one: `sun()` of `sunrise.ts`. A rise is held while joined until it is over (the caller
+/// clears it then); leaving, or a join that fails, just stops.
+pub fn sun(prev: Option<Sun>, connecting: bool, joined: bool) -> Option<Sun> {
+    if connecting {
+        Some(Sun::Breathe)
+    } else if prev.is_some() && joined {
+        Some(Sun::Rise)
+    } else {
+        None
+    }
+}
+
+/// The breathing band's strength `since` it began (`@keyframes breathe`): 0.45 up to 1 over `--dur-breathe`, then back
+/// down, ease-in-out each way. Under reduced motion a still band at 0.6 (the web's `.sun` opacity).
+pub fn breathe(m: &Motion, since: Duration) -> f32 {
+    if m.reduced {
+        return 0.6;
+    }
+    let x = since.as_secs_f32() / m.dur_breathe.as_secs_f32().max(1e-3);
+    let up = x % 2. < 1.;
+    let e = cubic_bezier(0.42, 0., 0.58, 1.)(if up { x.fract() } else { 1. - x.fract() });
+    0.45 + 0.55 * e
+}
+
+/// The sun rising (`@keyframes sunrise`, `--dur-sunrise`, ease-out per step): its opacity and how far below its rest it
+/// is, as a fraction of its height. Up from 30 % lower and from half to full in the first half, then it fades out in
+/// place. None once over, and always under reduced motion.
+pub fn sunrise(m: &Motion, start: Instant, now: Instant) -> Option<(f32, f32)> {
+    if m.reduced {
+        return None;
+    }
+    let x = fraction(start, now, m.dur_sunrise);
+    if x >= 1. {
+        return None;
+    }
+    let e = ease(m.ease_out);
+    Some(if x < 0.5 {
+        let k = e(x / 0.5);
+        (0.5 + 0.5 * k, 0.3 * (1. - k))
+    } else {
+        (1. - e((x - 0.5) / 0.5), 0.)
+    })
+}
+
+/// The mic's one shake on talking while muted (`@keyframes shake`, `--dur-shake`, ease-out per step): its x offset.
+/// None once over, and always under reduced motion.
+pub fn shake(m: &Motion, start: Instant, now: Instant) -> Option<f32> {
+    const STEPS: [(f32, f32); 6] = [
+        (0., 0.),
+        (0.2, -3.),
+        (0.4, 3.),
+        (0.6, -2.),
+        (0.8, 1.),
+        (1., 0.),
+    ];
+    if m.reduced {
+        return None;
+    }
+    let x = fraction(start, now, m.dur_shake);
+    if x >= 1. {
+        return None;
+    }
+    let i = STEPS.iter().rposition(|s| s.0 <= x).unwrap_or(0).min(4);
+    let ((x0, a), (x1, b)) = (STEPS[i], STEPS[i + 1]);
+    Some(a + (b - a) * ease(m.ease_out)((x - x0) / (x1 - x0)))
+}
+
+/// The face's blink as two frames (`@keyframes blink`, every 5 s, shut at 95 %): shut from 4.68 s to 4.84 s of each
+/// 5 s. Whether the eyes are shut `since` the face came, and how long until that changes.
+pub fn blink(since: Duration) -> (bool, Duration) {
+    const EVERY: u64 = 5000;
+    const SHUT: u64 = 4680;
+    const OPEN: u64 = 4840;
+    let ms = since.as_millis() as u64 % EVERY;
+    let (shut, next) = if ms < SHUT {
+        (false, SHUT - ms)
+    } else if ms < OPEN {
+        (true, OPEN - ms)
+    } else {
+        (false, EVERY - ms + SHUT)
+    };
+    (shut, Duration::from_millis(next.max(1)))
+}
+
 /// The theme switch's circle (`reveal` in motion.ts): its radius `x` of the way through `--dur-reveal`, eased out,
 /// reaching the window corner farthest from `at`.
 pub fn reveal_radius(m: &Motion, at: Point<Pixels>, window: Bounds<Pixels>, x: f32) -> Pixels {
@@ -809,6 +916,43 @@ mod tests {
             (dot(&m, ms(1200 + 300 + 360), 2) - 1.).abs() < 1e-4,
             "it repeats"
         );
+    }
+
+    #[test]
+    fn motion_b_poses() {
+        let mut m = Motion::default();
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        // sunrise.ts: breathe while connecting, rise once on connect, stop on a leave or a failed join.
+        assert_eq!(sun(None, true, false), Some(Sun::Breathe));
+        assert_eq!(sun(Some(Sun::Breathe), false, true), Some(Sun::Rise));
+        assert_eq!(sun(Some(Sun::Rise), false, true), Some(Sun::Rise));
+        assert_eq!(sun(Some(Sun::Breathe), false, false), None);
+        assert_eq!(sun(None, false, true), None, "already in the call: no rise");
+        // Breathe: 0.45 to 1 over 1.2 s and back.
+        assert!((breathe(&m, ms(0)) - 0.45).abs() < 1e-4);
+        assert!((breathe(&m, ms(1200)) - 1.).abs() < 1e-3);
+        assert!((breathe(&m, ms(2400)) - 0.45).abs() < 1e-3);
+        assert!(breathe(&m, ms(1800)) > 0.45 && breathe(&m, ms(1800)) < 1.);
+        // Rise: up in the first half, then it fades.
+        let (o, d) = sunrise(&m, t0, t0).unwrap();
+        assert!((o - 0.5).abs() < 1e-4 && (d - 0.3).abs() < 1e-4);
+        let (o, d) = sunrise(&m, t0, t0 + ms(600)).unwrap();
+        assert!((o - 1.).abs() < 1e-3 && d.abs() < 1e-3, "{o} {d}");
+        assert!(sunrise(&m, t0, t0 + ms(900)).unwrap().0 < 1.);
+        assert!(sunrise(&m, t0, t0 + ms(1200)).is_none());
+        // Shake: left 3, right 3, left 2, right 1, home, in 320 ms.
+        assert!((shake(&m, t0, t0 + ms(64)).unwrap() + 3.).abs() < 1e-3);
+        assert!((shake(&m, t0, t0 + ms(128)).unwrap() - 3.).abs() < 1e-3);
+        assert!(shake(&m, t0, t0 + ms(320)).is_none());
+        // Blink: two frames, shut 160 ms near the end of every 5 s.
+        assert_eq!(blink(ms(0)), (false, ms(4680)));
+        assert_eq!(blink(ms(4700)), (true, ms(140)));
+        assert_eq!(blink(ms(4900)), (false, ms(4780)));
+        assert!(blink(ms(5000 + 4700)).0);
+        m.reduced = true;
+        assert_eq!(breathe(&m, ms(300)), 0.6, "a still band");
+        assert!(sunrise(&m, t0, t0).is_none() && shake(&m, t0, t0).is_none());
     }
 
     #[test]
