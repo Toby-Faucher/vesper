@@ -3,10 +3,14 @@
 //!
 //! The delay target is the 99th percentile of how late packets came over the last 5 s, plus 10 ms, kept between
 //! 20 and 200 ms. It rises at once and falls by at most 5 ms a second. The buffer moves towards it only where nobody
-//! hears it: it skips a packet or waits a packet's length while the last packet decoded was silence. A missing packet
-//! is lost once it is due and something newer came; before that, or with nothing newer held, it is waited for
-//! (concealed without moving on), as a late packet is more likely than a lost one. That is where a spike is absorbed,
-//! and how the delay grows while someone talks.
+//! hears it: it skips a packet or waits a packet's length only in a pause, after 200 ms of silence played ([`Quiet`]).
+//! A missing packet is lost once it is due and something newer came; before that, or with nothing newer held, it is
+//! waited for (concealed without moving on), as a late packet is more likely than a lost one. That is where a spike is
+//! absorbed, and how the delay grows while someone talks.
+//!
+//! A sender that stops sending (Opus DTX in a pause, which the web app turns on, a mute, push to talk) leaves a gap
+//! longer than any loss: the buffer starts again on the first packet after it, at the target, as at the start of a
+//! call. Waiting out the gap would leave it that far behind, and it would skip the next words to catch up.
 //!
 //! Each packet's length comes from its Opus TOC byte, so 2.5 to 120 ms packets all play whole.
 //! `VESPER_JITTER=fixed` brings back the 2.x buffer (`fixed.rs`) for one release.
@@ -31,8 +35,12 @@ pub const MAX_SAMPLES: usize = 5760;
 pub const MIN_TARGET_MS: i64 = 20;
 pub const MAX_TARGET_MS: i64 = 200;
 pub const START_TARGET_MS: i64 = 40;
-/// Concealment in a row past this is silence instead, while the buffer still waits.
+/// Concealment in a row past this is silence instead, while the buffer still waits. A hole this long or longer
+/// before the next packet held is a gap in the stream (the sender stopped), not a loss.
 const MAX_CONCEAL_MS: i64 = 100;
+/// Silence played for this long (200 ms of 48 kHz samples) is a pause, where the delay may change unheard. A soft
+/// sound inside a word is shorter.
+pub const QUIET_HOLD: usize = 9600;
 /// A missing packet with nothing newer held is waited for until it is this late; then the voice counts as stopped
 /// (a mute, a long outage) and the buffer fills again.
 const MAX_WAIT_MS: i64 = 400;
@@ -162,8 +170,10 @@ pub struct Stats {
     pub late: u64,
     /// Packets dropped unplayed: too much held, or too old when playing starts again.
     pub dropped: u64,
-    /// Packets skipped in silence to cut the delay.
+    /// Packets skipped in silence to cut the delay (the engine plays one that turns out to have sound).
     pub skipped: u64,
+    /// Gaps in the stream (the sender stopped) started again after.
+    pub gaps: u64,
 }
 
 #[derive(Debug)]
@@ -286,8 +296,8 @@ impl Adaptive {
         };
     }
 
-    /// The next packet's worth of audio at `at`. `quiet`: the last packet played was silence, so the delay may change
-    /// unheard. The caller asks again until it has a tick's worth or gets `Silent`.
+    /// The next packet's worth of audio at `at`. `quiet`: what played lately was a pause ([`Quiet::pause`]), so the
+    /// delay may change unheard. The caller asks again until it has a tick's worth or gets `Silent`.
     pub fn pop(&mut self, at: Instant, quiet: bool) -> Pop {
         let now = self.ticks(at);
         self.retarget(now);
@@ -306,7 +316,14 @@ impl Adaptive {
         let target = self.target.round() as i64;
         let off = delay(n) - target;
         let Some(p) = self.packets.remove(&n) else {
-            let newer = self.packets.range(n..).next().is_some();
+            let first = self.packets.range(n..).next().map(|(&f, _)| f);
+            if first.is_some_and(|f| f - n >= (MAX_CONCEAL_MS * MS) as u64) {
+                // A gap in the stream: the sender stopped. Start again on what came after it, at the target.
+                (self.next, self.concealed) = (None, 0);
+                self.stats.gaps += 1;
+                return self.pop(at, quiet);
+            }
+            let newer = first.is_some();
             if !newer && delay(n) >= MAX_WAIT_MS * MS {
                 (self.next, self.concealed) = (None, 0);
                 return Pop::Silent;
@@ -337,6 +354,44 @@ impl Adaptive {
             return Pop::Skip(p);
         }
         Pop::Frame(p)
+    }
+}
+
+/// Whether what a voice played lately is a pause: [`QUIET_HOLD`] of decoded audio in a row under the speaking threshold.
+/// Concealment does not count either way: it fades out whatever was said.
+#[derive(Debug, Clone, Copy)]
+pub struct Quiet {
+    /// Quiet samples in a row; 0 after a packet with sound.
+    samples: usize,
+}
+
+impl Default for Quiet {
+    /// Nothing played yet counts as a pause.
+    fn default() -> Quiet {
+        Quiet {
+            samples: QUIET_HOLD,
+        }
+    }
+}
+
+impl Quiet {
+    /// A packet of `n` samples decoded: under the speaking threshold, or not.
+    pub fn heard(&mut self, n: usize, quiet: bool) {
+        self.samples = if quiet {
+            self.samples.saturating_add(n)
+        } else {
+            0
+        };
+    }
+
+    /// In a pause: the buffer may skip or wait.
+    pub fn pause(&self) -> bool {
+        self.samples >= QUIET_HOLD
+    }
+
+    /// The last packet decoded had sound. A skipped one that has is played after all.
+    pub fn sound(&self) -> bool {
+        self.samples == 0
     }
 }
 
@@ -667,6 +722,28 @@ mod tests {
         assert!(
             (925 - last * 20 - 160).abs() <= 20,
             "about 160 ms behind: {got:?}"
+        );
+    }
+
+    #[test]
+    fn a_pause_in_the_stream_starts_again_at_the_target() {
+        // A DTX sender (the web app): it talks, sends one packet in its pause, then talks again from packet 50.
+        let mut n = Net::new(Adaptive::default());
+        n.feed(&stream(0..10, |_| Some(0)));
+        n.feed(&[(600, 30)]);
+        n.feed(&stream(50..70, |_| Some(0)));
+        // Quiet all along: the buffer may skip whenever it likes, so a backlog would show as skips.
+        let got = n.run((45, 1505), true);
+        let played: Vec<u8> = got.iter().flatten().copied().filter(|&i| i < 254).collect();
+        let want: Vec<u8> = (0..10).chain([30]).chain(50..70).collect();
+        assert_eq!(played, want, "every packet played: {got:?}");
+        assert_eq!(n.j.stats.skipped, 0, "nothing to catch up on: {got:?}");
+        assert_eq!(n.j.stats.gaps, 2);
+        // Packet 50 came at 1000 ms. It plays after the target, not after the pause it was waited through.
+        let at = got.iter().position(|g| *g == Some(50)).unwrap() * 20 + 45;
+        assert!(
+            (1000 + MIN_TARGET_MS as usize..=1000 + START_TARGET_MS as usize + 20).contains(&at),
+            "played at {at} ms: {got:?}"
         );
     }
 
