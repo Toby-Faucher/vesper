@@ -12,9 +12,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ORIGIN, browser, inVoice, openRoom, signup, sleep, startServer, track } from './lib.mjs';
-import { LONG_ROOM, SCHEME, VIEWPORT, api, backdate, cast, gif, home, photosRoom, plans, pngDisc, rest, shotBrowser } from './shotlib.mjs';
+import { LONG_ROOM, SCALE, SCHEME, VIEWPORT, api, backdate, cast, gif, home, photosRoom, plans, pngDisc, rest, shotBrowser } from './shotlib.mjs';
 
-const out = fileURLToPath(new URL(SCHEME ? `parity/${SCHEME}/` : 'parity/', import.meta.url)); // SHOTS_SCHEME=light: the light scheme, in parity/light/
+// SHOTS_SCHEME=light: the light scheme, in parity/light/; SHOTS_SIZE and SHOTS_SCALE (shotlib.mjs): in parity/<w>x<h>@<scale>/.
+const size = VIEWPORT.width === 1440 && VIEWPORT.height === 900 && SCALE === 1 ? '' : `${VIEWPORT.width}x${VIEWPORT.height}@${SCALE}/`;
+const out = fileURLToPath(new URL(`parity/${SCHEME ? `${SCHEME}/` : ''}${size}`, import.meta.url));
 const app = process.env.VESPER_DESKTOP_BIN || fileURLToPath(new URL('../../desktop/target/debug/vesper-desktop', import.meta.url));
 const TOLERANCE = 24;
 const PASSWORD = 'test-password-1'; // what signup() in lib.mjs gives every account
@@ -346,7 +348,7 @@ const SCENES = {
       await box.press('Enter');
       const row = page.locator('article', { hasText: 'on my way' }).last();
       await row.waitFor();
-      await page.mouse.move(1439, 899);
+      await page.mouse.move(VIEWPORT.width - 1, VIEWPORT.height - 1);
       for (const t of FRAMES) {
         await row.evaluate((el, t) => el.getAnimations().forEach((a) => { a.pause(); a.currentTime = t; }), t);
         await page.screenshot({ path: `${out}motion-send-web-${t}ms.png` });
@@ -468,7 +470,7 @@ const SCENES = {
       const card = page.getByRole('dialog', { name: 'alice' });
       await card.getByRole('slider', { name: 'Volume for alice' }).fill('140');
       await card.getByText('Can distort').waitFor();
-      await page.mouse.move(1439, 899);
+      await page.mouse.move(VIEWPORT.width - 1, VIEWPORT.height - 1);
       await sleep(300);
       return page;
     },
@@ -493,7 +495,7 @@ const SCENES = {
       await inVoice(page, 'carol').getByRole('button').click();
       const card = page.getByRole('dialog', { name: 'carol' });
       await card.getByRole('button', { name: 'Remove from voice' }).waitFor();
-      await page.mouse.move(1439, 899);
+      await page.mouse.move(VIEWPORT.width - 1, VIEWPORT.height - 1);
       await sleep(300);
       return page;
     },
@@ -574,7 +576,7 @@ const SCENES = {
       await page.getByRole('heading', { level: 1 }).waitFor();
       await sleep(1500);
       await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Appearance' }).click();
-      await page.mouse.move(1439, 899);
+      await page.mouse.move(VIEWPORT.width - 1, VIEWPORT.height - 1);
       for (const t of FRAMES) {
         await pauseAt(page, t);
         await page.screenshot({ path: `${out}motion-slide-web-${t}ms.png` });
@@ -597,7 +599,7 @@ const SCENES = {
       await box.fill(OFFLINE_DRAFT);
       await stopServer(async () => {
         await page.getByText(/You are offline. Your text is kept here/).waitFor({ timeout: 10000 });
-        await page.mouse.move(1439, 899);
+        await page.mouse.move(VIEWPORT.width - 1, VIEWPORT.height - 1);
         await sleep(300);
         await page.screenshot({ path: `${out}composer-offline-web.png` });
       });
@@ -637,7 +639,7 @@ const SCENES = {
       await ringAlice(ctx);
       const prompt = page.getByRole('alertdialog');
       await prompt.waitFor();
-      await page.mouse.move(1439, 899);
+      await page.mouse.move(VIEWPORT.width - 1, VIEWPORT.height - 1);
       for (const t of RING_FRAMES) {
         await page.evaluate((t) => document.getAnimations().forEach((a) => { a.pause(); a.currentTime = t; }), t);
         await page.screenshot({ path: `${out}motion-ring-web-${t}ms.png` });
@@ -904,13 +906,13 @@ async function compare(webPng, deskPng, name) {
   return r.pct;
 }
 
-// A headless sway at 1440x900, scale 1, on its own wayland socket (sway names it; an exec writes it down). Killed with the
+// A headless sway at the scenes' size and scale (1440x900, scale 1 by default), on its own wayland socket (sway names it; an exec writes it down). Killed with the
 // run, by its process group (track() in lib.mjs), never by name: other sways on the machine are not ours.
 async function startSway(dir) {
   const runtime = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`; // short: wayland socket paths are limited
   const sock = join(dir, 'socket');
   await writeFile(join(dir, 'sway.conf'), [
-    `output HEADLESS-1 resolution ${VIEWPORT.width}x${VIEWPORT.height} scale 1`,
+    `output HEADLESS-1 resolution ${VIEWPORT.width * SCALE}x${VIEWPORT.height * SCALE} scale ${SCALE}`,
     'default_border none',
     'default_floating_border none',
     `exec sh -c 'printf %s "$WAYLAND_DISPLAY" > ${sock}'`,
@@ -1022,7 +1024,7 @@ try {
     const s = SCENES[name];
     const page = await s.web(ctx);
     if (page) {
-      if (s.focus) { await page.mouse.move(1439, 899); await sleep(300); } else await rest(page);
+      if (s.focus) { await page.mouse.move(VIEWPORT.width - 1, VIEWPORT.height - 1); await sleep(300); } else await rest(page);
       await page.screenshot({ path: `${out}${name}-web.png` });
     }
     const state = typeof s.desktop === 'function' ? await s.desktop(ctx) : s.desktop;
