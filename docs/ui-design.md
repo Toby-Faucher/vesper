@@ -143,7 +143,7 @@ is the instant change it has under reduced motion).
 | `rise` | 6 px up, 220 ms (under the timeline's 8 px bottom margin, so it keeps following) | the call bar, a new message, the timeline pills |
 | `swap` | 4 px up, 160 ms | a settings or admin section, the connection bar, the reply bar |
 | `row` | 8 px from the left, 160 ms | an unpinned row leaving |
-| `bump` | scale 0.6 with a small overshoot, 160 ms | a reaction coming, going or changing its count; a sidebar unread count |
+| `bump` | scale 0.6 with a small overshoot, 160 ms | a reaction coming or going; a sidebar unread count |
 
 **The welcome steps** (3.0, `Welcome.svelte`): the four steps sit side by side and slide one width per step
 (`--dur-step`, 320 ms, ease-out); only the shown one takes focus or clicks (the others are `inert`). The avatar and name on
@@ -206,6 +206,14 @@ the light scheme the active row keeps its text colour and underlines them in amb
 marker). The active row is a marker under the list: its fill and a 2 px amber bar at the left. It slides to the next row
 on an arrow key or the pointer (the selection pill's `--dur-3` and `--ease-glide`, a CSS transition) and jumps when the list changes (typing, opening).
 Reduced motion: it jumps. The desktop switcher has the same marks, bar and slide.
+
+**The reaction pop** (`reaction-motion.ts`, in the chat chunk): the reaction picker grows out of the React button (6 px
+up and from scale 0.92, `--dur-2` with `--ease-pop`) instead of the plain `pop`. The emoji under the pointer in any emoji
+picker lifts (2 px up, scale 1.15, a CSS transition with `--ease-pop`). A pill's count rolls like the other counts (`Roll`).
+When you add your reaction, by a tap on its pill or a pick in the picker, five 4 px accent dots fly out over the pill's top
+and fade (`--dur-3` plus `--dur-2`). Only your own reaction sparks; someone else's only bumps. Reduced motion: no grow move
+and no sparks; the lift is instant and the count fades. The desktop does the same with a 6 px rise for the grow (no element scale), a 30 px emoji for the lift,
+and the count's existing bump.
 
 **The room switch** (`room-switch.ts`, in the chat chunk): opening another room crossfades the header (and the
 composer) in place over `--dur-2`, then the messages on screen rise 10 px and fade in one after another, newest first,
