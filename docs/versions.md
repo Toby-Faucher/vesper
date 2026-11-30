@@ -71,6 +71,12 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
   - The desktop release script takes a candidate version (`x.y.z-rc.N`). The app never offers a candidate as an update (`desktop/src/update.rs` reads only `x.y.z`), and a GitHub prerelease is never `releases/latest`. The web "What's new" popup also reads only `x.y.z`, so a candidate shows none.
   - Not verified: any of this in a real browser or call before staging, the desktop app on Windows outside CI, and the benchmark (it runs for 3.0.0).
 
+- **v3.0.0-rc.2** (the second release candidate, a GitHub prerelease like rc.1): the fixes from trying rc.1, motion on web and desktop, an adaptive jitter buffer and a faster share decoder on desktop, image sizes known before they load, and deafen that also mutes. For the staging server, not the live instance. Upgrade notes from rc.1:
+  - **Migration 0019** (image width and height on uploads), additive. Uploads from before it are measured once at the next start. To go back to rc.1, use the backup the server takes before it migrates (see "Rolling back").
+  - **Two new desktop variables**, both fallbacks to the 2.x behaviour: `VESPER_JITTER=fixed` and `VESPER_VP8_DECODER=rust`, in [env.md](env.md). No server variable changes.
+  - What is in it: rc.1 feedback (the soundboard fits its popover and staging seeds real CC0 clips, custom emoji drawn as pictures in the web and desktop composers, the glow only in a call, a gradient on Join voice, one full emoji picker for reactions on web and desktop; #284 to #289); motion, which stays still under reduced motion (#290 to #298, #301, #303 to #307); a desktop jitter buffer that follows the network ([ADR 0020](decisions/0020-adaptive-jitter-buffer.md), #302); a watched share decoded with libvpx on desktop ([ADR 0019](decisions/0019-libvpx-decodes-shares.md), #279); each image's size stored at upload, so its box is right before it loads (#299); unread rooms loaded ahead while the app is idle (#300); and deafen also mutes the mic, and undeafen gives back the mic as it was (#308).
+  - Not verified: any of this in a real browser or call before staging, and the desktop app on Windows outside CI. No benchmark (it runs for 3.0.0).
+
 ## How a release is cut
 
 1. Work lands on `main` by pull request. CI must be green. Nothing is merged to `main` without a pull request.
