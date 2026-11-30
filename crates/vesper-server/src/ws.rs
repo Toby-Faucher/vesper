@@ -839,7 +839,7 @@ async fn join(
 }
 
 /// `typing` to everyone else who can see the room. Never stored and never answered: over the
-/// limit (1 per 3 s per room), an unknown or hidden room, or a store error (logged) drops it.
+/// limit (4 at once, then 4 a second, per room), an unknown or hidden room, or a store error (logged) drops it.
 async fn typing(st: &WsState, user_id: &str, room_id: i64, tx: &Outbox) {
     // Fresh user and room, so a role or member list change counts (like `join`).
     let user = match st.app.store.user(user_id).await {

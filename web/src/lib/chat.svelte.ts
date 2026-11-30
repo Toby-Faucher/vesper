@@ -15,9 +15,18 @@ export type ChatState = {
   rooms: Record<number, RoomLog>;
   /** Room id, then user id, then when the "is typing" line ends (ms). */
   typing: Record<number, Record<string, number>>;
+  /** Room id, then user id, then when their last typing event came (ms): the typing dots hop on each (Composer.svelte). */
+  typingAt?: Record<number, Record<string, number>>;
 };
 
+/**
+ * How long the typing line stays after a typing event. Clients send one per keystroke, at most every TYPING_EVERY_MS;
+ * while events come that fast the line ends TYPING_QUIET_MS after the last one. A first event, or one from a client
+ * that sends every 3 s (before 3.0), keeps it TYPING_MS, so it does not blink between them.
+ */
 export const TYPING_MS = 5000;
+export const TYPING_QUIET_MS = 1500;
+export const TYPING_EVERY_MS = 250;
 /** Bytes per upload: the server's `Me.upload_max`, set by each hello (session.svelte.ts). 25 MiB until the first. */
 export const uploadCap = { max: 25 * 1024 * 1024 };
 const PAGE = 50;
@@ -73,8 +82,16 @@ export function applyChatMsg(s: ChatState, m: ServerMsg): ChatState {
       const old = s.rooms[m.room_id]?.messages.find((x) => x.id === m.message_id);
       return old ? applyChatMsg(s, { type: 'message_updated', message: { ...old, poll: m.poll } }) : s;
     }
-    case 'typing':
-      return { ...s, typing: { ...s.typing, [m.room_id]: { ...s.typing[m.room_id], [m.user_id]: Date.now() + TYPING_MS } } };
+    case 'typing': {
+      const now = Date.now();
+      const last = s.typingAt?.[m.room_id]?.[m.user_id] ?? -Infinity;
+      const until = now + (now - last < 1000 ? TYPING_QUIET_MS : TYPING_MS);
+      return {
+        ...s,
+        typing: { ...s.typing, [m.room_id]: { ...s.typing[m.room_id], [m.user_id]: until } },
+        typingAt: { ...s.typingAt, [m.room_id]: { ...s.typingAt?.[m.room_id], [m.user_id]: now } },
+      };
+    }
     default:
       return s; // `read` is unread state, kept in state.ts
   }

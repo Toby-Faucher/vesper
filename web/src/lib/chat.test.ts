@@ -82,6 +82,25 @@ describe('applyChatMsg', () => {
     s = applyChatMsg(s, { type: 'message_new', message: msg(2, { author_id: 'b' }) });
     expect(typers(s, 1)).toEqual([]);
   });
+
+  it('a_fast_typist_s_line_ends_1500ms_after_the_last_event_and_each_event_is_a_beat', () => {
+    vi.useFakeTimers();
+    let s = applyChatMsg(loaded([1]), { type: 'typing', room_id: 1, user_id: 'b' });
+    const first = s.typingAt?.[1]?.b;
+    vi.advanceTimersByTime(250);
+    s = applyChatMsg(s, { type: 'typing', room_id: 1, user_id: 'b' });
+    expect(s.typingAt?.[1]?.b).toBe(first! + 250); // the dots hop on this
+    vi.advanceTimersByTime(1499);
+    expect(typers(s, 1)).toEqual(['b']);
+    vi.advanceTimersByTime(1);
+    expect(typers(s, 1)).toEqual([]);
+    // A client that sends every 3 s (before 3.0) keeps the 5 s line, so it does not blink.
+    s = applyChatMsg(s, { type: 'typing', room_id: 1, user_id: 'b' });
+    vi.advanceTimersByTime(3000);
+    s = applyChatMsg(s, { type: 'typing', room_id: 1, user_id: 'b' });
+    vi.advanceTimersByTime(4900);
+    expect(typers(s, 1)).toEqual(['b']);
+  });
 });
 
 describe('mergeLatest (refetch after a reconnect)', () => {
