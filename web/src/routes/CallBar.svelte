@@ -161,9 +161,10 @@
     {:else}
     <div class="flex h-16 min-w-0 items-center gap-1 pr-3 pl-4">
       <!-- A fixed width, so the bar does not move when the quality text changes. -->
-      <div class="mr-2 flex w-48 min-w-0 flex-col">
+      <!-- It shrinks no narrower than the timer and the bars, so they never slide under the mic. -->
+      <div class="mr-2 flex w-48 min-w-10 flex-col">
         <span class="flex min-w-0 items-baseline gap-2">
-          <a class="truncate text-sm font-medium text-fg hover:underline" href={href({ name: 'room', id: voice.joinedRoom ?? 0 })} title={room?.name}>{room?.name}</a>
+          <span class="fit min-w-0 flex-1 basis-0"><a class="block truncate text-sm font-medium text-fg hover:underline" href={href({ name: 'room', id: voice.joinedRoom ?? 0 })} title={room?.name}>{room?.name}</a></span>
           <span class="ml-auto shrink-0 text-xs text-fg-3"><Roll text={time} /><span class="sr-only">{time}</span></span>
         </span>
         <!-- Only the words are live; the figure changes every 2 s poll and would be read out each time. -->
@@ -217,11 +218,12 @@
       <span class="mx-2 h-6 w-px shrink-0 bg-subtle" aria-hidden="true"></span>
 
       <!-- The mode, on the right of the tray; a notice gets a line of its own below. -->
-      <p class="noise ml-auto min-w-0 truncate px-2 text-xs text-fg-3" role="status" title={noise}>{noise}</p>
+      <div class="fit min-w-0 flex-1 basis-0 px-2"><p class="truncate text-right text-xs text-fg-3" role="status" title={noise}>{noise}</p></div>
       {#if away}
         <a class="details flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-fg-2" href={href({ name: 'room', id: voice.joinedRoom ?? 0 })}><Icon d={I.monitor} />{M.sharing(away)}</a>
       {/if}
-      <a class="details flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-fg-2" href={href({ name: 'settings', section: 'diagnostics' })}>Call details</a>
+      <a class="details call-details flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-fg-2" href={href({ name: 'settings', section: 'diagnostics' })}>Call details</a>
+      <a class="details call-details-icon hidden size-8 shrink-0 items-center justify-center rounded-md text-fg-2" href={href({ name: 'settings', section: 'diagnostics' })} aria-label="Call details" data-tip="Call details" data-tip-up><Icon d={I.signal} /></a>
       <Button variant="danger-ghost" onclick={leave}><Icon d={I.phoneOff} />Leave</Button>
       <IconButton icon={small ? I.chevronUp : I.chevronDown} label={small ? 'Keep the call bar open' : 'Make the call bar small'} tip="up" onclick={() => setSmall(!small)} />
     </div>
@@ -278,8 +280,12 @@
   .details:hover { color: var(--fg); }
   .line :global(.status.warn) { min-width: 0; margin: 0 -8px; padding: 2px 8px; font-size: 12px; line-height: 16px; }
   .line :global(.status .mark) { height: 16px; }
-  /* In a narrow pane the mode gives up its width first. */
-  .noise { flex-shrink: 4; }
+  /* The room's name and the mode take the free space only (flex: 1 1 0), so the mode gives up its width first. Under
+     40 px they go: a cut "…" alone reads as a broken picture. */
+  .fit, .tray { container-type: inline-size; }
+  /* In a narrow bar Call details is an icon (the same name), so Leave and the size button keep their place. */
+  @container (width < 680px) { .call-details { display: none; } .call-details-icon { display: flex; } }
+  @container (width < 40px) { .fit > * { display: none; } }
   .link { flex-shrink: 0; color: var(--fg-2); text-decoration: underline; text-underline-offset: 2px; }
   .link:hover { color: var(--fg); }
 </style>
