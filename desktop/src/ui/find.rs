@@ -308,6 +308,31 @@ fn action_icon(id: &str) -> &'static str {
     }
 }
 
+/// A switcher row's label with the letters that match `q` in the accent colour and the strong weight
+/// (`marks`, as Switcher.svelte draws them). On the active row in the light scheme the amber is under 4.5:1 on the
+/// marker, so the letters keep the text colour and get an amber underline.
+fn marked(q: &str, label: &str, on: bool, t: &Tokens) -> gpui::StyledText {
+    let underline = on && t.scheme == super::theme::Scheme::Light;
+    let (mut text, mut marks) = (String::new(), vec![]);
+    for (run, on) in switcher::marks(q, label) {
+        if on {
+            let style = gpui::HighlightStyle {
+                color: (!underline).then(|| t.accent_fg.into()),
+                font_weight: Some(t.weight_strong),
+                underline: underline.then(|| gpui::UnderlineStyle {
+                    thickness: px(2.),
+                    color: Some(t.accent.into()),
+                    wavy: false,
+                }),
+                ..Default::default()
+            };
+            marks.push((text.len()..text.len() + run.len(), style));
+        }
+        text.push_str(&run);
+    }
+    gpui::StyledText::new(text).with_highlights(marks)
+}
+
 fn row_hover(i: usize) -> ElementId {
     ElementId::Name(format!("find-row-{i}").into())
 }
@@ -1067,7 +1092,7 @@ impl Vesper {
         let body: Vec<AnyElement> = if search {
             self.search_body(&t, window, cx)
         } else {
-            self.switcher_body(&t, cx)
+            self.switcher_body(&t, window, cx)
         };
         let mut backdrop: Hsla = t.bg_app.into();
         backdrop.a = 0.72;
@@ -1178,7 +1203,12 @@ impl Vesper {
             .child(div().flex_1().flex().justify_end().child(right))
     }
 
-    fn switcher_body(&mut self, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn switcher_body(
+        &mut self,
+        t: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let scope = self.find.scope.map(|k| match k {
             Kind::Room => "Rooms",
             Kind::Person => "People",
@@ -1187,6 +1217,22 @@ impl Vesper {
         let results = self.switcher_results(cx);
         self.find.active = self.find.active.min(results.len().saturating_sub(1));
         let field = self.find_field_row(scope, t);
+        let q = self.find_text(cx);
+        // The active row's marker (fill and amber bar) slides to the next row on an arrow or the pointer. A new list (the
+        // text changed) is a new slide, so it jumps there, as on the web.
+        let slide = motion::Slide::new(
+            ElementId::Name(
+                format!(
+                    "switcher-marker-{}{q}",
+                    self.find.scope.map_or(0, |k| k as u8 + 1)
+                )
+                .into(),
+            ),
+            self.find.active,
+            window,
+            cx,
+        );
+        let gliding = slide.gliding();
         let s = &self.model.state;
         let mut rows: Vec<AnyElement> = vec![];
         for (i, it) in results.iter().enumerate() {
@@ -1285,7 +1331,11 @@ impl Vesper {
                     .gap(px(8.))
                     .px(px(8.))
                     .rounded(t.radius)
-                    .when(on, |d| d.bg(t.line))
+                    .relative()
+                    .child(slide.track(i))
+                    .when(on && !gliding, |d| {
+                        d.bg(t.line).child(motion::marker_bar(t.accent.into()))
+                    })
                     .on_mouse_move(cx.listener(move |this, _, _, cx| {
                         if this.find.active != i {
                             this.find.active = i;
@@ -1299,14 +1349,13 @@ impl Vesper {
                             .min_w_0()
                             .ellipsis()
                             .text_color(t.fg)
-                            .child(it.label.clone()),
+                            .child(marked(&q, &it.label, on, t)),
                     )
                     .child(div().flex_1())
                     .child(right)
                     .into_any_element(),
             );
         }
-        let q = self.find_text(cx);
         let mut out = vec![field.into_any_element()];
         if results.is_empty() {
             let text = if q.trim().is_empty() {
@@ -1324,17 +1373,22 @@ impl Vesper {
                     .into_any_element(),
             );
         } else {
-            out.push(
-                div()
-                    .id("switcher-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.find.scroll)
-                    .p(px(8.))
-                    .children(rows)
-                    .into_any_element(),
+            let list = div()
+                .id("switcher-list")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.find.scroll)
+                .p(px(8.));
+            let marked_list = slide.under_marked(
+                div().flex().flex_col(),
+                t.radius,
+                t.line,
+                Some(t.accent.into()),
+                window,
+                cx,
             );
+            out.push(list.child(marked_list.children(rows)).into_any_element());
         }
         let filters = div()
             .flex()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Unread } from '../gen/Unread';
-import { MAX_RESULTS, rank, score, type Item } from './switcher';
+import { MAX_RESULTS, marks, rank, score, type Item } from './switcher';
 
 const run = () => {};
 const room = (id: number, label: string): Item => ({ kind: 'room', id: String(id), label, run });
@@ -92,5 +92,25 @@ describe('rank', () => {
 
   it('no match gives an empty list', () => {
     expect(rank('zzz', items, none)).toEqual([]);
+  });
+});
+
+describe('marks', () => {
+  const shown = (q: string, label: string) => marks(q, label).map((r) => (r.on ? `[${r.text}]` : r.text)).join('');
+  it('marks_a_prefix_or_a_run_at_a_word_start_first', () => {
+    expect(shown('gen', 'general')).toBe('[gen]eral');
+    expect(shown('set', 'Settings: Voice')).toBe('[Set]tings: Voice');
+    expect(shown('voi', 'Settings: Voice')).toBe('Settings: [Voi]ce');
+    expect(shown('an', 'hang and')).toBe('hang [an]d'); // the word start, not the first "an"
+  });
+  it('marks_scattered_letters_in_order_and_skips_spaces', () => {
+    expect(shown('mm', 'Mute microphone')).toBe('[M]ute [m]icrophone');
+    expect(shown('o s', 'Open settings')).toBe('[O]pen [s]ettings');
+  });
+  it('no_query_or_no_match_marks_nothing_and_the_runs_join_back', () => {
+    expect(marks('', 'games')).toEqual([{ text: 'games', on: false }]);
+    expect(marks('xyz', 'games')).toEqual([{ text: 'games', on: false }]);
+    for (const [q, l] of [['ga', 'Gäste 🎮 games'], ['🎮', 'a 🎮 b']]) expect(marks(q, l).map((r) => r.text).join('')).toBe(l);
+    expect(shown('🎮', 'a 🎮 b')).toBe('a [🎮] b');
   });
 });

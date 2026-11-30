@@ -84,3 +84,33 @@ export function rank(q: string, items: Item[], ctx: RankContext): Item[] {
   const order = [...new Set(top.map((it) => it.kind))];
   return order.flatMap((k) => top.filter((it) => it.kind === k));
 }
+
+/**
+ * The parts of `label` to show as matching `query` (amber in the switcher): runs of text, each marked or not, which join
+ * back to `label`. A substring match marks that run, at a word start when there is one (as `score` prefers); otherwise each
+ * query letter marks the first match after the one before. Case-insensitive, by code point; spaces in the query are
+ * skipped. No query, or no match: the whole label unmarked.
+ */
+export function marks(query: string, label: string): { text: string; on: boolean }[] {
+  const q = chars(query.trim());
+  const l = Array.from(label);
+  const low = l.map((c) => c.toLowerCase());
+  const on = new Array<boolean>(l.length).fill(false);
+  if (q.length) {
+    const at = starts(low, q) >= 0 ? starts(low, q) : indexOf(low, q);
+    if (at >= 0) on.fill(true, at, at + q.length);
+    else {
+      let i = 0;
+      for (const c of q.filter((c) => !/\s/u.test(c))) {
+        while (i < low.length && low[i] !== c) i++;
+        if (i === low.length) return [{ text: label, on: false }];
+        on[i++] = true;
+      }
+    }
+  }
+  return l.reduce<{ text: string; on: boolean }[]>((runs, c, i) => {
+    if (runs.at(-1)?.on === on[i]) runs.at(-1)!.text += c;
+    else runs.push({ text: c, on: on[i] });
+    return runs;
+  }, []);
+}

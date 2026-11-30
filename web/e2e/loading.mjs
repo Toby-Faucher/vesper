@@ -1,9 +1,10 @@
 // Loading in real Chromium on a slow network (600 ms per request): an image takes its exact box before it loads, so
-// nothing moves when it comes. Prints the numbers it measures. Needs ../target/release/vesper-server and dist/
+// nothing moves when it comes; rooms with unread messages load while the app is idle, at most 3, so opening one shows it
+// at once; and none load during a call. Prints the numbers it measures. Needs ../target/release/vesper-server and dist/
 // (npm run build). Run: node e2e/loading.mjs
 import assert from 'node:assert/strict';
 import { deflateSync, crc32 } from 'node:zlib';
-import { browser, cli, cspViolations, openRoom, signup, startServer } from './lib.mjs';
+import { browser, cli, cspViolations, inVoice, openRoom, roomLink, signup, sleep, startServer, until } from './lib.mjs';
 
 const call = (page, method, path, body) =>
   page.evaluate(
@@ -68,6 +69,9 @@ try {
   await signup(a, await cli(['create-owner']), 'alice');
   const invite = await call(a, 'POST', '/api/invites', { role: 'member', max_uses: 1, expires_hours: 1 });
   await signup(b, invite.url, 'bob');
+  const names = ['two', 'three', 'four', 'five', 'six', 'seven'];
+  const rooms = {};
+  for (const n of names) rooms[n] = (await call(a, 'POST', '/api/rooms', { name: n })).id;
   const general = (await call(a, 'GET', '/api/rooms')).find((r) => r.name === 'general').id;
   await openRoom(a, 'general');
   await openRoom(b, 'general');
@@ -76,8 +80,10 @@ try {
   const cdp = await a.context().newCDPSession(a);
   await cdp.send('Network.enable');
   await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 600, downloadThroughput: 2e6, uploadThroughput: 2e6 });
+  const fetched = [];
+  a.on('request', (r) => fetched.push(new URL(r.url()).pathname));
 
-  // The image's box is right before it loads: 1200 x 600 fits 360 x 180, and it stays that while and after it loads.
+  // 1. The image's box is right before it loads: 1200 x 600 fits 360 x 180, and it stays that while and after it loads.
   const pic = await post(b, general, 'a wide picture');
   const article = a.locator('article', { hasText: 'a wide picture' });
   await article.waitFor();
@@ -88,6 +94,45 @@ try {
   assert.equal(first.loaded, false, 'measured before the picture came');
   assert.deepEqual([first.w, first.h, after.w, after.h], [360, 180, 360, 180], 'no layout shift');
   console.log('image box before it loads: ok');
+
+  // 2. Unread in four rooms: the first three in sidebar order load while alice idles in general; the fourth does not.
+  const pics = {};
+  for (const n of names.slice(0, 4)) pics[n] = await post(b, rooms[n], `news in ${n}`);
+  await roomLink(a, 'five').getByText(/1/).first().waitFor().catch(() => {}); // the unread count came
+  const pageOf = (n) => fetched.filter((p) => p === `/api/rooms/${rooms[n]}/messages`).length;
+  const ms = await until('three rooms prefetched', 20000, () => ['two', 'three', 'four'].every((n) => pageOf(n) && fetched.includes(`/api/uploads/${pics[n]}`)));
+  await sleep(3000);
+  console.log(`prefetch of 3 rooms and their pictures done ${ms} ms after the last message`);
+  assert.equal(pageOf('five'), 0, 'a fourth room is not prefetched');
+
+  // Time to content: the message and its picture, from the click.
+  const open = async (n) => {
+    const t0 = Date.now();
+    await roomLink(a, n).click();
+    await a.locator('article', { hasText: `news in ${n}` }).waitFor();
+    await loaded(a, pics[n]);
+    return Date.now() - t0;
+  };
+  const warm = await open('three'); // not 'two': opening general already warms it (Timeline's Alt+Down neighbour)
+  const cold = await open('five');
+  console.log(`time to content: prefetched room ${warm} ms, room not prefetched ${cold} ms`);
+  assert.ok(cold >= 1200, `the cold room waits for two round trips (${cold} ms)`);
+  assert.ok(warm < cold - 600, `the prefetched room is faster (${warm} vs ${cold} ms)`);
+  console.log('prefetch makes a room switch instant: ok');
+
+  // 3. In a call nothing is prefetched. (Seven is no neighbour of an opened room: Timeline warms those for Alt+Up and Down.)
+  await openRoom(a, 'general');
+  await a.getByRole('button', { name: 'Join voice' }).click();
+  await inVoice(a, 'alice').waitFor();
+  await post(b, rooms.seven, 'news in seven');
+  await sleep(6000);
+  assert.equal(pageOf('seven'), 0, 'prefetched during a call');
+  // Out of the call, the next change (a message) starts it again.
+  await a.getByRole('button', { name: 'Leave' }).first().click();
+  await inVoice(a, 'alice').waitFor({ state: 'detached' });
+  await call(b, 'POST', `/api/rooms/${rooms.seven}/messages`, { body: 'still news' });
+  await until('seven prefetched after the call', 20000, () => pageOf('seven') > 0);
+  console.log('no prefetch in a call, and again after it: ok');
 
   assert.deepEqual([...(await cspViolations(a)), ...(await cspViolations(b))], [], 'CSP violations');
   assert.deepEqual([...alice.errors, ...bob.errors], [], 'page errors');
