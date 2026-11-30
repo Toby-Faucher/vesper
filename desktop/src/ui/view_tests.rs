@@ -2551,6 +2551,29 @@ fn a_picture_opens_in_the_viewer(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert!(v.viewer.is_none()));
 }
 
+/// The switcher's footer fits its panel: the hint line wraps "actions, then" (as on the web), so the Space key cap is
+/// not cut off at the panel's right edge.
+#[gpui::test]
+fn the_switcher_footer_keeps_space_inside(cx: &mut TestAppContext) {
+    let (view, cx, _rx) = open(cx);
+    signed_in(&view, cx);
+    focus_composer(&view, cx);
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    });
+    settle(cx);
+    let panel = cx.debug_bounds("switcher").expect("the switcher");
+    let space = cx
+        .debug_bounds("switcher-space")
+        .expect("the Space key cap");
+    assert!(
+        inside(space, panel),
+        "Space is inside the panel: {space:?} {panel:?}"
+    );
+}
+
 /// The switcher's Settings rows open their section; Admin rows are there for staff only, a moderator's without the
 /// owner's sections, and open theirs.
 #[gpui::test]

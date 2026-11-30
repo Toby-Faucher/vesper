@@ -1181,6 +1181,7 @@ impl Vesper {
         let pair = |keys: &[&'static str], what: &'static str| {
             div()
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(4.))
                 .children(keys.iter().map(|k| kbd(*k, t)))
@@ -1200,7 +1201,14 @@ impl Vesper {
             .child(pair(&["↑", "↓"], "move"))
             .child(pair(&["Enter"], enter))
             .child(pair(&["Esc"], "close"))
-            .child(div().flex_1().flex().justify_end().child(right))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_end()
+                    .child(right.min_w_0()),
+            )
     }
 
     fn switcher_body(
@@ -1400,8 +1408,23 @@ impl Vesper {
             .child(kbd("p", t))
             .child("people")
             .child(kbd(">", t))
-            .child("actions, then")
-            .child(kbd("Space", t));
+            // The one part that wraps (as on the web), so Space stays inside a narrow panel.
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .flex_shrink()
+                    .min_w_0()
+                    .gap_x_1()
+                    .child("actions,")
+                    .child("then"),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "switcher-space".into())
+                    .flex_none()
+                    .child(kbd("Space", t)),
+            );
         out.push(Self::find_footer(t, "open", filters).into_any_element());
         out
     }
