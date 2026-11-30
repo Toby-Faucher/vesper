@@ -173,11 +173,11 @@ function pageErrors(page, name, errors) {
 // Playwright's Firefox, when it is installed (`npx playwright-core install firefox`); CI installs only Chromium.
 export const hasFirefox = () => existsSync(firefox.executablePath());
 
-// A headless Chromium with a fake microphone; `args` are extra Chromium flags, `viewport` e.g. { width: 1440, height: 900 }.
+// A headless Chromium with a fake microphone; `args` are extra Chromium flags, `viewport` e.g. { width: 1440, height: 900 }, `scale` its device pixel ratio.
 // `firefox: true` starts a headless Firefox with a fake microphone instead (`args` are ignored). `fullChromium: true` runs
 // full Chromium in its new headless mode instead of the headless shell, which refuses notification permission (push.mjs).
 // Returns { page, errors }.
-export async function browser(name, args = [], { viewport, firefox: ff = false, fullChromium = false } = {}) {
+export async function browser(name, args = [], { viewport, scale, firefox: ff = false, fullChromium = false } = {}) {
   const b = ff
     ? await firefox.launch({
       firefoxUserPrefs: { 'media.navigator.streams.fake': true, 'media.navigator.permission.disabled': true, 'media.autoplay.default': 0 },
@@ -189,7 +189,7 @@ export async function browser(name, args = [], { viewport, firefox: ff = false, 
     });
   browsers.push(b);
   // Firefox has no microphone permission to grant here: the pref above allows it.
-  const ctx = await b.newContext({ ...(!ff && { permissions: ['microphone'] }), ...(viewport && { viewport }) });
+  const ctx = await b.newContext({ ...(!ff && { permissions: ['microphone'] }), ...(viewport && { viewport }), ...(scale && scale !== 1 && { deviceScaleFactor: scale }) });
   const errors = [];
   ctx.on('page', (p) => pageErrors(p, name, errors)); // every page of this context, also a second tab opened later
   const page = await ctx.newPage();

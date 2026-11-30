@@ -5,7 +5,10 @@ import { crc32, deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { ORIGIN, browser, cli, signedIn, signup, sleep } from './lib.mjs';
 
-export const VIEWPORT = { width: 1440, height: 900 };
+// SHOTS_SIZE=900x600 and SHOTS_SCALE=2 shoot another window size and pixel ratio (parity.mjs gives the desktop the same).
+const [W, H] = (process.env.SHOTS_SIZE || '1440x900').split('x').map(Number);
+export const VIEWPORT = { width: W, height: H };
+export const SCALE = Number(process.env.SHOTS_SCALE || 1);
 export const speech = fileURLToPath(new URL('fixtures/speech.wav', import.meta.url));
 // Every clock time in the pictures reads 7:41 PM, so two runs give the same pixels (the seeded messages carry the real
 // time). Dates and relative times ("in 7 days") are left alone.
@@ -24,7 +27,8 @@ const fixedTimes = () => {
 // SHOTS_SCHEME=light shoots the light scheme (the app's own setting, per device); unset is the default, dark.
 export const SCHEME = process.env.SHOTS_SCHEME || '';
 export const shotBrowser = async (...args) => {
-  const b = await browser(...args);
+  const [name, flags, opts = {}] = args;
+  const b = await browser(name, flags, { ...opts, scale: SCALE });
   await b.page.addInitScript(fixedTimes);
   if (SCHEME) await b.page.addInitScript((s) => localStorage.setItem('vesper.scheme', s), SCHEME);
   return b;
@@ -57,7 +61,7 @@ export async function home(page) {
 // Shows the page with nothing focused and the pointer out of the way, so no hover or focus ring is in the picture.
 export async function rest(page) {
   await page.evaluate(() => document.activeElement?.blur());
-  await page.mouse.move(1439, 899);
+  await page.mouse.move(VIEWPORT.width - 1, VIEWPORT.height - 1);
   await sleep(300);
 }
 
