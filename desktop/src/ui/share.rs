@@ -146,6 +146,10 @@ pub struct ShareView {
     sent: (u64, HashMap<String, (u32, u32)>),
     /// Redraws when the next point marker goes.
     marker_timer: Option<(Instant, Task<()>)>,
+    /// Where the pointer is, per tile (`{id}-{kind:?}`): on the tile, on its controls. The controls occlude the tile
+    /// so a click on a button never points or zooms, which also makes GPUI count the tile as not hovered while the
+    /// pointer is on them. Either one shows the controls, as the web's `:hover` counts the children.
+    over: HashMap<String, [bool; 2]>,
 }
 
 impl Default for ShareView {
@@ -163,6 +167,23 @@ impl Default for ShareView {
             tiles: Rc::default(),
             sent: (0, HashMap::new()),
             marker_timer: None,
+            over: HashMap::new(),
+        }
+    }
+}
+
+impl ShareView {
+    /// The pointer is on the tile `key` or its controls, so they show.
+    pub fn controls_shown(&self, key: &str) -> bool {
+        self.over.get(key).is_some_and(|o| o[0] || o[1])
+    }
+
+    /// The pointer came onto (`on`) or left `part` of tile `key`: 0 the tile, 1 its controls.
+    fn hover(&mut self, key: &str, part: usize, on: bool) {
+        let o = self.over.entry(key.to_string()).or_default();
+        o[part] = on;
+        if *o == [false; 2] {
+            self.over.remove(key);
         }
     }
 }
@@ -206,6 +227,8 @@ impl Vesper {
         let s = &mut self.share;
         s.zoom.retain(|id, _| shown.contains(id));
         s.pointing.retain(|id| shown.contains(id));
+        s.over
+            .retain(|key, _| shown.iter().any(|id| key.starts_with(&format!("{id}-"))));
         if s.full.as_ref().is_some_and(|(id, _)| !shown.contains(id)) {
             self.leave_full(window, cx);
         }
@@ -772,8 +795,21 @@ impl Vesper {
             c.speaking.iter().any(|u| u == id)
         };
         let mo = &t.motion;
-        let (hov, on_hover) =
-            motion::transition(tile_id.clone(), mo.or(mo.dur_2, Duration::ZERO), window, cx);
+        let key = format!("{id}-{kind:?}");
+        let hov = motion::follow(
+            ElementId::Name(format!("share-hov-{key}").into()),
+            if s.controls_shown(&key) { 1. } else { 0. },
+            mo.or(mo.dur_2, Duration::ZERO),
+            window,
+            cx,
+        );
+        let mut on_hover = [0, 1].map(|part| {
+            let key = key.clone();
+            Some(cx.listener(move |this, on: &bool, _, cx| {
+                this.share.hover(&key, part, *on);
+                cx.notify();
+            }))
+        });
         let accent_of = |u: &str| {
             self.model
                 .state
@@ -849,7 +885,6 @@ impl Vesper {
         // The frame takes the clicks: point, move the zoom, drag it; a thumbnail's makes it the big one.
         let user = id.to_string();
         let tiles = s.tiles.clone();
-        let key = format!("{id}-{kind:?}");
         let frame = div()
             .id(ElementId::Name(format!("share-frame-{id}-{kind:?}").into()))
             .absolute()
@@ -981,6 +1016,10 @@ impl Vesper {
             let popped = c.popped.as_deref() == Some(id);
             chip()
                 .id(ElementId::Name(format!("share-controls-{id}").into()))
+                .debug_selector({
+                    let s = format!("share-controls-{id}");
+                    move || s
+                })
                 .absolute()
                 .top(px(8.))
                 .right(px(8.))
@@ -988,6 +1027,7 @@ impl Vesper {
                 .p(px(2.))
                 .opacity(hov)
                 .occlude()
+                .when_some(on_hover[1].take(), |d, f| d.on_hover(f))
                 .child(button(
                     "point",
                     "Point",
@@ -1067,7 +1107,7 @@ impl Vesper {
                 Tile::Thumb => d.rounded(t.radius),
                 Tile::Full => d,
             })
-            .on_hover(on_hover)
+            .when_some(on_hover[0].take(), |d, f| d.on_hover(f))
             .child(frame)
             .children(struggle)
             // The accent edge: the border, and a second pixel inside it over the picture (the web's outline).
