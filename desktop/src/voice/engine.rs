@@ -89,9 +89,8 @@ struct Peer {
     heard: Instant,
     /// Decoded audio not played yet: the rest of a packet longer than what a turn needed.
     ahead: Vec<f32>,
-    /// The last packet decoded was silence, so the jitter buffer may change its delay unheard. Concealment does not
-    /// count: it fades out whatever was said.
-    quiet: bool,
+    /// Whether what was decoded lately is a pause, where the jitter buffer may change its delay unheard.
+    quiet: jitter::Quiet,
 }
 
 impl Peer {
@@ -102,7 +101,7 @@ impl Peer {
             speaking: Speaking::default(),
             heard: Instant::now(),
             ahead: Vec::new(),
-            quiet: true,
+            quiet: jitter::Quiet::default(),
         }
     }
 
@@ -114,9 +113,14 @@ impl Peer {
             if self.ahead.len() >= FRAME {
                 break;
             }
-            let (n, keep) = match self.jitter.pop(now, self.quiet) {
+            let (n, keep) = match self.jitter.pop(now, self.quiet.pause()) {
                 Pop::Frame(data) => (self.decode(&data, &mut buf), true),
-                Pop::Skip(data) => (self.decode(&data, &mut buf), false),
+                // A skipped packet with sound in it (a word starting) is played after all: the delay waits for the
+                // next pause.
+                Pop::Skip(data) => {
+                    let n = self.decode(&data, &mut buf);
+                    (n, self.quiet.sound())
+                }
                 Pop::Lost(n) => {
                     let n = n.min(buf.len());
                     let got = self
@@ -150,7 +154,7 @@ impl Peer {
                 n
             }
         };
-        self.quiet = rms(&buf[..n]) < Speaking::OFF;
+        self.quiet.heard(n, rms(&buf[..n]) < Speaking::OFF);
         n
     }
 }
@@ -1080,7 +1084,7 @@ mod tests {
     fn ten_ms_packets_play_without_holes() {
         let mut peer = Peer::new(Decoder::new(RATE, Channels::Mono).unwrap());
         peer.jitter = Jitter::Adaptive(Default::default());
-        peer.quiet = false;
+        peer.quiet.heard(FRAME, false);
         let mut enc = Encoder::new(RATE, Channels::Mono, Application::Voip).unwrap();
         let mut packet = [0u8; 1500];
         let t0 = Instant::now();
@@ -1111,6 +1115,98 @@ mod tests {
                 rms(chunk) > 0.1,
                 "10 ms chunk {i} is a hole: {}",
                 rms(chunk)
+            );
+        }
+    }
+
+    /// A web sender's Opus DTX: in a pause it sends a packet every 400 ms. Each word after a pause plays whole and on
+    /// time. 3.0.0 waited out each pause as a late packet, then skipped the next words to catch up.
+    #[test]
+    fn a_dtx_sender_is_heard_whole_and_on_time_after_each_pause() {
+        const MS: usize = 48;
+        // Three times: 1 s of silence, then 600 ms of syllables, each a loud 100 ms vowel and a soft 50 ms sound
+        // (-47 dBFS, under the speaking threshold, as the end of a word is).
+        let cycle = 1600 * MS;
+        let source: Vec<f32> = (0..3 * cycle + 1000 * MS)
+            .map(|i| {
+                let (pos, t) = (i % cycle, i as f32 / RATE as f32);
+                if i >= 3 * cycle || pos < 1000 * MS {
+                    return 0.0;
+                }
+                let syl = (pos - 1000 * MS) % (150 * MS);
+                if syl < 100 * MS {
+                    let env = (std::f32::consts::PI * syl as f32 / (100 * MS) as f32).sin();
+                    0.3 * env * (std::f32::consts::TAU * 220.0 * t).sin()
+                } else {
+                    0.006 * (std::f32::consts::TAU * 3000.0 * t).sin()
+                }
+            })
+            .collect();
+        let mut enc = Encoder::new(RATE, Channels::Mono, Application::Voip).unwrap();
+        enc.set_dtx(true).unwrap();
+        let mut packet = [0u8; 1500];
+        // As WebRTC sends them: a DTX frame (1 or 2 bytes) goes only once in 20.
+        let mut packets = vec![];
+        let mut dtx_run = 0;
+        for (f, frame) in source.as_chunks::<FRAME>().0.iter().enumerate() {
+            let n = enc.encode_float(frame, &mut packet).unwrap();
+            dtx_run = if n <= 2 { dtx_run + 1 } else { 0 };
+            if dtx_run % 20 <= 1 {
+                packets.push((f, packet[..n].to_vec()));
+            }
+        }
+        assert!(
+            packets.len() < source.len() / FRAME - 60,
+            "DTX left the pauses out"
+        );
+
+        let mut peer = Peer::new(Decoder::new(RATE, Channels::Mono).unwrap());
+        peer.jitter = Jitter::Adaptive(Default::default());
+        let t0 = Instant::now();
+        let ms = |m: usize| t0 + Duration::from_millis(m as u64);
+        let mut played = vec![];
+        let mut pcm = [0f32; FRAME];
+        let mut sent = packets.iter().peekable();
+        // 30 ms from sender to here; a turn every 20 ms, 7 ms after the sender's.
+        for turn in 0..source.len() / FRAME + 20 {
+            let now = turn * 20 + 7;
+            while let Some((f, p)) = sent.next_if(|(f, _)| f * 20 + 30 <= now) {
+                peer.jitter
+                    .push(ms(f * 20 + 30), (f * FRAME) as u64, p.clone());
+            }
+            peer.play(ms(now), &mut pcm);
+            played.extend_from_slice(&pcm);
+        }
+
+        // 20 ms with a vowel in it, by the ms it starts at (output times are the turns').
+        let loud = |x: &[f32], offset: usize| -> Vec<usize> {
+            x.chunks(FRAME)
+                .enumerate()
+                .filter(|(_, c)| rms(c) > 0.05)
+                .map(|(i, _)| i * 20 + offset)
+                .collect()
+        };
+        let (src, out) = (loud(&source, 0), loud(&played, 7));
+        for k in 0..3 {
+            let start = k * 1600 + 1000;
+            let src: Vec<_> = src
+                .iter()
+                .filter(|&&t| (start..start + 600).contains(&t))
+                .collect();
+            let out: Vec<_> = out
+                .iter()
+                .filter(|&&t| (start..start + 1000).contains(&t))
+                .collect();
+            let late = *out[0] - *src[0];
+            assert!(
+                late <= 30 + jitter::START_TARGET_MS as usize + 40,
+                "word {k} plays {late} ms after it was said"
+            );
+            assert!(
+                out.len() + 1 >= src.len(),
+                "word {k}: {} of {} vowel turns played",
+                out.len(),
+                src.len()
             );
         }
     }
