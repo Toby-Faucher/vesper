@@ -16,6 +16,19 @@ export function whatsNew(seen: string | null, current: string, notes: readonly N
 
 export const RELEASE_NOTES: readonly Note[] = [
   {
+    version: '3.0.0',
+    items: [
+      'Custom emoji: add your own in Admin > Emoji, use them in messages and reactions.',
+      'Polls: ask a question from the composer and vote in the chat.',
+      'Soundboard: play short clips in a call from the call tray.',
+      'Emoji look the same everywhere, with Twemoji.',
+      'A new layout, and motion that stays still if you turn motion off.',
+      'Pictures keep their place while they load.',
+      'Deafen also mutes your mic, and undeafen gives it back as it was.',
+      'Desktop: voice adapts to your network, and screen shares decode faster.',
+    ],
+  },
+  {
     version: '2.5.0',
     items: [
       'Screen shares hold up better when someone has a slow connection.',
