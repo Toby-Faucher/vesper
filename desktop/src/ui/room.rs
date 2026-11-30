@@ -95,7 +95,8 @@ impl Vesper {
         let empty = self.tl.loaded.contains(&room.id)
             && m.log()
                 .is_some_and(|l| l.messages.is_empty() && !l.more_before);
-        let header = self.room_header(&room, window, cx);
+        let fade = self.swap_fade(cx);
+        let header = self.room_header(&room, window, cx).opacity(fade);
         let m = &self.model;
         let keyring = m.not_remembered.then(|| {
             h_flex()
@@ -190,7 +191,8 @@ impl Vesper {
             .relative()
             .child(self.probe("composer".into()))
             .children(self.saved_line(cx))
-            .child(composer);
+            .child(composer)
+            .opacity(fade);
         let call_status = self.call_status(cx);
         // Chat (`#room-chat`): beside the share panel while it is open, else the rest of the column.
         let chat = div()

@@ -560,8 +560,10 @@ try {
   await k.keyboard.press('Enter');
   await k.getByRole('heading', { level: 1, name: 'general', exact: true }).waitFor();
   await k.locator('article').first().waitFor();
-  await sleep(300); // a row animation would start by now; nothing to wait for when none does
-  assert.deepEqual((await animatedSince(k)).filter((t) => t === 'article'), [], 'the history of a room animated on open');
+  await sleep(500); // the room switch's cascade is over by now; nothing to wait for when none plays
+  // The history does not animate on open: only the room switch's cascade, the rows on screen, nine at most.
+  const opened = (await animatedSince(k)).filter((t) => t === 'article').length;
+  assert.ok(opened <= 9, `${opened} rows of the history animated on open`);
   await tabTo('Join voice');
   // Offline: Join voice keeps focus, says why (aria-describedby; the tip shows on focus) and Enter does nothing.
   const join = k.getByRole('button', { name: 'Join voice' });
