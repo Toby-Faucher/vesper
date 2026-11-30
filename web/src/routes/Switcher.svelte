@@ -4,6 +4,7 @@
   import { ADMIN_NAMES, ADMIN_OWNER_ONLY, ADMIN_SECTIONS, SETTINGS_NAMES, SETTINGS_SECTIONS, href } from '../lib/route';
   import { navigate, session } from '../lib/session.svelte';
   import { join, leave, toggleDeafen, toggleMute, voice } from '../lib/voice.svelte';
+  import { shownMuted } from '../lib/call';
   import { layers } from '../lib/ui/layers.svelte';
   import { openPerson } from '../lib/ui/person.svelte';
   import { loadUsers } from '../lib/ui/users';
@@ -48,7 +49,7 @@
         : []),
       ...(voice.joined
         ? [
-            act('mute', voice.muted ? 'Unmute' : 'Mute', toggleMute, 'mute'),
+            act('mute', shownMuted(voice) ? 'Unmute' : 'Mute', toggleMute, 'mute'),
             act('deafen', voice.deafened ? 'Undeafen' : 'Deafen', toggleDeafen, 'deafen'),
             act('leave', 'Leave voice', leave),
           ]

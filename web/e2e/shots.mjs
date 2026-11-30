@@ -384,8 +384,9 @@ scene('call-bar', async (ctx) => {
   await page.getByRole('button', { name: 'Deafen', exact: true }).click();
   await rest(page);
   await ctx.shot(page, 'call-muted-deafened');
-  await page.getByRole('button', { name: 'Unmute' }).click();
+  // Undeafen first: Unmute while deafened would undeafen too.
   await page.getByRole('button', { name: 'Undeafen' }).click();
+  await page.getByRole('button', { name: 'Unmute' }).click();
   // The narrowest main pane: 1024 px wide with the sidebar open.
   await page.setViewportSize({ width: 1024, height: 640 });
   await rest(page);

@@ -296,6 +296,18 @@ impl Default for Call {
 }
 
 impl Call {
+    /// Deafen mutes too, as in Discord and the web (`call.ts`). `muted` is the choice by hand and is kept through a
+    /// deafen, so undeafen brings it back. A force mute sets `muted` as it comes and blocks Mute while it holds, so
+    /// undeafen never lifts it. This is what the mute button, its slash and your own row show, and what keeps the mic off.
+    pub fn shown_muted(&self) -> bool {
+        self.muted || self.deafened || self.force_muted
+    }
+
+    /// The `muted` that `set_voice_state` and `resume` send: peers see you muted while you are deafened.
+    pub fn wire_muted(&self) -> bool {
+        self.muted || self.deafened
+    }
+
     /// Back to no call. What lasts across calls stays. The server forgets the watches with the session, so the
     /// gates go without a `watch off`.
     fn end(&mut self, error: &str) {
@@ -936,7 +948,7 @@ impl Model {
                     cmds.push(Cmd::Signal(ClientMsg::Resume {
                         room_id: c.room.expect("a call has a room"),
                         session: c.session,
-                        muted: c.muted,
+                        muted: c.wire_muted(),
                         deafened: c.deafened,
                     }));
                 } else {
@@ -1438,14 +1450,15 @@ impl Model {
 
     fn voice_state(&self) -> Cmd {
         Cmd::Signal(ClientMsg::SetVoiceState {
-            muted: self.call.muted,
+            muted: self.call.wire_muted(),
             deafened: self.call.deafened,
         })
     }
 
-    /// Whether the mic sends: not muted, and with push to talk on, the key held. Like the web's `trackLive`.
+    /// Whether the mic sends: not muted (deafened mutes too), and with push to talk on, the key held. Like the web's
+    /// `trackLive`.
     pub fn live(&self) -> bool {
-        !self.call.muted && (!self.settings.push_to_talk || self.ptt_open)
+        !self.call.shown_muted() && (!self.settings.push_to_talk || self.ptt_open)
     }
 
     /// What the other apps on this computer should do (`duck`): lowered while someone I can hear speaks (or I speak and
@@ -1655,14 +1668,20 @@ impl Model {
         matches!((me, them), (Some(a), Some(b)) if a > b)
     }
 
-    /// Mute or unmute. Not while a moderator holds a force mute.
+    /// Mute or unmute. Unmuting while deafened undeafens too (Discord does). Not while a moderator holds a force mute.
     pub fn toggle_mute(&mut self) -> Vec<Cmd> {
         let c = &mut self.call;
         if c.phase == Phase::Idle || c.force_muted {
             return vec![];
         }
-        c.muted = !c.muted;
-        let mut cmds = vec![self.sending()];
+        let mut cmds = vec![];
+        if c.deafened {
+            (c.muted, c.deafened) = (false, false);
+            cmds.push(Cmd::Voice(VoiceCmd::Deafened(false)));
+        } else {
+            c.muted = !c.muted;
+        }
+        cmds.push(self.sending());
         cmds.extend(self.listen());
         cmds.extend(self.voice_state_once_joining());
         cmds
@@ -1673,14 +1692,14 @@ impl Model {
         (self.call.phase != Phase::Starting).then(|| self.voice_state())
     }
 
-    /// Deafen silences everyone; it does not mute the microphone, as in the web app.
+    /// Deafen silences everyone and mutes the mic too, as in the web app. Undeafen gives back the mute you had by hand.
     pub fn toggle_deafen(&mut self) -> Vec<Cmd> {
         let c = &mut self.call;
         if c.phase == Phase::Idle {
             return vec![];
         }
         c.deafened = !c.deafened;
-        let mut cmds = vec![Cmd::Voice(VoiceCmd::Deafened(c.deafened))];
+        let mut cmds = vec![Cmd::Voice(VoiceCmd::Deafened(c.deafened)), self.sending()];
         cmds.extend(self.listen());
         cmds.extend(self.voice_state_once_joining());
         cmds
@@ -2830,6 +2849,93 @@ mod tests {
     }
 
     #[test]
+    fn deafen_mutes_the_mic_and_peers_see_muted_undeafen_gives_back_the_mute() {
+        let mut m = in_call();
+        let cmds = m.toggle_deafen();
+        assert_matches!(
+            cmds.as_slice(),
+            [
+                Cmd::Voice(VoiceCmd::Deafened(true)),
+                Cmd::Voice(VoiceCmd::Muted(true)),
+                Cmd::Signal(ClientMsg::SetVoiceState {
+                    muted: true,
+                    deafened: true
+                })
+            ]
+        );
+        assert!(!m.call.muted && m.call.shown_muted() && !m.live());
+        let cmds = m.toggle_deafen();
+        assert_matches!(
+            cmds.as_slice(),
+            [
+                Cmd::Voice(VoiceCmd::Deafened(false)),
+                Cmd::Voice(VoiceCmd::Muted(false)),
+                Cmd::Signal(ClientMsg::SetVoiceState {
+                    muted: false,
+                    deafened: false
+                })
+            ]
+        );
+        assert!(m.live(), "not muted before: the mic is back");
+        m.toggle_mute();
+        m.toggle_deafen();
+        let cmds = m.toggle_deafen();
+        assert!(
+            m.call.muted && !m.live(),
+            "muted by hand before: still muted"
+        );
+        assert_matches!(
+            cmds.last(),
+            Some(Cmd::Signal(ClientMsg::SetVoiceState {
+                muted: true,
+                deafened: false
+            }))
+        );
+    }
+
+    #[test]
+    fn unmuting_while_deafened_undeafens_too() {
+        let mut m = in_call();
+        m.toggle_mute();
+        m.toggle_deafen();
+        let cmds = m.toggle_mute();
+        assert!(!m.call.muted && !m.call.deafened && m.live());
+        assert_matches!(
+            cmds.as_slice(),
+            [
+                Cmd::Voice(VoiceCmd::Deafened(false)),
+                Cmd::Voice(VoiceCmd::Muted(false)),
+                ..,
+                Cmd::Signal(ClientMsg::SetVoiceState {
+                    muted: false,
+                    deafened: false
+                })
+            ]
+        );
+    }
+
+    #[test]
+    fn undeafen_does_not_lift_a_force_mute() {
+        let mut m = in_call();
+        m.toggle_deafen();
+        server(
+            &mut m,
+            ServerMsg::ForceMuted {
+                muted: true,
+                until_ms: None,
+            },
+        );
+        assert!(
+            m.toggle_mute().is_empty(),
+            "mute cannot undeafen while forced"
+        );
+        assert!(m.call.deafened);
+        m.toggle_deafen();
+        assert!(m.call.force_muted && m.call.muted && !m.live());
+        assert!(m.call.shown_muted());
+    }
+
+    #[test]
     fn mute_deafen_volume_and_leave() {
         let mut m = in_call();
         let cmds = m.toggle_mute();
@@ -2849,6 +2955,7 @@ mod tests {
             cmds.as_slice(),
             [
                 Cmd::Voice(VoiceCmd::Deafened(true)),
+                Cmd::Voice(VoiceCmd::Muted(true)),
                 Cmd::Voice(VoiceCmd::Listen(false)),
                 Cmd::Signal(ClientMsg::SetVoiceState {
                     muted: true,

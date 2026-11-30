@@ -19,7 +19,7 @@ Two people in one call, A and B, on headphones. Do it on the web app (Chrome, th
 6. A unmutes while the notice shows. It goes at once.
 7. Typing, clicks and a cough while muted do not show it. A steady fan or music in the room may; note it if it does.
 8. With the call bar made small, the notice opens it to the full bar.
-9. A deafens while muted, or a moderator mutes A: talking shows nothing (the moderator's mute shows its own line).
+9. A deafens (deafen mutes too), or a moderator mutes A: talking shows nothing (the moderator's mute shows its own line).
 10. A turns the switch off and talks while muted for 10 s: nothing shows. Turned on again, it works without a rejoin.
 11. Web only: in `browser` and `off` noise suppression it still works (it reads a copy of the mic there).
 
