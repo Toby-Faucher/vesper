@@ -43,6 +43,13 @@
   const loaded = $derived(session.online || rooms.length > 0); // the room list came with hello
   const room = $derived(r.name === 'room' ? findRoom(session.state, r.id) : undefined);
 
+  // Rooms with unread messages load while the app is idle, so switching to one is instant (ahead.svelte.ts, lazy).
+  onMount(() => {
+    let off: (() => void) | undefined, gone = false;
+    import('../lib/ahead.svelte').then((m) => gone || (off = m.startAhead(() => room?.id ?? null)), () => {});
+    return () => ((gone = true), off?.());
+  });
+
   // `/` opens the last room, else the first.
   $effect(() => {
     if (r.name !== 'home' || !loaded) return;

@@ -47,10 +47,17 @@ pub fn svg_of(name: &str) -> Option<String> {
 /// [`svg_of`] at another stroke width (the Join voice icon is 2.25, as `.call` in `Button.svelte`).
 fn svg_stroked(name: &str, width: &str) -> Option<String> {
     let d = all().iter().find(|i| i.0 == name)?.1;
-    Some(format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round"><path d="{d}"/></svg>"##
-    ))
+    Some(stroked(d, width))
 }
+
+fn stroked(d: &str, width: &str) -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round"><path d="{d}"/></svg>"##
+    )
+}
+
+/// The slash that mute and deafen draw over their icon (`slashed` in CallBar.svelte), from the top left.
+const SLASH: &str = "M2 2L22 22";
 
 /// The Button's loading spinner (`c/Button.svelte`): a faint ring and a quarter arc, 16 px box.
 const SPINNER: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="#000" stroke-opacity="0.3" stroke-width="2"/><path d="M14 8a6 6 0 0 0-6-6" stroke="#000" stroke-width="2" stroke-linecap="round"/></svg>"##;
@@ -66,10 +73,17 @@ impl AssetSource for Assets {
         if file == "spinner.svg" {
             return Ok(Some(Cow::Borrowed(SPINNER.as_bytes())));
         }
+        if file == "slash.svg" {
+            return Ok(Some(Cow::Owned(stroked(SLASH, "1.5").into_bytes())));
+        }
         let name = file.strip_suffix(".svg").unwrap_or(file);
-        let svg = match name.strip_suffix(".bold") {
-            Some(name) => svg_stroked(name, "2.25"),
-            None => svg_of(name),
+        let svg = if let Some(name) = name.strip_suffix(".bold") {
+            svg_stroked(name, "2.25")
+        } else if let Some(name) = name.strip_suffix(".slash") {
+            let d = all().iter().find(|i| i.0 == name).map(|i| i.1);
+            d.map(|d| stroked(&format!("{d} {SLASH}"), "1.5"))
+        } else {
+            svg_of(name)
         };
         Ok(svg.map(|s| Cow::Owned(s.into_bytes())))
     }
@@ -103,6 +117,20 @@ pub fn icon_bold(name: &'static str) -> Svg {
         .path(format!("vesper/{name}.bold.svg"))
         .size(px(16.))
         .flex_none()
+}
+
+/// [`icon`] with the mute slash over it, as one still frame (the call pill's mic).
+pub fn icon_slashed(name: &'static str) -> Svg {
+    debug_assert!(all().iter().any(|i| i.0 == name), "no icon {name}");
+    svg()
+        .path(format!("vesper/{name}.slash.svg"))
+        .size(px(16.))
+        .flex_none()
+}
+
+/// The slash alone, 16 px, to draw over an icon a little at a time (the call bar's mute and deafen).
+pub fn slash() -> Svg {
+    svg().path("vesper/slash.svg").size(px(16.)).flex_none()
 }
 
 /// The 16 px loading spinner (turn it with `with_animation`).
@@ -148,6 +176,13 @@ mod tests {
                 .contains(r#"stroke-width="2.25""#)
         );
         assert!(Assets.load("vesper/spinner.svg").unwrap().is_some());
+        let slashed = Assets.load("vesper/mic.slash.svg").unwrap().unwrap();
+        assert!(
+            std::str::from_utf8(&slashed)
+                .unwrap()
+                .contains(r#" M2 2L22 22""#)
+        );
+        assert!(Assets.load("vesper/slash.svg").unwrap().is_some());
         assert_eq!(
             Assets.list("vesper").unwrap().len(),
             n + 1 + share + WINDOW.len()

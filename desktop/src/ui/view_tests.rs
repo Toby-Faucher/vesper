@@ -8,6 +8,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use vesper_protocol::{ForceMute, Me, MessagePage, ServerMsg};
 
 use super::Vesper;
+use super::motion::Sun;
 use crate::model::{HEADPHONES, Phase, Screen};
 use crate::net::{Cmd, Event};
 use crate::voice::share::Size;
@@ -361,6 +362,13 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
         [Cmd::Voice(VoiceCmd::Start { call: 1, .. })],
         "{cmds:?}"
     );
+    view.read_with(cx, |v, _| {
+        assert_eq!(
+            v.side.sun(),
+            Some(Sun::Breathe),
+            "the band breathes while joining"
+        );
+    });
     apply(
         &view,
         cx,
@@ -431,7 +439,23 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("speaking-a").is_none());
     view.read_with(cx, |v, _| {
         assert_eq!(v.side.glow_target(), Some(1.), "the glow fades in");
+        assert_eq!(
+            v.side.sun(),
+            Some(Sun::Rise),
+            "the sun rises once on connect"
+        );
     });
+    // Motion B, idea 19: Bob's name in the sidebar gets the accent bar under it; the ring stays on his avatar.
+    let name = cx.debug_bounds("name-bar-1-b").expect("Bob's name bar");
+    let row = cx.debug_bounds("person-1-b").unwrap();
+    assert!(
+        name.size.height == gpui::px(2.) && name.bottom() <= row.bottom(),
+        "a 2 px bar inside his row: {name:?} {row:?}"
+    );
+    assert!(
+        cx.debug_bounds("name-bar-1-a").is_none(),
+        "not mine: I am quiet"
+    );
     // The room's name is drawn beside the timer, as wide as it needs (it was sized to nothing).
     let name = cx.debug_bounds("call-room").unwrap();
     let quality = cx.debug_bounds("call-quality").unwrap();
@@ -481,15 +505,39 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
         ],
         "{cmds:?}"
     );
-    // Talking while muted: "You are muted" in the status line, once the lost device is back.
+    // Motion B, idea 18: the mic keeps its icon and a slash draws over it from its top left.
+    settle(cx);
+    let mic = cx.debug_bounds("call-mute").unwrap();
+    let slash = cx
+        .debug_bounds("call-mute-slash")
+        .expect("the slash is drawn");
+    assert!(
+        inside(slash, mic) && slash.size.width == gpui::px(16.),
+        "over the icon, whole once drawn: {slash:?} {mic:?}"
+    );
+    // Talking while muted: "You're muted" over the mic, which shakes once, and nothing in the status line (one
+    // message, not two), once the lost device is back.
     for ev in [
         VoiceEvent::Devices(String::new()),
         VoiceEvent::MutedSpeech(true),
     ] {
         apply(&view, cx, Event::Voice { call: 1, ev });
     }
-    assert!(cx.debug_bounds("call-muted-speech").is_some());
-    view.read_with(cx, |v, _| assert!(v.model.call.muted_speech));
+    let hint = cx.debug_bounds("call-muted-hint").expect("the hint shows");
+    // The bar lost its second line with the device notice: the mic moved.
+    let mic = cx.debug_bounds("call-mute").unwrap();
+    assert!(
+        hint.bottom() <= mic.top() && hint.left() < mic.center().x && hint.right() > mic.center().x,
+        "above the mic, centred on it: {hint:?} {mic:?}"
+    );
+    view.read_with(cx, |v, _| {
+        assert!(v.model.call.muted_speech);
+        assert!(v.bar.heard().is_some(), "the shake started");
+    });
+    assert!(
+        cx.debug_bounds("call-muted-speech").is_none(),
+        "not in the status line"
+    );
     click(cx, "call-deafen");
     let cmds = drain(&mut rx);
     assert_matches!(
@@ -508,6 +556,12 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
         assert!(v.model.call.muted && v.model.call.deafened);
         assert!(!v.model.call.muted_speech, "deafened: no longer listening");
     });
+    settle(cx);
+    assert!(
+        cx.debug_bounds("call-deafen-slash").is_some(),
+        "deafen draws its own slash"
+    );
+    view.read_with(cx, |v, _| assert!(v.bar.heard().is_none(), "the hint went"));
 
     // A force mute: the button cannot unmute.
     apply(
@@ -650,6 +704,32 @@ fn the_share_panel_watches_every_share_and_fits_each_picture(cx: &mut TestAppCon
         }),
     );
     assert!(cx.debug_bounds("share-struggling").is_some());
+
+    // Motion B, idea 19: Bob speaks. His tile gets the accent edge inside its border and his name the bar; Cat's
+    // neither.
+    apply(
+        &view,
+        cx,
+        call(VoiceEvent::Speaking {
+            me: false,
+            peers: vec!["b".into()],
+        }),
+    );
+    let tile = cx.debug_bounds("share-tile-b").unwrap();
+    let edge = cx
+        .debug_bounds("share-speaking-b")
+        .expect("the accent edge");
+    assert!(
+        inside(edge, tile) && edge.size.width + gpui::px(3.) > tile.size.width,
+        "inside the border, all round: {edge:?} {tile:?}"
+    );
+    let bar = cx.debug_bounds("name-bar-b-Big").expect("the name bar");
+    assert!(
+        inside(bar, tile) && bar.size.height == gpui::px(2.),
+        "{bar:?}"
+    );
+    assert!(cx.debug_bounds("share-speaking-c").is_none());
+    assert!(cx.debug_bounds("name-bar-c-Big").is_none());
 
     // Point: the next click inside the picture goes to the server as 0 to 1 of it.
     drain(&mut rx);
@@ -2208,6 +2288,33 @@ fn search_asks_after_a_pause_and_jumps(cx: &mut TestAppContext) {
     });
 }
 
+/// A picture whose size the server sent takes that shape before it comes (nothing moves when it does); one without
+/// takes the largest box.
+#[gpui::test]
+fn a_picture_with_a_size_keeps_its_box_while_it_loads(cx: &mut TestAppContext) {
+    let (view, cx, _rx) = open(cx);
+    signed_in(&view, cx);
+    let (wide, plain) = ("ab".repeat(16), "cd".repeat(16));
+    let mut a = msg(30, "b", "");
+    a["attachments"] = json!([{ "id": wide, "name": "w.png", "mime": "image/png", "size": 100, "kind": "image",
+        "width": 1200, "height": 600 }]);
+    let mut b = msg(31, "b", "");
+    b["attachments"] = json!([{ "id": plain, "name": "p.png", "mime": "image/png", "size": 100, "kind": "image" }]);
+    let page: MessagePage = serde_json::from_value(
+        json!({ "messages": [a, b], "more_before": false, "more_after": false }),
+    )
+    .unwrap();
+    apply(&view, cx, Event::Latest { room: 1, page });
+    // The tagged row is as wide as the list; its height is the box's plus the 4 px above it.
+    let mut height = |id: &str| {
+        let b = cx.debug_bounds(tagged(format!("image-{id}"))).unwrap();
+        f32::from(b.size.height).round() - 4.
+    };
+    // 1200 x 600 scaled into 360 x 280 is 360 x 180.
+    assert_eq!(height(&wide), 180.);
+    assert_eq!(height(&plain), 280.);
+}
+
 /// A click on a picture opens the viewer in the app (not the system's), which fetches the full size once; Esc closes
 /// it and lets the picture go.
 #[gpui::test]
@@ -3359,10 +3466,41 @@ fn the_board_plays_a_clip_from_the_call_tray(cx: &mut TestAppContext) {
         [Cmd::Signal(ClientMsg::PlaySound { sound_id: 7 })]
     );
     view.read_with(cx, |v, _| assert!(v.model.sounds.to_play.is_empty()));
+    assert!(
+        cx.debug_bounds("clip-led-7-off").is_some(),
+        "the LED is off"
+    );
     cx.simulate_keystrokes("alt-1");
     assert_matches!(
         drain(&mut rx).as_slice(),
         [Cmd::Signal(ClientMsg::PlaySound { sound_id: 7 })]
+    );
+    // Motion B, idea 10: the key presses the pad for a moment, as a click does.
+    view.read_with(cx, |v, _| {
+        let (id, at) = v.board.key_down().expect("pressed from its key");
+        assert_eq!(id, 7);
+        assert!(v.board.down(7, at), "down for 120 ms");
+        assert!(!v.board.down(7, at + std::time::Duration::from_millis(130)));
+    });
+    // The server plays it: the LED lights and the bar fills once.
+    let at = cx.debug_bounds("clip-7").unwrap();
+    apply(
+        &view,
+        cx,
+        Event::Server(Box::new(ServerMsg::SoundPlay {
+            sound_id: 7,
+            user_id: "b".into(),
+        })),
+    );
+    assert!(cx.debug_bounds("clip-led-7-on").is_some(), "the LED is lit");
+    let bar = cx.debug_bounds("clip-bar-7").expect("the bar is drawn");
+    assert!(
+        bar.size.height == gpui::px(2.) && bar.size.width < at.size.width / 2.,
+        "a 2 px bar at its start: {bar:?}"
+    );
+    assert!(
+        bar.bottom() <= at.bottom() + gpui::px(5.),
+        "along the pad's foot"
     );
 }
 
@@ -3535,4 +3673,119 @@ fn twemoji_draws_standard_emoji_and_keeps_the_text(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("twemoji-credit").is_some());
     assert!(cx.debug_bounds("cc-by-link").is_some());
+}
+
+/// Motion B, ideas 4 and 8: an empty room shows the amber face over "No messages yet."; a switch's knob stretches toward
+/// its way while held and springs across when let go.
+#[gpui::test]
+fn an_empty_room_shows_the_face_and_switches_spring(cx: &mut TestAppContext) {
+    use super::settings::{At, Section};
+    use gpui::{MouseButton, point, px};
+    let (view, cx, mut rx) = open(cx);
+    cx.simulate_resize(gpui::size(px(1280.), px(2400.)));
+    signed_in(&view, cx);
+    view.update_in(cx, |v, window, cx| v.open_room(2, window, cx));
+    cx.run_until_parked();
+    let empty: MessagePage = serde_json::from_value(
+        json!({ "messages": [], "more_before": false, "more_after": false }),
+    )
+    .unwrap();
+    apply(
+        &view,
+        cx,
+        Event::Latest {
+            room: 2,
+            page: empty,
+        },
+    );
+    let face = cx.debug_bounds("face-open").expect("the face, eyes open");
+    assert_eq!(face.size.width, px(56.));
+    // It turns toward the pointer (under reduced motion: at once, no spring).
+    let rest = cx.debug_bounds("face-eye").unwrap();
+    cx.update(|_, cx| {
+        let mut t = super::theme::tokens(cx).clone();
+        t.motion.reduced = true;
+        cx.set_global(t);
+    });
+    cx.simulate_mouse_move(
+        face.center() + point(px(900.), px(0.)),
+        None,
+        Modifiers::none(),
+    );
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let turned = cx.debug_bounds("face-eye").unwrap();
+    assert!(
+        turned.left() > rest.left() + px(4.) && (turned.top() - rest.top()).abs() < px(1.),
+        "the eyes look right: {turned:?} {rest:?}"
+    );
+    // In a call it holds still, facing you.
+    click(cx, "join-voice");
+    apply(
+        &view,
+        cx,
+        Event::Voice {
+            call: 1,
+            ev: VoiceEvent::Offer("offer".into()),
+        },
+    );
+    let joined = ServerMsg::Joined {
+        user_id: "a".into(),
+        answer: "answer".into(),
+        peers: vec![],
+        session: 0,
+        ice_restart: false,
+    };
+    apply(&view, cx, Event::Server(Box::new(joined)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("face-open-still").is_some(),
+        "still in a call"
+    );
+    let still = cx.debug_bounds("face-eye").unwrap();
+    assert!(
+        (still.left() - rest.left()).abs() < px(0.5),
+        "facing you: {still:?} {rest:?}"
+    );
+    view.update_in(cx, |v, _, cx| v.act(crate::model::Model::leave_voice, cx));
+    cx.update(|_, cx| {
+        let mut t = super::theme::tokens(cx).clone();
+        t.motion.reduced = false;
+        cx.set_global(t);
+    });
+    drain(&mut rx);
+
+    view.update_in(cx, |v, window, cx| {
+        v.open_page(At::Settings(Section::Notifications), window, cx);
+    });
+    cx.run_until_parked();
+    let knob = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("settings-notify-mentions-knob")
+            .expect("the knob")
+    };
+    let on = knob(cx);
+    assert_eq!(on.size.width, px(12.));
+    let row = cx.debug_bounds("settings-notify-mentions").unwrap();
+    let at = row.origin + point(px(20.), px(16.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    settle(cx);
+    let held = knob(cx);
+    assert_eq!(held.size.width, px(15.), "it stretches while held");
+    assert!(
+        held.left() < on.left() && held.right() == on.right(),
+        "toward its way (left, as it is on): {held:?} {on:?}"
+    );
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    settle(cx);
+    settle(cx);
+    let off = knob(cx);
+    assert_eq!(off.size.width, px(12.));
+    assert!(
+        (on.left() - off.left() - px(12.)).abs() < px(0.5),
+        "it lands 12 px to the left: {off:?} {on:?}"
+    );
+    view.read_with(cx, |v, _| assert!(!v.model.settings.notify_mentions));
 }

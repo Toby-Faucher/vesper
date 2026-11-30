@@ -3,6 +3,8 @@
 //! then one status line: an error or a notice, and the noise filter at its end. It rises in when the call starts
 //! (`rise`). Without a call, what ended the last one shows under the room header (`call_status`).
 //! The call timer rolls its digits; the bar can be a small pill that opens on hover ([`Bar`]).
+//! Mute and deafen draw their slash over the icon, and talking while muted shakes the mic once with "You're muted"
+//! over it (3.0 motion B, idea 18).
 //!
 //! Share screen, its dialog and my share's card are in `send.rs`.
 //!
@@ -23,7 +25,7 @@ use gpui_component::slider::{SliderEvent, SliderState};
 
 use super::Vesper;
 use super::c::{self, Avatar, Ellipsis, IconButton, StatusKind, mix};
-use super::icons::icon;
+use super::icons::{icon, icon_slashed, slash};
 use super::motion::{self, RISE};
 use super::theme::{TEXT_SM, TEXT_XS, TextStepExt, tokens};
 use crate::link::{Grade, quality, quality_text};
@@ -50,6 +52,16 @@ pub struct Bar {
     inner: Rc<Cell<Size<Pixels>>>,
     /// From this size and radius, since then.
     morph: Option<(Size<Pixels>, Pixels, Instant)>,
+    /// The mic heard you while muted, last frame, and since when this time: the shake and the hint (motion B).
+    heard: Option<Instant>,
+}
+
+impl Bar {
+    /// Since when "You're muted" shows over the mic (and the mic shook), while it does.
+    #[cfg(test)]
+    pub fn heard(&self) -> Option<Instant> {
+        self.heard
+    }
 }
 
 /// The call timer: m:ss, and h:mm:ss from an hour on (`clock.ts`).
@@ -84,8 +96,9 @@ pub fn force_muted_text(until_ms: Option<i64>, now_ms: i64, loc: Locale) -> Stri
         format!("A moderator muted you until {} {time}.", end.format("%A"))
     }
 }
-/// The web's `MUTED_SPEECH` (`muted-speech.ts`).
-pub const MUTED_SPEECH: &str = "You are muted. Unmute to be heard.";
+/// The web's `MUTED_HINT` (`muted-speech.ts`): over the mic, which shakes once as it shows. It replaced the status line's
+/// "You are muted. Unmute to be heard." (one message, not two).
+pub const MUTED_HINT: &str = "You're muted";
 
 impl Vesper {
     /// Runs one model action and redraws.
@@ -191,6 +204,22 @@ impl Vesper {
                 && !c.muted_speech
         };
         let compact = small && !self.bar.peek && quiet;
+        // Motion B, idea 18: talking while muted (at most once a minute, the model's `muted_speech`) shakes the mic once
+        // and shows "You're muted" over it while it lasts. A folded bar opens for it (`quiet` above).
+        if !self.model.call.muted_speech {
+            self.bar.heard = None;
+        } else if self.bar.heard.is_none() {
+            self.bar.heard = Some(now);
+        }
+        let heard = self.bar.heard;
+        let shake = heard.and_then(|at| motion::shake(&t.motion, at, now));
+        let hint = heard.map(|at| {
+            let x = motion::fraction(at, now, t.motion.or(t.motion.dur_2, Duration::ZERO));
+            motion::ease(t.motion.ease_out)(x)
+        });
+        if shake.is_some() || hint.is_some_and(|e| e < 1.) {
+            window.request_animation_frame();
+        }
         // The tray is square, docked in the pane's own rounded corners; the pill is round.
         let radius = if compact { px(PILL_H / 2.) } else { px(0.) };
         self.bar.small = small;
@@ -279,8 +308,6 @@ impl Vesper {
             Some(("call-echo", c.echo_off.clone()))
         } else if c.headphones {
             Some(("call-headphones", HEADPHONES.to_string()))
-        } else if c.muted_speech {
-            Some(("call-muted-speech", MUTED_SPEECH.to_string()))
         } else {
             None
         };
@@ -423,27 +450,31 @@ impl Vesper {
                     ),
             )
             .child(
-                div().debug_selector(|| "call-mute".into()).child(
-                    IconButton::new("call-mute", if muted { "micOff" } else { "mic" })
+                slashed(
+                    "call-mute",
+                    IconButton::new("call-mute", "mic")
                         .danger(muted)
                         .disabled(forced)
                         .on_click(cx.listener(|this, _, _, cx| this.act(Model::toggle_mute, cx))),
-                ),
+                    muted || forced,
+                    if forced { t.fg_disabled } else { t.danger_fg },
+                    window,
+                    cx,
+                )
+                .left(px(shake.unwrap_or(0.)))
+                .when_some(hint, |d, e| d.child(muted_hint(e, &t))),
             )
-            .child(
-                div().debug_selector(|| "call-deafen".into()).child(
-                    IconButton::new(
-                        "call-deafen",
-                        if deafened {
-                            "headphonesOff"
-                        } else {
-                            "headphones"
-                        },
-                    )
+            // Deafen does not mute in vesper: its slash is its own, and the mic's does not follow it.
+            .child(slashed(
+                "call-deafen",
+                IconButton::new("call-deafen", "headphones")
                     .danger(deafened)
                     .on_click(cx.listener(|this, _, _, cx| this.act(Model::toggle_deafen, cx))),
-                ),
-            )
+                deafened,
+                t.danger_fg,
+                window,
+                cx,
+            ))
             .children(share)
             .children(sounds)
             .when_some(ptt, |d, (key, held)| d.child(ptt_pill(&key, held, &t)))
@@ -594,11 +625,12 @@ impl Vesper {
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| this.bar_hover(true, cx)))
                 .child(
-                    icon(if muted || forced { "micOff" } else { "mic" }).text_color(if muted {
-                        t.danger_fg
+                    if muted || forced {
+                        icon_slashed("mic")
                     } else {
-                        t.fg_2
-                    }),
+                        icon("mic")
+                    }
+                    .text_color(if muted { t.danger_fg } else { t.fg_2 }),
                 )
                 .child(
                     div()
@@ -738,6 +770,72 @@ pub fn noise_line(filter: &str) -> String {
     } else {
         format!("Noise suppression: {mode} ({why})")
     }
+}
+
+/// Mute and deafen (motion B, idea 18): the icon stays and a slash draws over it from the top left in `--dur-slash`,
+/// and goes back the same way; at once under reduced motion. The web draws it with a dash offset; here a box over the
+/// icon grows from its top left corner and shows the slash a little at a time (two frames once it rests: with and
+/// without). `id` is the button's and its test selector; the slash is `<id>-slash` while drawn.
+fn slashed(
+    id: &'static str,
+    button: IconButton,
+    on: bool,
+    color: gpui::Rgba,
+    window: &mut Window,
+    cx: &mut Context<Vesper>,
+) -> Div {
+    let m = tokens(cx).motion.clone();
+    let p = motion::follow(
+        ElementId::Name(format!("{id}-slash").into()),
+        if on { 1. } else { 0. },
+        m.or(m.dur_slash, Duration::ZERO),
+        window,
+        cx,
+    );
+    div()
+        .relative()
+        .flex_none()
+        .debug_selector(move || id.into())
+        .child(button)
+        .when(p > 0., |d| {
+            d.child(
+                div()
+                    .debug_selector(move || format!("{id}-slash"))
+                    .absolute()
+                    .left(px(8.))
+                    .top(px(8.))
+                    .size(px(16. * p))
+                    .overflow_hidden()
+                    .child(slash().text_color(color)),
+            )
+        })
+}
+
+/// "You're muted" over the mic (`.bub` in CallBar.svelte): `--danger-fg` on `--bg-raised` in a `--danger-line` border,
+/// 8 px above the button, coming in with the pop pose (`e`, 0 to 1: its opacity and the last 4 px up).
+fn muted_hint(e: f32, t: &super::theme::Tokens) -> Div {
+    div()
+        .absolute()
+        .bottom(px(40. - 4. * (1. - e)))
+        .left(px(-96.))
+        .right(px(-96.))
+        .flex()
+        .justify_center()
+        .opacity(e)
+        .child(
+            div()
+                .debug_selector(|| "call-muted-hint".into())
+                .px(px(8.))
+                .py(px(2.))
+                .border_1()
+                .border_color(t.danger_line)
+                .rounded(t.radius_sm)
+                .bg(t.bg_raised)
+                .text_color(t.danger_fg)
+                .text_step(TEXT_XS)
+                .whitespace_nowrap()
+                .child(MUTED_HINT),
+        )
 }
 
 /// The push-to-talk pill: both texts take the same place, so it keeps its width while the key goes down and up.
