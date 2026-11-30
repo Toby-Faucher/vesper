@@ -258,7 +258,7 @@ impl Vesper {
             user_id: u.user_id.clone(),
             name: u.display_name.clone(),
             room_id: room,
-            muted: m.call.muted,
+            muted: m.call.shown_muted(),
             deafened: m.call.deafened,
             force_muted: m.call.force_muted,
             share: None,

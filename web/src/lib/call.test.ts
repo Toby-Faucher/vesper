@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CALL_ENDED, ROOM_GONE, callEvent, idleCall } from './call';
+import { CALL_ENDED, ROOM_GONE, callEvent, idleCall, micOff, shownMuted, toggledMute, wireVoiceState } from './call';
 import { forceMutedText } from './force-mute';
 
 const me = 'a'.repeat(32);
@@ -47,5 +47,36 @@ describe('forceMutedText', () => {
     const text = forceMutedText(at(9, 30, 30), at(23, 0));
     const day = new Date(at(9, 30, 30)).toLocaleDateString([], { weekday: 'long' });
     expect(text.startsWith(`A moderator muted you until ${day} `)).toBe(true);
+  });
+});
+
+describe('deafen mutes too', () => {
+  const f = (muted: boolean, deafened: boolean, forceMuted = false) => ({ muted, deafened, forceMuted });
+  it('deafened: the mic is off, the mute button shows muted, and peers are told muted', () => {
+    expect(micOff(f(false, true))).toBe(true);
+    expect(shownMuted(f(false, true))).toBe(true);
+    expect(wireVoiceState(f(false, true))).toEqual({ muted: true, deafened: true });
+    expect(micOff(f(false, false))).toBe(false);
+    expect(wireVoiceState(f(false, false))).toEqual({ muted: false, deafened: false });
+  });
+  it('undeafen gives back the mute by hand, because deafen never touches it', () => {
+    // toggleDeafen flips `deafened` alone: what is left is the mute you had.
+    expect(micOff(f(false, false))).toBe(false);
+    expect(micOff(f(true, false))).toBe(true);
+    expect(wireVoiceState(f(true, false))).toEqual({ muted: true, deafened: false });
+  });
+  it('unmuting while deafened undeafens too, whatever the mute by hand was', () => {
+    expect(toggledMute(f(false, true))).toEqual({ muted: false, deafened: false });
+    expect(toggledMute(f(true, true))).toEqual({ muted: false, deafened: false });
+    expect(toggledMute(f(false, false))).toEqual({ muted: true, deafened: false });
+    expect(toggledMute(f(true, false))).toEqual({ muted: false, deafened: false });
+  });
+  it('a force-mute holds: mute does nothing, and the mic stays off once undeafened', () => {
+    expect(toggledMute(f(true, true, true))).toEqual({ muted: true, deafened: true });
+    expect(toggledMute(f(true, false, true))).toEqual({ muted: true, deafened: false });
+    expect(micOff(f(true, false, true))).toBe(true);
+    // force_muted sets `muted` as it comes, so a lift while deafened leaves you muted after undeafen
+    expect(callEvent({ type: 'force_muted', muted: true }, inCall).muted).toBe(true);
+    expect(micOff(f(false, false, true))).toBe(true);
   });
 });

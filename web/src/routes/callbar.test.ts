@@ -57,7 +57,9 @@ import tile from './ShareTile.svelte?raw';
 import presence from './PresenceList.svelte?raw';
 
 it('mute_and_deafen_keep_their_icon_and_draw_a_slash', () => {
-  expect(src).toContain('{@render slashed(I.mic, voice.muted || voice.forceMuted)}</IconButton>');
+  // deafen mutes too, so its slash draws on both icons (shownMuted)
+  expect(src).toContain('const mutedNow = $derived(shownMuted(voice));');
+  expect(src).toContain('{@render slashed(I.mic, mutedNow)}</IconButton>');
   expect(src).toContain('{@render slashed(I.headphones, voice.deafened)}</IconButton>');
   expect(ib).toContain('{#if children}{@render children()}');
   // the slash is a dash drawn over --dur-slash; app.css's reduced-motion rule makes it instant

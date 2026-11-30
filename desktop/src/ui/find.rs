@@ -598,7 +598,7 @@ impl Vesper {
             let c = &m.call;
             items.push(act(
                 "mute",
-                (if c.muted { "Unmute" } else { "Mute" }).into(),
+                (if c.shown_muted() { "Unmute" } else { "Mute" }).into(),
                 Some("mute"),
             ));
             items.push(act(

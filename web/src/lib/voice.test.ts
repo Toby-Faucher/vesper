@@ -409,6 +409,45 @@ describe('in a call', () => {
     expect(voice).toMatchObject({ forceMuted: false, muted: true });
   });
 
+  it('deafen mutes the mic and tells peers muted; undeafen gives back what you had', async () => {
+    const { cap } = await joined();
+    sig.sent.length = 0;
+    v.toggleDeafen();
+    expect(voice).toMatchObject({ muted: false, deafened: true });
+    expect(cap.setLive).toHaveBeenLastCalledWith(false);
+    expect(sig.sent).toContainEqual({ type: 'set_voice_state', muted: true, deafened: true });
+    v.toggleDeafen();
+    expect(cap.setLive).toHaveBeenLastCalledWith(true);
+    expect(sig.sent.at(-1)).toEqual({ type: 'set_voice_state', muted: false, deafened: false });
+    v.toggleMute(); // muted by hand, then deafen and undeafen: still muted
+    v.toggleDeafen();
+    v.toggleDeafen();
+    expect(voice).toMatchObject({ muted: true, deafened: false });
+    expect(cap.setLive).toHaveBeenLastCalledWith(false);
+    expect(sig.sent.at(-1)).toEqual({ type: 'set_voice_state', muted: true, deafened: false });
+  });
+
+  it('unmuting while deafened undeafens too', async () => {
+    const { cap } = await joined();
+    v.toggleMute();
+    v.toggleDeafen();
+    v.toggleMute();
+    expect(voice).toMatchObject({ muted: false, deafened: false });
+    expect(cap.setLive).toHaveBeenLastCalledWith(true);
+    expect(sig.sent.at(-1)).toEqual({ type: 'set_voice_state', muted: false, deafened: false });
+  });
+
+  it('undeafen does not lift a force-mute, and mute cannot undeafen while one holds', async () => {
+    const { cap } = await joined();
+    v.toggleDeafen();
+    sig.emit({ type: 'force_muted', muted: true });
+    v.toggleMute();
+    expect(voice).toMatchObject({ muted: true, deafened: true, forceMuted: true });
+    v.toggleDeafen();
+    expect(voice).toMatchObject({ muted: true, deafened: false, forceMuted: true });
+    expect(cap.setLive).toHaveBeenLastCalledWith(false);
+  });
+
   it('a timed force_muted keeps its end until it lifts', async () => {
     await joined();
     sig.emit({ type: 'force_muted', muted: true, until_ms: 1_000_000 });
