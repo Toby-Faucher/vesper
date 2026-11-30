@@ -237,10 +237,11 @@ pub fn bgra(p: &Picture, w: u32, h: u32) -> Vec<u8> {
         to_bgra(p, &mut out);
         return out;
     }
-    // Kept between pictures (each decoder thread's): the scaled planes and the resizer's buffers.
-    thread_local!(static SCALED: std::cell::RefCell<(Vec<u8>, fr::Resizer)> =
-        std::cell::RefCell::new((Vec::new(), fr::Resizer::new())));
-    SCALED.with_borrow_mut(|(buf, resizer)| {
+    // Kept between pictures (each decoder thread's): the scaled planes, a plane padded to whole rows, and the
+    // resizer's buffers.
+    thread_local!(static SCALED: std::cell::RefCell<(Vec<u8>, Vec<u8>, fr::Resizer)> =
+        std::cell::RefCell::new((Vec::new(), Vec::new(), fr::Resizer::new())));
+    SCALED.with_borrow_mut(|(buf, pad, resizer)| {
         let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
         let (yn, cn) = (w as usize * h as usize, cw as usize * ch as usize);
         buf.resize(yn + 2 * cn, 0);
@@ -269,7 +270,7 @@ pub fn bgra(p: &Picture, w: u32, h: u32) -> Vec<u8> {
             ),
         ];
         for (src, stride, sw, sh, dst, dw, dh) in planes {
-            if scale_plane(resizer, src, stride, sw, sh, dst, dw, dh).is_none() {
+            if scale_plane(resizer, pad, src, stride, sw, sh, dst, dw, dh).is_none() {
                 return;
             }
         }
@@ -290,9 +291,11 @@ pub fn bgra(p: &Picture, w: u32, h: u32) -> Vec<u8> {
 use fast_image_resize as fr;
 
 /// One plane of `sw` x `sh` (rows `stride` apart) scaled into `dst` of `dw` x `dh`; none if either cannot be read.
+/// A plane that ends at its last pixel (libvpx's do) is copied into `pad` with a whole last row first.
 #[allow(clippy::too_many_arguments)]
 fn scale_plane(
     r: &mut fr::Resizer,
+    pad: &mut Vec<u8>,
     src: &[u8],
     stride: usize,
     sw: u32,
@@ -301,7 +304,17 @@ fn scale_plane(
     dw: u32,
     dh: u32,
 ) -> Option<()> {
-    // The rows' padding is read as pixels on the right, then cut off (the filter never reads past the cut).
+    // The rows' padding is read as pixels on the right, then cut off (the filter never reads past the cut). So the
+    // image needs `stride` bytes for every row, the last one too.
+    let whole = stride.checked_mul(sh as usize)?;
+    let src: &[u8] = if src.len() < whole {
+        pad.clear();
+        pad.extend_from_slice(src);
+        pad.resize(whole, 0);
+        pad
+    } else {
+        src
+    };
     let padded = fr::images::ImageRef::new(stride as u32, sh, src, fr::PixelType::U8).ok()?;
     let from = fr::images::CroppedImage::new(&padded, 0, 0, sw, sh).ok()?;
     let mut to = fr::images::Image::from_slice_u8(dw, dh, dst, fr::PixelType::U8).ok()?;
@@ -435,6 +448,72 @@ mod tests {
         wait("a picture", || !got.lock().unwrap().is_empty());
         let f = got.lock().unwrap()[0].clone();
         assert_eq!((f.width, f.height, f.bgra.len()), (32, 24, 32 * 24 * 4));
+    }
+
+    #[test]
+    fn a_scaled_down_picture_is_the_same_from_either_decoder() {
+        // libvpx's planes end at the last visible pixel, not a whole stride after it. Scaled down from those, a
+        // picture once came out all zero (transparent), and one that waited for the UI (packed again) did not: the
+        // tile flickered between the share and nothing.
+        let frames = solid(64, 48, (81, 90, 240), 3);
+        for backend in [Backend::Libvpx, Backend::Rust] {
+            let mut d = Decoder::new(backend);
+            for (i, f) in frames.iter().enumerate() {
+                let Some(p) = d.decode(f).unwrap() else {
+                    continue;
+                };
+                let packed = p.to_i420();
+                let again = Picture::from_i420(&packed, p.width, p.height).unwrap();
+                let (direct, waited) = (bgra(&p, 32, 24), bgra(&again, 32, 24));
+                assert_eq!(
+                    direct, waited,
+                    "{backend:?} frame {i}: as decoded and as held back"
+                );
+                let f = Frame {
+                    user_id: "ann".into(),
+                    width: 32,
+                    height: 24,
+                    bgra: Arc::new(direct),
+                };
+                let [b, g, r] = mean(&f);
+                assert!(
+                    r > 200 && g < 50 && b < 50,
+                    "{backend:?} frame {i}: red, {r} {g} {b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_picture_shown_in_a_smaller_tile_is_the_share() {
+        // The decoder thread as the UI sees it, with libvpx and a tile half the share's size: every picture handed
+        // over is opaque red. Before, each one decoded straight to the UI was blank, and the tile flickered.
+        let got = Arc::new(Mutex::new(Vec::<Frame>::new()));
+        let g = got.clone();
+        // A UI that takes each picture at once (a copy; the original drops, so the next one comes).
+        let mut video = Video::with(Backend::Libvpx, move |f| {
+            g.lock().unwrap().push(Frame {
+                bgra: Arc::new((*f.bgra).clone()),
+                ..f
+            });
+        });
+        video.size("ann".into(), 32, 24);
+        video.watch("ann".into(), true);
+        let frames = solid(64, 48, (81, 90, 240), 12);
+        let n = frames.len();
+        for f in frames {
+            assert!(video.frame("ann".into(), f, false));
+        }
+        wait("the pictures", || got.lock().unwrap().len() == n);
+        for (i, f) in got.lock().unwrap().iter().enumerate() {
+            assert_eq!((f.width, f.height), (32, 24));
+            let [b, g, r] = mean(f);
+            let opaque = f.bgra.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+            assert!(
+                opaque && r > 200 && g < 50 && b < 50,
+                "picture {i}: red and opaque, {r} {g} {b} {opaque}"
+            );
+        }
     }
 
     fn wait(what: &str, done: impl Fn() -> bool) {

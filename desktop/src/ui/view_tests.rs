@@ -1761,6 +1761,77 @@ fn a_minimised_window_stops_watching(cx: &mut TestAppContext) {
     assert_off_due(&view, cx);
 }
 
+/// A share tile's controls show while the pointer is on the tile or on the controls themselves, and go once it
+/// leaves both. They occlude the tile (a click on a button never points), so the tile alone counted as left the moment
+/// the pointer reached them, and they faded out under it.
+#[gpui::test]
+fn share_controls_stay_while_the_pointer_is_on_them(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    watching_bob(&view, cx, &mut rx);
+    apply(
+        &view,
+        cx,
+        Event::Voice {
+            call: 1,
+            ev: VoiceEvent::Frame(frame()),
+        },
+    );
+    let shown = |view: &Entity<Vesper>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |v, _| v.share.controls_shown("b-Big"))
+    };
+    let mv = |cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>| {
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.run_until_parked();
+    };
+    let tile = cx.debug_bounds("share-tile-b").expect("the tile");
+    let controls = cx.debug_bounds("share-controls-b").expect("the controls");
+    let zoom = cx.debug_bounds("share-zoom-b").expect("a button");
+    assert!(inside(controls, tile));
+    assert!(!shown(&view, cx));
+
+    mv(cx, tile.center());
+    assert!(shown(&view, cx), "on the picture");
+    mv(
+        cx,
+        controls.origin + gpui::point(gpui::px(1.), gpui::px(1.)),
+    );
+    assert!(shown(&view, cx), "on the controls' edge");
+    mv(cx, zoom.center());
+    assert!(shown(&view, cx), "on a button");
+    // Still there once a fade would have run out.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(shown(&view, cx), "still on a button");
+    // Back on the picture, then off the tile.
+    mv(cx, tile.center());
+    assert!(shown(&view, cx));
+    mv(
+        cx,
+        gpui::point(
+            tile.origin.x + tile.size.width / 2.,
+            tile.origin.y - gpui::px(4.),
+        ),
+    );
+    assert!(!shown(&view, cx), "off the tile");
+    // Straight from outside onto the controls.
+    mv(cx, zoom.center());
+    assert!(shown(&view, cx));
+    // A click on Zoom zooms, and does not point (the controls still take the click).
+    drain(&mut rx);
+    cx.simulate_click(zoom.center(), Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(v.share.zoom.contains_key("b"));
+        assert!(v.model.call.markers.is_empty());
+    });
+    assert!(
+        !drain(&mut rx)
+            .iter()
+            .any(|c| matches!(c, Cmd::Signal(ClientMsg::Point { .. })))
+    );
+}
+
 /// Each room keeps its own draft, like the web: text typed in one never goes to another.
 #[gpui::test]
 fn each_room_keeps_its_draft(cx: &mut TestAppContext) {
