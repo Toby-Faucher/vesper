@@ -1720,10 +1720,15 @@ impl Vesper {
                         cx,
                     ))
                 }
-                // Drawn before and let go: its own size while it comes back (from the disk, `media.rs`).
-                Img::Loading => match self.image_sizes.get(&a.id) {
-                    Some(&(w, h)) => boxed(w, h),
-                    None => boxed(BOX.0 as f32, BOX.1 as f32),
+                // Drawn before and let go: its own size while it comes back (from the disk, `media.rs`). Else the
+                // size the server measured (v3.0), so nothing moves when it comes; else the largest box.
+                Img::Loading => match (self.image_sizes.get(&a.id), a.width.zip(a.height)) {
+                    (Some(&(w, h)), _) => boxed(w, h),
+                    (None, Some((w, h))) => {
+                        let (w, h) = fit(w, h);
+                        boxed(w as f32, h as f32)
+                    }
+                    (None, None) => boxed(BOX.0 as f32, BOX.1 as f32),
                 },
                 Img::Failed => boxed(BOX.0 as f32, 48.)
                     .flex()

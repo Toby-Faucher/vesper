@@ -4,7 +4,9 @@
   // Primary is the amber fill: at most one per view. Call is the primary for Join voice: the accent as a gradient, a
   // heavier icon, and a soft glow on hover. The rest of the attributes (aria-*, data-*) pass through.
   // `loading`: a spinner over the hidden label (same width), aria-busy, and clicks do nothing. It stays focusable (not
-  // disabled), so keyboard focus is not lost while a send or a save runs. aria-disabled="true" looks disabled and ignores
+  // disabled), so keyboard focus is not lost while a send or a save runs.
+  // Primary, call and secondary buttons carry a soft light under the pointer (3.0 motion, idea 2): --x and --y follow it
+  // while hovered; nothing runs at rest. aria-disabled="true" looks disabled and ignores
   // clicks the same way, for a button that must stay focusable (Join voice while offline).
   let {
     variant = 'secondary',
@@ -31,6 +33,7 @@
   class="btn {variant} {size}"
   aria-busy={loading || undefined}
   aria-disabled={loading || rest['aria-disabled']}
+  onpointermove={(e) => { const r = e.currentTarget.getBoundingClientRect(); e.currentTarget.style.setProperty('--x', `${e.clientX - r.left}px`); e.currentTarget.style.setProperty('--y', `${e.clientY - r.top}px`); }}
   onclick={(e) => (loading || String(rest['aria-disabled']) === 'true' ? e.preventDefault() : onclick?.(e))}
 >
   <span class="label">{@render children()}</span>
@@ -56,6 +59,17 @@
     user-select: none;
     transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out);
   }
+  /* The light under the pointer: on hover only, under the label (the button is isolated). Reduced motion: none. */
+  .btn { isolation: isolate; }
+  .primary::before, .call::before, .secondary::before {
+    content: ''; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0;
+    background: radial-gradient(120px circle at var(--x, 50%) var(--y, 50%), var(--btn-light), transparent 70%);
+    transition: opacity var(--dur-2) var(--ease-out);
+  }
+  .secondary::before { background: radial-gradient(110px circle at var(--x, 50%) var(--y, 50%), var(--btn-light-line), transparent 70%); }
+  .btn:hover:enabled:not([aria-disabled='true'])::before { opacity: 1; }
+  .secondary:hover:enabled:not([aria-disabled='true']) { border-color: var(--accent-line); }
+  @media (prefers-reduced-motion: reduce) { .btn::before { display: none; } }
   /* Press feedback, plain CSS like hover: the button sinks a little while held. */
   @media (prefers-reduced-motion: no-preference) { .btn:active:enabled:not([aria-disabled='true']) { transform: scale(0.97); } }
   .md { height: 32px; padding: 0 12px; }
