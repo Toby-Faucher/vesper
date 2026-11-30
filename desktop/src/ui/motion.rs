@@ -451,6 +451,20 @@ impl Slide {
         window: &mut Window,
         cx: &App,
     ) -> Div {
+        self.under_marked(container, radius, color, None, window, cx)
+    }
+
+    /// [`Slide::under`] whose fill also carries a marker bar (`bar`: the switcher's 2 px accent bar, drawn by
+    /// [`marker_bar`]) while it glides.
+    pub fn under_marked(
+        &self,
+        container: Div,
+        radius: Pixels,
+        color: impl Into<gpui::Hsla>,
+        bar: Option<gpui::Hsla>,
+        window: &mut Window,
+        cx: &App,
+    ) -> Div {
         let fill = self.fill(window, cx);
         let s = self.0.clone();
         let color = color.into();
@@ -473,7 +487,8 @@ impl Slide {
                         .w(b.size.width)
                         .h(b.size.height)
                         .rounded(radius)
-                        .bg(color),
+                        .bg(color)
+                        .when_some(bar, |d, c| d.child(marker_bar(c))),
                 )
             })
     }
@@ -490,6 +505,19 @@ impl Slide {
         .absolute()
         .size_full()
     }
+}
+
+/// The switcher's marker bar (`.marker::before` in Switcher.svelte): 2 px of `color` at the left of a 36 px row, 16 px
+/// tall.
+pub fn marker_bar(color: gpui::Hsla) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top(px(10.))
+        .bottom(px(10.))
+        .w(px(2.))
+        .rounded(px(2.))
+        .bg(color)
 }
 
 /// Number flip (`roll` in motion.ts, `Roll.svelte`): `text` with each digit that changed since the last frame rolling,

@@ -201,6 +201,12 @@ once. The mockup's floating label is left out: Vesper's fields put the label abo
 already stays readable, so there is no placeholder label to float. The desktop draws the line on the composer (the
 `composer-box`), growing from the press.
 
+**The switcher (Ctrl K)** pops open like every dialog. The letters that match the query are amber in the strong weight (in
+the light scheme the active row keeps its text colour and underlines them in amber, since amber there is 3.3:1 on the
+marker). The active row is a marker under the list: its fill and a 2 px amber bar at the left. It slides to the next row
+on an arrow key or the pointer (the selection pill's `--dur-3` and `--ease-glide`, a CSS transition) and jumps when the list changes (typing, opening).
+Reduced motion: it jumps. The desktop switcher has the same marks, bar and slide.
+
 Also: the fold chevron of a room's people turns over `--dur-2` (one icon rotated, not two swapped), and the reply bar
 comes in with `swap`. An unpinned row leaves with `row`. The call timer counts from when the bar appeared on this
 device, m:ss, then h:mm:ss. The selected room's fill
