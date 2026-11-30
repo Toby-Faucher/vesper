@@ -491,6 +491,25 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
         );
     });
 
+    // Deafen mutes too: the mic's slash draws with the headphones', and Unmute undeafens as well. (The test's
+    // debug_bounds keep an element once drawn, so a slash going away is checked on the model.)
+    click(cx, "call-deafen");
+    drain(&mut rx);
+    settle(cx);
+    assert!(
+        cx.debug_bounds("call-mute-slash").is_some(),
+        "deafened: the mic is slashed"
+    );
+    assert!(cx.debug_bounds("call-deafen-slash").is_some());
+    click(cx, "call-mute");
+    drain(&mut rx);
+    view.read_with(cx, |v, _| {
+        assert!(
+            !v.model.call.muted && !v.model.call.deafened,
+            "unmute undeafens"
+        );
+    });
+
     click(cx, "call-mute");
     let cmds = drain(&mut rx);
     assert_matches!(
@@ -544,6 +563,7 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
         cmds.as_slice(),
         [
             Cmd::Voice(VoiceCmd::Deafened(true)),
+            Cmd::Voice(VoiceCmd::Muted(true)),
             Cmd::Voice(VoiceCmd::Listen(false)),
             Cmd::Signal(ClientMsg::SetVoiceState {
                 muted: true,
@@ -560,6 +580,10 @@ fn the_call_bar_joins_mutes_deafens_and_leaves(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("call-deafen-slash").is_some(),
         "deafen draws its own slash"
+    );
+    assert!(
+        cx.debug_bounds("call-mute-slash").is_some(),
+        "and the mic keeps its slash: deafen mutes too"
     );
     view.read_with(cx, |v, _| assert!(v.bar.heard().is_none(), "the hint went"));
 

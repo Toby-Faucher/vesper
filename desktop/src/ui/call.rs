@@ -262,7 +262,7 @@ impl Vesper {
         let ptt = set
             .push_to_talk
             .then(|| (crate::voice::ptt::key_label(&set.ptt_key), m.ptt_open));
-        let (muted, deafened, forced) = (c.muted, c.deafened, c.force_muted);
+        let (muted, deafened, forced) = (c.shown_muted(), c.deafened, c.force_muted);
         let me = s.my_id().to_string();
         // You first, then the others in the call, as the web's `people`.
         let mut people: Vec<(String, String, String, bool)> =
@@ -456,7 +456,7 @@ impl Vesper {
                         .danger(muted)
                         .disabled(forced)
                         .on_click(cx.listener(|this, _, _, cx| this.act(Model::toggle_mute, cx))),
-                    muted || forced,
+                    muted,
                     if forced { t.fg_disabled } else { t.danger_fg },
                     window,
                     cx,
@@ -464,7 +464,7 @@ impl Vesper {
                 .left(px(shake.unwrap_or(0.)))
                 .when_some(hint, |d, e| d.child(muted_hint(e, &t))),
             )
-            // Deafen does not mute in vesper: its slash is its own, and the mic's does not follow it.
+            // Deafen mutes too, so its slash draws on both icons (`Call::shown_muted`).
             .child(slashed(
                 "call-deafen",
                 IconButton::new("call-deafen", "headphones")
@@ -625,7 +625,7 @@ impl Vesper {
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| this.bar_hover(true, cx)))
                 .child(
-                    if muted || forced {
+                    if muted {
                         icon_slashed("mic")
                     } else {
                         icon("mic")

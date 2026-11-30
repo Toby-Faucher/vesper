@@ -1,6 +1,6 @@
 // The voice call, moved from Room.svelte so it outlives the screen that shows it.
 import { tick, untrack } from 'svelte';
-import { callEvent, idleCall } from './call';
+import { callEvent, idleCall, micOff, toggledMute, wireVoiceState } from './call';
 import { onLogout, session } from './session.svelte';
 import type { Playback } from './playback';
 import { restoreVolumes, saveVolumes } from './volume';
@@ -128,15 +128,17 @@ export const preloadCall = (): Promise<unknown> => loadCall().catch(() => {});
 
 // Push to talk is mute-gated: the track is live only when not muted and (PTT off or key held).
 function applyTrack() {
-  voice.capture?.setLive(trackLive(voice.muted, voice.settings.pushToTalk.enabled, voice.pttHeld));
+  voice.capture?.setLive(trackLive(micOff(voice), voice.settings.pushToTalk.enabled, voice.pttHeld));
 }
 function sendVoiceState() {
-  session.sig?.send({ type: 'set_voice_state', muted: voice.muted, deafened: voice.deafened });
+  session.sig?.send({ type: 'set_voice_state', ...wireVoiceState(voice) });
 }
 export function toggleMute(): void {
   if (voice.forceMuted) return;
-  voice.muted = !voice.muted;
+  const wasDeafened = voice.deafened;
+  ({ muted: voice.muted, deafened: voice.deafened } = toggledMute(voice));
   if (!voice.muted) voice.mutedSpeech = false; // the next poll would too
+  if (wasDeafened !== voice.deafened) playback?.setDeafened(voice.deafened);
   applyTrack();
   sendVoiceState();
 }
@@ -272,7 +274,7 @@ export function startVoice(): () => void {
       untrack(() => {
         if (!mediaUp()) return rejoinLater(voice.joinedRoom); // the media died meanwhile: nothing to keep
         callRebind?.(s);
-        s.send({ type: 'resume', room_id: voice.joinedRoom ?? 0, session: callSession, muted: voice.muted, deafened: voice.deafened });
+        s.send({ type: 'resume', room_id: voice.joinedRoom ?? 0, session: callSession, ...wireVoiceState(voice) });
       });
     });
     // Call events on the shared socket. It is replaced after a reconnect, so this re-subscribes.
@@ -362,8 +364,10 @@ export function setLevelling(on: boolean): void {
   playback?.setLevelling(on);
 }
 export function toggleDeafen(): void {
+  // Deafen mutes the mic too; undeafen gives back the mute you had by hand (call.ts).
   voice.deafened = !voice.deafened;
   playback?.setDeafened(voice.deafened);
+  applyTrack();
   sendVoiceState();
 }
 // A slider drag sends about 60 values a second: save at most every 250 ms, always including the last one.
@@ -566,7 +570,7 @@ export async function join(roomId: number): Promise<boolean> {
     poll = setInterval(() => {
       const next = playback?.speaking() ?? new Set<string>();
       if (next.size !== voice.speaking.size || [...next].some((i) => !voice.speaking.has(i))) voice.speaking = next;
-      const gated = !trackLive(voice.muted, voice.settings.pushToTalk.enabled, voice.pttHeld);
+      const gated = !trackLive(micOff(voice), voice.settings.pushToTalk.enabled, voice.pttHeld);
       const visible = document.visibilityState === 'visible';
       silence = micSilence(silence, performance.now(), voice.capture?.getStats() ?? null, { gated, visible });
       voice.micWarning = silence.show;

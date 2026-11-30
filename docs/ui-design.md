@@ -241,10 +241,16 @@ inert at once and hidden when the slide ends. The saved hidden state at load doe
   up in the first half, then it fades into the static band). One layer under the pane's content, opacity and transform
   only, and then nothing while the call runs. Reduced motion: a still band while connecting and no rise.
 - **Mute and deafen** keep their icon and draw a slash over it in `--dur-slash` (180 ms), and take it back the same way.
-  Deafen does not mute you in vesper, so the mic's slash does not follow it.
+  Since 3.0 deafen mutes you too, so deafen draws the slash on both icons (see Deafen mutes too, below).
 - **Talking while muted** (the level `muted-speech.ts` already reads, at most once a minute): the mic button shakes once
   (`--dur-shake`) and "You're muted" shows over it while the notice lasts. Screen readers hear "You are muted. Unmute to be
   heard." A folded call bar opens for it.
+- **Deafen mutes too** (3.0, as in Discord; the rules are `call.ts` on the web and `Call::shown_muted` in `model.rs` on the
+  desktop, unit-tested in both). Deafen turns the mic off as well, and the mute button shows muted: its label is Unmute
+  and its slash is drawn. Undeafen gives back the mute you had: muted before deafening, still muted after. Unmute while
+  deafened undeafens too. Others see you muted and deafened (`set_voice_state` sends `muted: true` while deafened, no wire
+  change, so older servers and apps read it as before). A moderator's force-mute holds through all of this: Mute stays
+  disabled, and undeafen leaves you muted.
 - **Speaking marks** are state, never motion. The avatar ring stays in the sidebar and the call tray (small avatars, where a
   ring reads best). Every name shown for a speaker gets a 2 px accent bar under it and the accent text colour (the sidebar
   list, a share tile's label), so the mark is a shape and not only a colour. A share tile whose owner speaks gets an accent
@@ -292,7 +298,7 @@ the tokens are mirrored in `desktop/src/ui/theme.rs`):
   connect a sun rises once (`c::sun_rise`: two linear gradients, the full pane high, instead of the web's radial one).
 - **Mute and deafen** (`call.rs`): the icon stays and a slash draws over it, a box over the icon that grows from its top
   left in `--dur-slash`. Talking while muted shakes the mic once and shows "You're muted" over it instead of in the status
-  line. Deafen draws only its own slash.
+  line. Deafen draws the slash on both icons, as on the web.
 - **Speaking marks**: the ring stays on the avatars in the sidebar and the tray. A speaker's name in the sidebar and on a
   share tile gets the 2 px accent bar (`c::name_bar`), and the tile an accent edge. All instant.
 - **Soundboard pads** (`board.rs`): a 4 px press with the floor shadow going from 5 to 1 px, the LED, and the bar that

@@ -30,6 +30,7 @@
   import Status from '../lib/ui/c/Status.svelte';
   import { MUTED_HINT, MUTED_SPEECH } from '../lib/audio/muted-speech';
   import { forceMutedText } from '../lib/force-mute';
+  import { shownMuted } from '../lib/call';
   // The call, a tray docked across the foot of the main pane while you are in voice (Horizon, 3.0). Everything here is read from the voice
   // store; nothing animates while the call runs but the timer's digits, once a second (the speaking ring is an instant
   // toggle from the store's 100 ms poll).
@@ -53,9 +54,10 @@
   const AVATARS = 5; // drawn; the rest is "+n"
   const room = $derived(findRoom(session.state, voice.joinedRoom));
   const me = $derived(session.state.me?.user);
+  const mutedNow = $derived(shownMuted(voice)); // deafened or force-muted shows muted too
   const people = $derived.by<Peer[]>(() => {
     const others = voice.joinedRoom === null ? [] : inRoom(session.state.voice, voice.joinedRoom).filter((p) => p.user_id !== me?.user_id);
-    return me ? [{ user_id: me.user_id, name: me.display_name, room_id: voice.joinedRoom ?? 0, muted: voice.muted, deafened: voice.deafened, force_muted: voice.forceMuted, share: shares.mine && { fps: shares.mine.fps, bitrate_kbps: shares.mine.kbps } }, ...others] : others;
+    return me ? [{ user_id: me.user_id, name: me.display_name, room_id: voice.joinedRoom ?? 0, muted: mutedNow, deafened: voice.deafened, force_muted: voice.forceMuted, share: shares.mine && { fps: shares.mine.fps, bitrate_kbps: shares.mine.kbps } }, ...others] : others;
   });
   const user = (p: Peer) => session.state.users[p.user_id] ?? { user_id: p.user_id, display_name: p.name, accent: '' };
   const LEVEL = { good: 3, fair: 2, poor: 1, unknown: 0 } as const;
@@ -151,10 +153,10 @@
     onpointerenter={show} onpointerleave={hide} onfocusin={show} onfocusout={(e) => section?.contains(e.relatedTarget as Node) || hide()}>
     {#if compact}
     <button type="button" class="pill flex h-9 min-w-0 items-center gap-2 rounded-full pr-3.5 pl-3 text-sm" onclick={open}>
-      <span class="flex" class:text-danger={voice.muted} class:text-fg-2={!voice.muted}><Icon d={voice.muted || voice.forceMuted ? I.micOff : I.mic} /></span>
+      <span class="flex" class:text-danger={mutedNow} class:text-fg-2={!mutedNow}><Icon d={mutedNow ? I.micOff : I.mic} /></span>
       <span class="max-w-40 truncate font-medium text-fg">{room?.name}</span>
       <span class="text-xs text-fg-3"><Roll text={time} /></span>
-      <span class="sr-only">{time}{voice.muted ? ', muted' : ''}. Show the call controls</span>
+      <span class="sr-only">{time}{mutedNow ? ', muted' : ''}. Show the call controls</span>
     </button>
     {:else}
     <div class="flex h-16 min-w-0 items-center gap-1 pr-3 pl-4">
@@ -175,9 +177,9 @@
 
       <!-- No aria-pressed: the label swap (Mute, Unmute) carries the state (plan Rulings). Tooltips open upwards: below the
            bar there is only the screen edge. -->
-      <!-- The icon stays and its slash draws itself over it (slashed, below). -->
+      <!-- The icon stays and its slash draws itself over it (slashed, below). Deafen mutes too, so it slashes both. -->
       <span class="mute relative flex" class:shake={shaking} onanimationend={() => (shaking = false)}>
-        <IconButton icon={I.mic} label={voice.muted ? 'Unmute' : 'Mute'} tip="up" danger={voice.muted} disabled={voice.forceMuted} onclick={toggleMute}>{@render slashed(I.mic, voice.muted || voice.forceMuted)}</IconButton>
+        <IconButton icon={I.mic} label={mutedNow ? 'Unmute' : 'Mute'} tip="up" danger={mutedNow} disabled={voice.forceMuted} onclick={toggleMute}>{@render slashed(I.mic, mutedNow)}</IconButton>
         <span class="bub" class:on={voice.mutedSpeech} role="status">{#if voice.mutedSpeech}<span aria-hidden="true">{MUTED_HINT}</span><span class="sr-only">{MUTED_SPEECH}</span>{/if}</span>
       </span>
       <IconButton icon={I.headphones} label={voice.deafened ? 'Undeafen' : 'Deafen'} tip="up" danger={voice.deafened} onclick={toggleDeafen}>{@render slashed(I.headphones, voice.deafened)}</IconButton>
