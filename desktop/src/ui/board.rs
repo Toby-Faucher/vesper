@@ -2,14 +2,19 @@
 //! and its board of clips above it. Each clip shows its name, its length and Alt+1 to Alt+9 (or "Playing"); a search
 //! field once there are more than nine; "Clip volume, for you"; Add clip. Alt+1 to Alt+9 play the first nine during a
 //! call, the board open or not. A clip plays when the server's `sound_play` comes back (`Vesper::play_clips`).
+//!
+//! The pads press like the keys of an old radio (3.0 motion B, idea 10): each sits on a 5 px floor that a press (the
+//! pointer, or its Alt+n key for 120 ms) takes down to 1 px, moving the pad 4 px (`--dur-press`). While a clip plays,
+//! for everyone in the call, its LED is lit in the accent and a 2 px bar fills once along its foot over the clip's
+//! length; a replay starts the bar again. Reduced motion keeps the LED and the press position, with no bar.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, AppContext, Context, Corner, Entity, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred,
-    div, point, px,
+    AnyElement, AppContext, BoxShadow, Context, Corner, ElementId, Entity, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    Window, anchored, deferred, div, linear_color_stop, linear_gradient, point, px, relative,
 };
 use gpui_component::input::InputState;
 use gpui_component::slider::{SliderEvent, SliderState};
@@ -17,18 +22,41 @@ use gpui_component::slider::{SliderEvent, SliderState};
 use super::Vesper;
 use super::c::{self, Ellipsis, IconButton};
 use super::icons::icon;
-use super::theme::{TEXT_SM, TEXT_XS, TextStepExt, tokens};
+use super::motion;
+use super::theme::{TEXT_XS, TextStepExt, tokens};
 use crate::model::Phase;
 use crate::sounds;
 
 /// The board's width, as the mockup's 372 px popover.
 const WIDTH: f32 = 372.;
+/// A pad played from its key stays down this long, as a click does while held.
+const KEY_DOWN: Duration = Duration::from_millis(120);
 
 #[derive(Default)]
 pub struct Board {
     pub open: bool,
     query: Option<Entity<InputState>>,
     volume: Option<(Entity<SliderState>, gpui::Subscription)>,
+    /// The pad the pointer holds down.
+    held: Option<i64>,
+    /// The pad last played from its Alt+n key, and when.
+    key_down: Option<(i64, Instant)>,
+}
+
+impl Board {
+    /// The pad last played from its key, and when.
+    #[cfg(test)]
+    pub fn key_down(&self) -> Option<(i64, Instant)> {
+        self.key_down
+    }
+
+    /// The pad `id` is down now: held by the pointer, or played from its key less than 120 ms ago.
+    pub fn down(&self, id: i64, now: Instant) -> bool {
+        self.held == Some(id)
+            || self
+                .key_down
+                .is_some_and(|(k, at)| k == id && now.saturating_duration_since(at) < KEY_DOWN)
+    }
 }
 
 /// Alt+1 to Alt+9 with no other modifier: the clip's place on the board, 0 to 8.
@@ -69,6 +97,13 @@ impl Vesper {
         }
         if let Some(id) = self.model.sound_at(n) {
             self.act(|m| m.play_sound(id), cx);
+            // The pad goes down for a moment, as under a click, and comes back up on the next draw after.
+            self.board.key_down = Some((id, Instant::now()));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(KEY_DOWN).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
         }
         true
     }
@@ -164,11 +199,14 @@ impl Vesper {
             .unwrap_or_default();
         let volume = self.clip_volume_slider(cx);
         let s = &self.model.sounds;
-        let playing = s.playing(now);
+        let progress = s.progress(now);
+        let playing = progress.map(|p| p.0);
         if playing.is_some() {
-            // Redraw when the mark should go.
+            // Redraw when the mark should go, and for the bar.
             window.request_animation_frame();
         }
+        let m = t.motion.clone();
+        let board = &self.board;
         let shown: Vec<(usize, vesper_protocol::Sound)> = sounds::find(&s.list, &query)
             .into_iter()
             .map(|x| {
@@ -214,58 +252,164 @@ impl Vesper {
                 .debug_selector(|| "board-grid".into())
                 .grid()
                 .grid_cols(3)
-                .gap(px(6.))
+                .gap_x(px(8.))
+                .gap_y(px(12.))
                 .px(px(8.))
-                .pb(px(8.))
+                .pt(px(4.))
+                .pb(px(12.))
                 .max_h(px(288.))
                 .overflow_y_scroll()
                 .children(shown.into_iter().map(|(n, x)| {
                     let on = playing == Some(x.id);
                     let id = x.id;
-                    let label = if on {
-                        "Playing".to_string()
-                    } else if n < 9 {
+                    // Alt+n for the first nine, else the length.
+                    let label = if n < 9 {
                         format!("Alt+{}", n + 1)
                     } else {
-                        String::new()
+                        sounds::length(x.duration_ms)
                     };
+                    // How far down the pad is, 0 to 1 (`--dur-press`, at once under reduced motion).
+                    let p = motion::follow(
+                        ElementId::Name(format!("clip-press-{id}").into()),
+                        if board.down(id, now) { 1. } else { 0. },
+                        m.or(m.dur_press, Duration::ZERO),
+                        window,
+                        cx,
+                    );
+                    let fill = progress
+                        .filter(|(p, _)| *p == id && !m.reduced)
+                        .map(|(_, f)| f);
+                    let shadow = vec![
+                        BoxShadow {
+                            color: t.pad_floor.into(),
+                            offset: point(px(0.), px(5. - 4. * p)),
+                            blur_radius: px(0.),
+                            spread_radius: px(0.),
+                        },
+                        BoxShadow {
+                            color: t.pad_shade.into(),
+                            offset: point(px(0.), px(6. - 4. * p)),
+                            blur_radius: px(10. - 6. * p),
+                            spread_radius: px(0.),
+                        },
+                    ];
                     div()
                         .id(SharedString::from(format!("clip-{id}")))
                         .debug_selector(move || format!("clip-{id}"))
+                        .relative()
+                        .top(px(4. * p))
                         .flex()
                         .flex_col()
                         .justify_between()
-                        .h(px(50.))
+                        .gap(px(2.))
+                        .h(px(54.))
                         .min_w_0()
                         .px(px(9.))
                         .py(px(6.))
                         .border_1()
-                        .rounded(t.radius)
-                        .border_color(if on { t.accent_line } else { t.line_subtle })
-                        .bg(if on { t.accent_subtle } else { t.bg_element })
-                        .hover(|d| d.bg(t.bg_hover))
+                        .rounded(px(10.))
+                        .border_color(t.line)
+                        .hover(|d| d.border_color(t.line_strong))
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(t.bg_hover, 0.),
+                            linear_color_stop(t.bg_element, 1.),
+                        ))
+                        .shadow(shadow)
                         .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.board.held = Some(id);
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.board.held = None;
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_up_out(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                if this.board.held.take().is_some() {
+                                    cx.notify();
+                                }
+                            }),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.act(|m| m.play_sound(id), cx);
                         }))
+                        // The faint light along the top edge (`inset 0 1px 0 --pad-shine`).
                         .child(
                             div()
-                                .min_w_0()
-                                .ellipsis()
-                                .text_step(TEXT_SM)
-                                .font_weight(t.weight_ui)
-                                .text_color(if on { t.accent_fg } else { t.fg })
-                                .child(x.name.clone()),
+                                .absolute()
+                                .top_0()
+                                .left(px(8.))
+                                .right(px(8.))
+                                .h(px(1.))
+                                .bg(t.pad_shine),
                         )
                         .child(
                             div()
                                 .flex()
+                                .items_center()
                                 .justify_between()
                                 .text_step(TEXT_XS)
                                 .text_color(t.fg_3)
-                                .child(sounds::length(x.duration_ms))
-                                .child(label),
+                                .child(label)
+                                .child(
+                                    div()
+                                        .debug_selector(move || {
+                                            format!(
+                                                "clip-led-{id}-{}",
+                                                if on { "on" } else { "off" }
+                                            )
+                                        })
+                                        .size(px(7.))
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(if on { t.accent } else { t.led_off })
+                                        .when(on, |d| {
+                                            d.shadow(vec![BoxShadow {
+                                                color: t.accent.into(),
+                                                offset: point(px(0.), px(0.)),
+                                                blur_radius: px(8.),
+                                                spread_radius: px(0.),
+                                            }])
+                                        }),
+                                ),
                         )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .ellipsis()
+                                .text_size(px(12.5))
+                                .line_height(px(17.))
+                                .font_weight(t.weight_ui)
+                                .text_color(if on { t.accent_fg } else { t.fg })
+                                .child(x.name),
+                        )
+                        // Fills once over the clip's length; inset from the rounded corners.
+                        .when_some(fill, |d, f| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .left(px(6.))
+                                    .right(px(6.))
+                                    .bottom_0()
+                                    .h(px(2.))
+                                    .child(
+                                        div()
+                                            .debug_selector(move || format!("clip-bar-{id}"))
+                                            .h_full()
+                                            .w(relative(f))
+                                            .bg(t.accent),
+                                    ),
+                            )
+                        })
                 }))
                 .into_any_element()
         };

@@ -527,6 +527,14 @@ pub struct Attachment {
     #[ts(type = "number")]
     pub size: i64,
     pub kind: AttachmentKind,
+    /// An image's drawn width and height in pixels (its EXIF turn applied), so a client keeps the exact box before it
+    /// loads. Both or neither: none for other files, an image whose header could not be read, and servers before v3.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub height: Option<u32>,
 }
 
 /// How an attachment is shown, from the type the server sniffed.

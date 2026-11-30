@@ -13,7 +13,7 @@ use common::{ORIGIN, Session, TestServer, get, post, request, spawn_sfu};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
-use vesper_protocol::{AttachmentKind, Role, UploadDone};
+use vesper_protocol::{AttachmentKind, MessagePage, Role, UploadDone};
 use vesper_server::router;
 use vesper_server::uploads::{self, STALE_MS};
 use vesper_store::now_ms;
@@ -343,6 +343,8 @@ async fn old_octet_upload_is_retyped() {
         mime: "application/octet-stream".into(),
         size: 72,
         created_at: now_ms(),
+        width: None,
+        height: None,
     };
     let (mp3, gone, zip) = ("ab".repeat(16), "cd".repeat(16), "ef".repeat(16));
     for (id, bytes) in [(&mp3, &b"ID3\x04\0\0\0\0"[..]), (&zip, b"PK\x03\x04")] {
@@ -975,4 +977,118 @@ async fn files_only_message_has_empty_body() {
         ))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// A PNG header of `w` x `h`, the rest of the file left out: enough to be typed and measured.
+fn png_header(w: u32, h: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    b.extend(w.to_be_bytes());
+    b.extend(h.to_be_bytes());
+    b.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    b
+}
+
+/// An image's size comes with its upload and with every message that carries it; a file the
+/// server cannot measure, or that is not an image, has none (and the JSON leaves the fields out).
+#[tokio::test]
+async fn image_size_is_stored_and_sent() {
+    let server = TestServer::new().await;
+    let alice = server.member("alice").await;
+    let room = general(&server).await;
+    let (status, v) = upload(&server, &alice, room, "wide.png", png_header(640, 480)).await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let a = serde_json::from_value::<UploadDone>(v).unwrap().attachment;
+    assert_eq!((a.width, a.height), (Some(640), Some(480)));
+    let tiny = upload_ok(&server, &alice, room, &png()).await;
+    // A PNG signature with no IHDR after it: typed as a PNG, but not measured.
+    let mut broken = b"\x89PNG\r\n\x1a\n".to_vec();
+    broken.extend([0u8; 40]);
+    let (_, v) = upload(&server, &alice, room, "broken.png", broken).await;
+    assert!(v["attachment"].get("width").is_none(), "{v}");
+    let broken = v["attachment"]["id"].as_str().unwrap().to_owned();
+    let (_, v) = upload(&server, &alice, room, "notes.txt", b"hello".to_vec()).await;
+    assert!(v["attachment"].get("width").is_none(), "{v}");
+    let text = v["attachment"]["id"].as_str().unwrap().to_owned();
+    let store = &server.state.store;
+    let row = store.upload(&broken).await.unwrap();
+    assert_eq!(
+        (row.width, row.height),
+        (Some(0), Some(0)),
+        "measured once, unreadable"
+    );
+    let row = store.upload(&text).await.unwrap();
+    assert_eq!((row.width, row.height), (None, None));
+
+    let (status, v) = attach(&server, &alice, room, &[&a.id, &tiny, &broken, &text]).await;
+    assert_eq!(status, StatusCode::CREATED, "{v}");
+    let (_, _, page) = server
+        .call(get(&format!("/api/rooms/{room}/messages"), &alice))
+        .await;
+    let page: MessagePage = serde_json::from_value(page).unwrap();
+    let size = |id: &str| {
+        let a = page.messages[0]
+            .attachments
+            .iter()
+            .find(|a| a.id == id)
+            .unwrap();
+        (a.width, a.height)
+    };
+    assert_eq!(size(&a.id), (Some(640), Some(480)));
+    assert_eq!(size(&tiny), (Some(1), Some(1)));
+    assert_eq!(size(&broken), (None, None));
+    assert_eq!(size(&text), (None, None));
+}
+
+/// Image uploads kept before sizes were stored are measured once at start; a missing file is
+/// left for later, an unreadable one is not read again.
+#[tokio::test]
+async fn old_images_are_measured_once() {
+    // Unserved: the start-up pass in `serve` would measure them first.
+    let server = TestServer::unserved(|_| {}, spawn_sfu()).await;
+    let alice = server.account("alice", Role::Member).await;
+    let room = general(&server).await;
+    let row = |id: &str, mime: &str| vesper_store::UploadRow {
+        id: id.into(),
+        room_id: room,
+        uploader_id: alice.user.user_id.clone(),
+        message_id: None,
+        name: "old".into(),
+        mime: mime.into(),
+        size: 64,
+        created_at: now_ms(),
+        width: None,
+        height: None,
+    };
+    let (tall, junk, gone, zip) = (
+        "ab".repeat(16),
+        "cd".repeat(16),
+        "ef".repeat(16),
+        "12".repeat(16),
+    );
+    let store = &server.state.store;
+    for (id, mime, bytes) in [
+        (&tall, "image/png", png_header(300, 900)),
+        (&junk, "image/png", b"\x89PNG\r\n\x1a\nnot really".to_vec()),
+        (&zip, "application/octet-stream", b"PK\x03\x04".to_vec()),
+    ] {
+        store.insert_upload(&row(id, mime)).await.unwrap();
+        let path = file_of(&server, id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+    }
+    store
+        .insert_upload(&row(&gone, "image/jpeg"))
+        .await
+        .unwrap();
+    assert_eq!(uploads::measure_old(&server.state).await.unwrap(), 2);
+    let size = |r: vesper_store::UploadRow| (r.width, r.height);
+    assert_eq!(
+        size(store.upload(&tall).await.unwrap()),
+        (Some(300), Some(900))
+    );
+    assert_eq!(size(store.upload(&junk).await.unwrap()), (Some(0), Some(0)));
+    assert_eq!(size(store.upload(&gone).await.unwrap()), (None, None));
+    assert_eq!(size(store.upload(&zip).await.unwrap()), (None, None));
+    // Again: only the missing file is still to do, and it is still missing.
+    assert_eq!(uploads::measure_old(&server.state).await.unwrap(), 0);
 }

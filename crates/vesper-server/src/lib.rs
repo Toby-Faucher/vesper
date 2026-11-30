@@ -15,6 +15,7 @@ pub mod avatars;
 pub mod cli;
 pub mod config;
 pub mod hub;
+pub mod image_size;
 pub mod limits;
 pub mod metrics;
 pub mod public_addr;

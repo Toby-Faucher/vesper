@@ -116,6 +116,16 @@ pub struct Motion {
     /// The glow band fading in when a call starts, and out when it ends (`--dur-glow`, `--dur-glow-out`).
     pub dur_glow: Duration,
     pub dur_glow_out: Duration,
+    /// 3.0 motion B. The call connecting (`--dur-breathe`, each way, and `--dur-sunrise`), the mute and deafen slash
+    /// (`--dur-slash`), the mic's shake on talking while muted (`--dur-shake`), a soundboard pad's press
+    /// (`--dur-press`), a switch's knob landing (`--dur-spring`) and stretching while held (`--dur-stretch`).
+    pub dur_breathe: Duration,
+    pub dur_sunrise: Duration,
+    pub dur_slash: Duration,
+    pub dur_shake: Duration,
+    pub dur_press: Duration,
+    pub dur_spring: Duration,
+    pub dur_stretch: Duration,
     pub ease_out: [f32; 4],
     pub ease_in: [f32; 4],
     /// Overshoots a little.
@@ -138,6 +148,13 @@ impl Default for Motion {
             dur_reveal: Duration::from_millis(400),
             dur_glow: Duration::from_millis(600),
             dur_glow_out: Duration::from_millis(400),
+            dur_breathe: Duration::from_millis(1200),
+            dur_sunrise: Duration::from_millis(1200),
+            dur_slash: Duration::from_millis(180),
+            dur_shake: Duration::from_millis(320),
+            dur_press: Duration::from_millis(70),
+            dur_spring: Duration::from_millis(320),
+            dur_stretch: Duration::from_millis(140),
             ease_out: [0.2, 0., 0., 1.],
             ease_in: [0.4, 0., 1., 1.],
             ease_pop: [0.34, 1.56, 0.64, 1.],
@@ -245,6 +262,18 @@ pub struct Tokens {
     pub font_num: SharedString,
     pub glow: Glow,
     pub shadow_float: Vec<BoxShadow>,
+    /// The border of the "You're muted" hint over the mic (`--danger-line`).
+    pub danger_line: Rgba,
+    /// Soundboard pads (`--pad-*`, `--led-off`): the floor under a pad, its drop shade, the light on its top edge and
+    /// an unlit LED.
+    pub pad_floor: Rgba,
+    pub pad_shade: Rgba,
+    pub pad_shine: Rgba,
+    pub led_off: Rgba,
+    /// The empty states' amber face (`--face-hi`, `--face-lo`, `--face-ink`); its halo is the glow (`face_halo`).
+    pub face_hi: Rgba,
+    pub face_lo: Rgba,
+    pub face_ink: Rgba,
     pub motion: Motion,
 }
 
@@ -280,6 +309,16 @@ impl Tokens {
     /// `--selection`: selected text, the accent at 30 % over whatever is under it (pages, fields, the composer).
     pub fn selection(&self) -> Hsla {
         Hsla::from(self.accent).opacity(0.3)
+    }
+
+    /// `--btn-light-line`: the glow colour at 22 %, the amber shadow of a hovered secondary button (motion B, idea 2).
+    pub fn btn_light_line(&self) -> Hsla {
+        Hsla::from(self.glow.color).opacity(0.22)
+    }
+
+    /// `--face-halo`: the glow colour at 12 %, behind the empty states' face.
+    pub fn face_halo(&self) -> Hsla {
+        Hsla::from(self.glow.color).opacity(0.12)
     }
 
     /// The look for the scheme and the account's accent (a preset id or `#rrggbb`; `None` or a refused colour is
@@ -363,6 +402,14 @@ impl Tokens {
                 height: px(260.),
             },
             shadow_float: vec![shadow(0., 4., 16., 0., 0x00000059)],
+            danger_line: rgb(0x5a2420),
+            pad_floor: rgb(0x070605),
+            pad_shade: rgba(0x00000066),
+            pad_shine: rgba(0xffffff0f),
+            led_off: rgb(0x3b3732),
+            face_hi: rgb(0xffcf55),
+            face_lo: rgb(0xd88f08),
+            face_ink: rgb(0x2a1a02),
             motion: Motion::default(),
         };
         if scheme == Scheme::Light {
@@ -413,6 +460,13 @@ impl Tokens {
         (self.syn_kw, self.syn_str, self.syn_num, self.syn_ty) =
             (rgb(0x6f4fb8), rgb(0x3f7a22), rgb(0xb0346f), rgb(0x1f6aae));
         self.shadow_float = vec![shadow(0., 4., 16., 0., 0x281e1429)];
+        self.danger_line = rgb(0xf0b3ad);
+        (self.pad_floor, self.pad_shade, self.pad_shine, self.led_off) = (
+            rgb(0xbdb9b2),
+            rgba(0x281e141f),
+            rgba(0xffffffb3),
+            rgb(0xd3cfc8),
+        );
     }
 }
 
@@ -899,6 +953,51 @@ mod tests {
             }
             assert_eq!(t.text_chat.size, num("--text-chat"));
             assert_eq!(t.text_chat.line, num("--lh-chat"));
+        }
+    }
+
+    /// Motion B's tokens (web PRs #292, #293, #295 and #297) once tokens.css has them: a name not there yet is skipped,
+    /// so this starts checking each one as its web PR lands. Move a name to `tokens_match_tokens_css` once it is on main.
+    #[test]
+    fn motion_b_tokens_match_tokens_css_once_there() {
+        let css = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../web/src/styles/tokens.css"
+        ));
+        let root = block(css, ":root");
+        let mut light = root.clone();
+        light.extend(block(css, "html[data-scheme='light']"));
+        for (scheme, vars) in [(Scheme::Dark, &root), (Scheme::Light, &light)] {
+            let t = Tokens::new(scheme, None);
+            for (name, got) in [
+                ("--danger-line", t.danger_line),
+                ("--pad-floor", t.pad_floor),
+                ("--led-off", t.led_off),
+                ("--face-hi", t.face_hi),
+                ("--face-lo", t.face_lo),
+                ("--face-ink", t.face_ink),
+            ] {
+                if let Some(v) = vars.get(name) {
+                    let want = u32::from_str_radix(v.trim_start_matches('#'), 16)
+                        .unwrap_or_else(|_| panic!("{name}: {v}"));
+                    assert_eq!(hex(got), want, "{scheme:?} {name}");
+                }
+            }
+            let m = &t.motion;
+            for (name, got) in [
+                ("--dur-breathe", m.dur_breathe),
+                ("--dur-sunrise", m.dur_sunrise),
+                ("--dur-slash", m.dur_slash),
+                ("--dur-shake", m.dur_shake),
+                ("--dur-press", m.dur_press),
+                ("--dur-spring", m.dur_spring),
+                ("--dur-stretch", m.dur_stretch),
+            ] {
+                if let Some(v) = vars.get(name) {
+                    let ms: u64 = v.trim_end_matches("ms").parse().expect(name);
+                    assert_eq!(got, Duration::from_millis(ms), "{name}");
+                }
+            }
         }
     }
 

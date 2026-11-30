@@ -19,6 +19,8 @@
 </div>
 
 <style>
+  /* The knob springs (3.0 motion, idea 8): it stretches toward its way while held and overshoots a little as it lands
+     (--ease-pop over --dur-spring). Reduced motion: it moves at once (app.css). */
   input {
     position: relative;
     flex-shrink: 0;
@@ -30,7 +32,7 @@
     box-shadow: inset 0 0 0 1px var(--line-strong);
     appearance: none;
     cursor: pointer;
-    transition: background-color var(--dur-1) var(--ease-out);
+    transition: background-color var(--dur-2) var(--ease-out);
   }
   input::before {
     content: '';
@@ -39,12 +41,14 @@
     left: 2px;
     width: 12px;
     height: 12px;
-    border-radius: 50%;
+    border-radius: 6px;
     background: var(--fg-2);
-    transition: transform var(--dur-2) var(--ease-out);
+    transition: transform var(--dur-spring) var(--ease-pop), width var(--dur-stretch) var(--ease-out), background-color var(--dur-2) var(--ease-out);
   }
+  input:active:enabled::before { width: 15px; }
   input:checked { background: var(--accent); box-shadow: none; }
   input:checked::before { background: var(--on-accent); transform: translateX(12px); }
+  input:checked:active:enabled::before { transform: translateX(9px); }
   input:disabled { cursor: not-allowed; opacity: 0.5; }
   /* On and locked (always on): neutral, so the amber stays for what you can change. */
   input:checked:disabled { background: var(--bg-selected); box-shadow: inset 0 0 0 1px var(--line-strong); }

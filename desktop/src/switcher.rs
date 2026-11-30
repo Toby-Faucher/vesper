@@ -191,10 +191,66 @@ pub fn next_unread(
         .find(|&id| Some(id) != current && unread.get(&id).is_some_and(|u| u.unread > 0))
 }
 
+/// The parts of `label` to show as matching `query` (`marks` in switcher.ts): runs of text, each marked or not, which
+/// join back to `label`. A substring match marks that run, at a word start when there is one; otherwise each query
+/// letter marks the first match after the one before. Case-insensitive; spaces in the query are skipped. No query, or
+/// no match: the whole label unmarked.
+pub fn marks(query: &str, label: &str) -> Vec<(String, bool)> {
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let q: Vec<char> = query.trim().chars().map(lower).collect();
+    let l: Vec<char> = label.chars().collect();
+    let low: Vec<char> = l.iter().copied().map(lower).collect();
+    let mut on = vec![false; l.len()];
+    if !q.is_empty() {
+        if let Some(at) = starts(&low, &q).or_else(|| index_of(&low, &q, 0)) {
+            on[at..at + q.len()].fill(true);
+        } else {
+            let mut i = 0;
+            for c in q.iter().filter(|c| !c.is_whitespace()) {
+                while i < low.len() && low[i] != *c {
+                    i += 1;
+                }
+                if i == low.len() {
+                    return vec![(label.to_string(), false)];
+                }
+                on[i] = true;
+                i += 1;
+            }
+        }
+    }
+    let mut runs: Vec<(String, bool)> = vec![];
+    for (c, m) in l.into_iter().zip(on) {
+        match runs.last_mut() {
+            Some((t, lm)) if *lm == m => t.push(c),
+            _ => runs.push((c.to_string(), m)),
+        }
+    }
+    runs
+}
+
 #[cfg(test)]
 mod tests {
     //! The cases of `web/src/lib/ui/switcher.test.ts` that the Rust copy can share.
     use super::*;
+
+    fn shown(q: &str, label: &str) -> String {
+        marks(q, label)
+            .into_iter()
+            .map(|(t, on)| if on { format!("[{t}]") } else { t })
+            .collect()
+    }
+
+    #[test]
+    fn marks_match_the_web() {
+        assert_eq!(shown("gen", "general"), "[gen]eral");
+        assert_eq!(shown("voi", "Settings: Voice"), "Settings: [Voi]ce");
+        assert_eq!(shown("an", "hang and"), "hang [an]d");
+        assert_eq!(shown("mm", "Mute microphone"), "[M]ute [m]icrophone");
+        assert_eq!(shown("o s", "Open settings"), "[O]pen [s]ettings");
+        assert_eq!(marks("", "games"), vec![("games".to_string(), false)]);
+        assert_eq!(marks("xyz", "games"), vec![("games".to_string(), false)]);
+        assert_eq!(shown("🎮", "a 🎮 b"), "a [🎮] b");
+    }
 
     fn item(kind: Kind, id: &str, label: &str) -> Item {
         Item {

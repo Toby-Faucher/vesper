@@ -543,6 +543,13 @@ try {
   await k.keyboard.press('Control+k');
   await k.getByRole('combobox', { name: 'Switch to' }).waitFor();
   await k.keyboard.type('general');
+  // The palette: the matching letters are marked, and the marker sits under the active row.
+  const opt = k.getByRole('option', { selected: true });
+  assert.equal(await opt.locator('mark').first().textContent(), 'general', 'the match is not marked');
+  assert.equal(await k.evaluate(() => {
+    const o = document.querySelector('[role=option][aria-selected=true]');
+    return o.closest('[role=listbox]').querySelector('.marker')?.style.transform === `translateY(${o.offsetTop}px)`;
+  }), true, 'the marker is not under the active row');
   await animatedSince(k);
   await k.keyboard.press('Enter');
   await k.getByRole('heading', { level: 1, name: 'general', exact: true }).waitFor();

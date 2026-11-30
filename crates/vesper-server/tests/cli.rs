@@ -776,6 +776,8 @@ async fn automatic_backup_skips_uploads_that_would_fill_the_disk() {
         mime: "application/octet-stream".into(),
         size: i64::MAX / 4,
         created_at: 0,
+        width: None,
+        height: None,
     })
     .await
     .unwrap();
