@@ -1641,6 +1641,49 @@ pub fn status(kind: StatusKind, text: impl Into<SharedString>, cx: &App) -> Div 
         .child(div().min_w_0().child(text.into()))
 }
 
+/// A one-line text that takes the row's free space (`flex: 1 1 0`) and is cut with an ellipsis, or shows nothing once
+/// that space is under `min`: a cut "…" alone reads as a broken picture. `width` keeps the space of the last frame;
+/// a frame that crosses `min` draws once more. The cell is `name`, its text `<name>-text` (debug selectors).
+pub fn fit(
+    name: &'static str,
+    width: Rc<std::cell::Cell<Pixels>>,
+    min: Pixels,
+    text: impl Into<SharedString>,
+) -> Div {
+    let shown = width.get() >= min;
+    div()
+        .debug_selector(move || name.into())
+        .relative()
+        .flex()
+        .flex_1()
+        .flex_basis(px(0.))
+        .min_w_0()
+        .child(
+            gpui::canvas(
+                move |b, window, _| {
+                    if (b.size.width >= min) != (width.get() >= min) {
+                        window.refresh();
+                    }
+                    width.set(b.size.width);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .when(shown, |d| {
+            d.child(
+                div()
+                    .debug_selector(move || format!("{name}-text"))
+                    // flex_1: without it GPUI sizes a cut text to nothing but its "…".
+                    .flex_1()
+                    .min_w_0()
+                    .ellipsis()
+                    .child(text.into()),
+            )
+        })
+}
+
 /// The three connection bars of `LinkIcon.svelte` and the call bar: 12 px, bars 3 px wide at x 0, 4 and 8, 4, 7 and
 /// 10 px tall from the bottom less 1, rounded 0.5; `lit` of them full, the rest at 0.3.
 pub fn bars(lit: u8, color: impl Into<Hsla>) -> Div {
