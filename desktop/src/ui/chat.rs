@@ -134,8 +134,8 @@ pub struct Tl {
     last_id: Option<i64>,
     /// Messages rising in, since when.
     rose: HashMap<i64, Instant>,
-    /// The `swap` of a room change: when, and whether it waits for the new room's first page.
-    swap: Option<Instant>,
+    /// The room switch (`room-switch.ts`): when, and whether it waits for the new room's first page.
+    swap: Option<Swap>,
     swap_due: bool,
     /// A jumped-to message's flash.
     pub flash: Option<(i64, Instant)>,
@@ -194,6 +194,40 @@ impl Tl {
             }
             None => 1.,
         }
+    }
+}
+
+/// The room switch (`room-switch.ts`, variant 2 of the mockup): the header and the composer fade in over D (`--dur-2`);
+/// the message rows on screen (those drawn in the first frame) rise 10 px and fade in, newest first, each over D x 1.1,
+/// starting D x 0.3 in and `STEP` after the row below it. At most `CASCADE` rows move.
+#[derive(Debug)]
+struct Swap {
+    at: Instant,
+    rows: Vec<i64>,
+    collecting: bool,
+}
+
+impl Swap {
+    const CASCADE: usize = 9;
+    const STEP: Duration = Duration::from_millis(24);
+
+    /// From the switch until the last row has landed.
+    fn length(m: &super::theme::Motion) -> Duration {
+        m.dur_2.mul_f32(0.3 + 1.1) + Self::STEP * (Self::CASCADE as u32 - 1)
+    }
+
+    /// Row `id`'s (offset, opacity) at `now`, or `None` for a row that does not cascade.
+    fn pose(&self, id: i64, now: Instant, m: &super::theme::Motion) -> Option<(f32, f32)> {
+        let mut newest: Vec<i64> = self.rows.clone();
+        newest.sort_unstable_by(|a, b| b.cmp(a));
+        let rank = newest.iter().position(|r| *r == id)?;
+        if rank >= Self::CASCADE {
+            return None;
+        }
+        let start = self.at + m.dur_2.mul_f32(0.3) + Self::STEP * rank as u32;
+        let x = motion::fraction(start, now, m.dur_2.mul_f32(1.1));
+        let e = motion::ease(m.ease_out)(x);
+        Some((10. * (1. - e), e)) // before its start: the start pose (x is 0)
     }
 }
 
@@ -366,7 +400,20 @@ impl Vesper {
         let loaded = tl.loaded.contains(&room);
         if tl.swap_due && loaded {
             tl.swap_due = false;
-            tl.swap = (!calm && !msgs.is_empty()).then_some(now);
+            // Instant in a call, so the call screen stays cheap.
+            let in_call = m.call.phase == crate::model::Phase::Joined;
+            tl.swap = (!calm && !msgs.is_empty() && !in_call).then_some(Swap {
+                at: now,
+                rows: vec![],
+                collecting: true,
+            });
+        } else if let Some(s) = &mut tl.swap {
+            // The rows drawn in the switch's first frame are the ones on screen: they cascade, the rest are just there.
+            s.collecting = false;
+            let mo = &tokens(cx).motion;
+            if now.duration_since(s.at) > Swap::length(mo) {
+                tl.swap = None;
+            }
         }
         if loaded {
             let ids: Vec<i64> = msgs.iter().map(|x| x.id).collect();
@@ -442,20 +489,60 @@ impl Vesper {
         (!gone).then_some(at)
     }
 
-    /// The `swap` pose of the list after a room change: (offset in px, opacity).
+    /// The list's opacity after a room switch: only under reduced motion, a 100 ms fade of the whole list.
     pub(super) fn swap_pose(&mut self, cx: &App) -> (f32, f32) {
         let mo = &tokens(cx).motion;
-        let p = self
-            .tl
-            .swap
-            .and_then(|at| motion::pose(mo, motion::SWAP, false, at, Instant::now()));
-        match p {
-            Some(p) => {
-                self.tl.moving = true;
-                (4. * (1. - p.t), p.opacity)
-            }
-            None => (0., 1.),
+        let Some(s) = &self.tl.swap else {
+            return (0., 1.);
+        };
+        if !mo.reduced {
+            return (0., 1.);
         }
+        let x = motion::fraction(s.at, Instant::now(), mo.dur_1);
+        if x < 1. {
+            self.tl.moving = true;
+        }
+        (0., motion::ease(mo.ease_out)(x))
+    }
+
+    /// The header's and the composer's opacity after a room switch: they crossfade in over `--dur-2`.
+    pub(super) fn swap_fade(&mut self, cx: &App) -> f32 {
+        let mo = &tokens(cx).motion;
+        match &self.tl.swap {
+            Some(s) if !mo.reduced => {
+                let x = motion::fraction(s.at, Instant::now(), mo.dur_2);
+                if x < 1. {
+                    self.tl.moving = true;
+                }
+                motion::ease(mo.ease_out)(x)
+            }
+            _ => 1.,
+        }
+    }
+
+    /// A message row's pose in the room switch's cascade: (offset in px, opacity), or `None` when it is just there.
+    fn cascade_pose(
+        &mut self,
+        id: i64,
+        now: Instant,
+        mo: &super::theme::Motion,
+    ) -> Option<(f32, f32)> {
+        let s = self.tl.swap.as_mut()?;
+        if mo.reduced {
+            return None;
+        }
+        if s.collecting {
+            if !s.rows.contains(&id) {
+                s.rows.push(id);
+            }
+            self.tl.moving = true;
+            return Some((10., 0.));
+        }
+        let (dy, o) = s.pose(id, now, mo)?;
+        if o < 1. {
+            self.tl.moving = true;
+        }
+        Some((dy, o))
     }
 
     /// Something in the timeline moves: the next frame is drawn.
@@ -601,6 +688,7 @@ impl Vesper {
         let now = Instant::now();
         let loc = Locale::system();
         let id = msg.id;
+        let cascade = self.cascade_pose(id, now, &mo);
         let menu_open = self.tl.menu == Some(id) || self.model.picking == Some(id);
         let editing = self.model.editing == Some(id);
         let (h, on_hover) = motion::fade(
@@ -786,6 +874,7 @@ impl Vesper {
             .debug_selector(move || format!("message-{id}"))
             .relative()
             .when_some(rise, |d, p| d.top(px(6. * (1. - p.t))).opacity(p.opacity))
+            .when_some(cascade, |d, (dy, o)| d.top(px(dy)).opacity(o))
             .flex()
             .flex_col()
             .w_full()
@@ -3782,5 +3871,33 @@ mod tests {
             ClipboardEntry::Image(image.clone()),
         ];
         assert_eq!(pasted_image(&blank), Some(&image), "no real text");
+    }
+}
+
+#[cfg(test)]
+mod swap_tests {
+    use super::*;
+    use crate::ui::theme::Motion;
+
+    #[test]
+    fn the_room_switch_cascades_nine_rows_newest_first_24_ms_apart() {
+        let m = Motion::default();
+        let at = Instant::now();
+        let s = Swap {
+            at,
+            rows: (1..=12).collect(),
+            collecting: false,
+        };
+        let ms = |n: u64| at + Duration::from_millis(n);
+        // Before its start a row holds the start pose; the newest starts D x 0.3 = 48 ms in, the next 24 ms later.
+        assert_eq!(s.pose(12, ms(40), &m), Some((10., 0.)));
+        assert!(s.pose(12, ms(100), &m).unwrap().1 > 0.);
+        assert_eq!(s.pose(11, ms(60), &m), Some((10., 0.)));
+        assert!(s.pose(11, ms(100), &m).unwrap().1 > 0.);
+        // Nine move: rows 4 to 12. Row 3 and older are just there.
+        assert!(s.pose(4, ms(0), &m).is_some());
+        assert_eq!(s.pose(3, ms(0), &m), None);
+        // All landed by the end.
+        assert_eq!(s.pose(4, at + Swap::length(&m), &m), Some((0., 1.)));
     }
 }
