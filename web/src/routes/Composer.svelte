@@ -12,9 +12,10 @@
   // it draws the same characters, styled by decorate() (markers dimmed, content styled), with a blank of the picture's
   // size where the box has one. The layer may only change colour, background and decoration, never glyph widths.
   import { untrack } from 'svelte';
-  import { motion } from '../lib/ui/motion';
+  import { motion, ms, reduced, token } from '../lib/ui/motion';
   import { ApiFailure, errorText } from '../lib/api';
-  import { chat, lastOwn, send, typers } from '../lib/chat.svelte';
+  import { TYPING_EVERY_MS, chat, lastOwn, send, typers } from '../lib/chat.svelte';
+  import { avatarSlot } from '../lib/ui/avatar';
   import type { Message } from '../lib/gen/Message';
   import { emoji, emojiUrl, findEmoji } from '../lib/emoji.svelte';
   import { decorate, parse } from '../lib/markdown';
@@ -38,7 +39,6 @@
 
   let { roomId, replyTo = $bindable(null) }: { roomId: number; replyTo?: Message | null } = $props();
 
-  const TYPING_EVERY_MS = 3000; // the server takes one typing event per 3 s
   const MAX = 4000; // the server's limit, in characters
   const COUNT_FROM = 3600; // the counter shows from here
   // The types the server shows inline (it decides from the bytes; this only picks what a paste takes). Never SVG.
@@ -105,6 +105,24 @@
   // Shown with the typing text only: not while the offline, error or too-long line holds the slot.
   const showTyping = $derived(!!typing && !(!online || error || over > 0));
   const notice = $derived(!online ? UI_MESSAGES.composerOffline : error || (over > 0 ? UI_MESSAGES.tooLong(over) : ''));
+  // The typing dots, in the typist's colour (one typer), hop once per typing event: a fast typer looks fast and a pause
+  // looks like a pause. Nothing loops; still between events and under reduced motion.
+  let dotsEl = $state<HTMLElement>();
+  $effect(() => {
+    void chat.state.typingAt?.[roomId];
+    if (!dotsEl || reduced()) return;
+    [...dotsEl.children].forEach((d, k) =>
+      d.animate({ transform: ['translateY(0)', 'translateY(-3px)', 'translateY(0)'] }, { duration: ms('--dur-3'), delay: k * 50, easing: token('--ease-out') }));
+  });
+  // The line ends when its last typer goes quiet (TYPING_QUIET_MS after their last event): wake up then, not only on the
+  // 1 s clock.
+  $effect(() => {
+    const t = Date.now();
+    const ends = Object.values(chat.state.typing[roomId] ?? {}).filter((u) => u > t);
+    if (!ends.length) return;
+    const id = setTimeout(() => (now = Date.now()), Math.min(...ends) - t + 1);
+    return () => clearTimeout(id);
+  });
 
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000);
@@ -467,7 +485,7 @@
     <!-- Always rendered, so a new text is announced: the offline and too-long lines, else who is typing (that changes when
          someone starts or stops, not per key press). -->
     <p class="truncate" class:hidden={online && !!error} class:text-danger={over > 0} class:text-fg-2={!online && over <= 0}
-      class:text-fg-3={online && over <= 0} role="status" title={notice || undefined}>{#if showTyping}<span class="ind" aria-hidden="true" in:motion={'row'} out:motion={'row'}>{#if typer}<span class="av"><Avatar user={typer} size={20} /></span>{/if}<span class="dots"><i></i><i></i><i></i></span></span>{/if}{online && error ? '' : notice || typing}</p>
+      class:text-fg-3={online && over <= 0} role="status" title={notice || undefined}>{#if showTyping}<span class="ind" aria-hidden="true" in:motion={'row'} out:motion={'row'}>{#if typer}<span class="av"><Avatar user={typer} size={20} /></span>{/if}<span class="dots" bind:this={dotsEl} style:--dot={typer ? `var(--avatar-${avatarSlot(typer)})` : undefined}><i></i><i></i><i></i></span></span>{/if}{online && error ? '' : notice || typing}</p>
   </div>
 
   <span class="sr-only" role="status">{trayLine}</span>
@@ -583,10 +601,7 @@
   .av { width: 16px; height: 16px; }
   .av > :global(*) { transform: scale(0.8); transform-origin: 0 0; }
   .dots { display: inline-flex; gap: 3px; }
-  .dots i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.35; animation: dot 1.2s var(--ease-out) infinite; }
-  .dots i:nth-child(2) { animation-delay: 0.15s; }
-  .dots i:nth-child(3) { animation-delay: 0.3s; }
-  @keyframes dot { 0%, 60%, 100% { opacity: 0.35; } 30% { opacity: 1; } }
+  .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--dot, currentColor); }
   .box {
     position: relative;
     border: 1px solid var(--line);

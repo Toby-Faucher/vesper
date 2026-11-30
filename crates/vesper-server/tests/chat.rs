@@ -678,10 +678,11 @@ async fn typing_is_throttled_and_ephemeral() {
     let hangout = room(&server, "hangout").await;
     let mut a = Sock::open(&server, &alice).await;
     let mut c = Sock::open(&server, &carol).await;
-    for _ in 0..3 {
+    // A burst of 4 passes (one per keystroke, up to 4 a second); the rest of the six are dropped.
+    for _ in 0..6 {
         a.typing(general);
     }
-    // Same socket, so processed after the three above.
+    // Same socket, so processed after the six above.
     a.typing(hangout);
     let seen = c
         .until(
@@ -693,7 +694,9 @@ async fn typing_is_throttled_and_ephemeral() {
         room_id: general,
         user_id: alice.user.user_id.clone(),
     };
-    assert_eq!(seen.iter().filter(|m| **m == want).count(), 1, "{seen:?}");
+    // 4, or 5 when a slow runner takes over 250 ms for the six and a token refills: never all six.
+    let passed = seen.iter().filter(|m| **m == want).count();
+    assert!((4..=5).contains(&passed), "{passed} passed: {seen:?}");
     // Not to the sender, no error back, and nothing stored.
     sent(&server, general, "done", &carol).await;
     let seen = a.until_new("done").await;

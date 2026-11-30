@@ -249,6 +249,12 @@ a clip plays, for everyone in the call, its pad's LED is lit in the accent and a
 clip's real length; a replay starts the bar again. Screen readers hear "playing" in the pad's name. Reduced motion keeps
 the LED and the press position, with no bar.
 
+**The typing dots**: the three dots before "alice is typing" are in the typer's colour (their avatar slot; `--fg-3` for
+several typers) and hop once per typing event, 3 px up and back over `--dur-3`, each 50 ms after the one before. Typing
+goes out once per keystroke, at most every 250 ms, so a fast typer looks fast and a pause looks like a pause. Nothing
+loops: between events the dots are still, and the line ends 1.5 s after the last event (`architecture.md` has the
+timing). Reduced motion: still dots. The desktop draws the same (`motion::hop`).
+
 Rules: under `prefers-reduced-motion` every preset, the voice list's join and leave and the number flip are an 80 ms opacity fade, and the glide, the slides,
 the theme reveal, the call bar's morph, the chevron, the jump flash, the row highlight, the intent fill and the sidebar are instant. Nothing
 animates on a speaking change; the ring toggles instantly (a fade once cost about 60 percent more CPU in a call). History, a room open and

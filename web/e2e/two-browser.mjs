@@ -437,7 +437,7 @@ try {
   const aBox = composer(alice.page);
   const bBox = composer(bob.page);
   await bBox.fill('');
-  await sleep(3000); // bob's last typing event (for "hi alice") may be under 3 s old: the client sends one per 3 s
+  await sleep(300); // bob's last typing event (for "hi alice") may be under 250 ms old: the client sends one per 250 ms
   await bBox.pressSequentially('hey @al');
   await alice.page.getByRole('status').filter({ hasText: 'bob is typing' }).waitFor({ timeout: 5000 });
   const option = bob.page.getByRole('option', { name: /alice/ });

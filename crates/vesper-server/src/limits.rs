@@ -48,7 +48,8 @@ impl Kind {
             Kind::ResetCreate => (10.0, s(6 * 60)),
             Kind::Message => (10.0, s(1)),
             Kind::Upload => (10.0, s(30)),
-            Kind::Typing => (1.0, s(3)),
+            // One per keystroke, up to 4 a second (the typing dots hop on each); before 3.0, one per 3 s.
+            Kind::Typing => (4.0, Duration::from_millis(250)),
             Kind::Search => (10.0, s(1)),
             Kind::Change => (20.0, s(1)),
             Kind::Push => (20.0, s(10)),
@@ -174,19 +175,22 @@ mod tests {
     }
 
     #[test]
-    fn typing_is_one_per_three_seconds() {
+    fn typing_is_four_at_once_then_four_a_second() {
         let l = Limiter::default();
         let now = Instant::now();
-        l.check(Kind::Typing, "u r", now).unwrap();
-        let wait = l
-            .check(Kind::Typing, "u r", now + Duration::from_secs(1))
-            .unwrap_err();
+        for _ in 0..4 {
+            l.check(Kind::Typing, "u r", now).unwrap();
+        }
+        let wait = l.check(Kind::Typing, "u r", now).unwrap_err();
         assert!(
-            wait.abs_diff(Duration::from_secs(2)) < Duration::from_millis(1),
+            wait.abs_diff(Duration::from_millis(250)) < Duration::from_millis(1),
             "{wait:?}"
         );
-        l.check(Kind::Typing, "u r", now + Duration::from_secs(3))
-            .unwrap();
+        let ms = Duration::from_millis;
+        l.check(Kind::Typing, "u r", now + ms(250)).unwrap();
+        let wait = l.check(Kind::Typing, "u r", now + ms(300)).unwrap_err();
+        assert!(wait.abs_diff(ms(200)) < ms(1), "{wait:?}");
+        l.check(Kind::Typing, "u r", now + ms(500)).unwrap();
     }
 
     #[test]
@@ -216,7 +220,7 @@ mod tests {
         }
         l.check(Kind::Typing, "a", now + Duration::from_secs(5))
             .unwrap();
-        // Typing refills in 3 s, but the prune just ran, so these stay for now.
+        // Typing refills in 1 s, but the prune just ran, so these stay for now.
         for i in 0..=PRUNE_ABOVE {
             l.check(
                 Kind::Typing,
