@@ -54,6 +54,9 @@ pub struct Bar {
     morph: Option<(Size<Pixels>, Pixels, Instant)>,
     /// The mic heard you while muted, last frame, and since when this time: the shake and the hint (motion B).
     heard: Option<Instant>,
+    /// The free width of the room name and of the noise filter line, last frame ([`c::fit`]).
+    room_w: Rc<Cell<Pixels>>,
+    filter_w: Rc<Cell<Pixels>>,
 }
 
 impl Bar {
@@ -76,6 +79,10 @@ pub fn clock(d: Duration) -> String {
 }
 /// Avatars drawn in the bar; the rest is `+n`.
 const AVATARS: usize = 5;
+/// The least width a cut name or line in the bar keeps: under it, it goes ([`c::fit`]).
+const FIT_MIN: f32 = 40.;
+/// The bar's least width for Call details in words; under it, an icon (`CallBar.svelte` has the same).
+const DETAILS_MIN: f32 = 680.;
 pub const FORCE_MUTED: &str = "A moderator muted you.";
 
 /// The notice while a moderator holds a force mute (`forceMutedText` in call.ts): a timed one says when it ends, with
@@ -365,6 +372,8 @@ impl Vesper {
             })
             .collect();
         let (dh, details_hover) = motion::hover("call-details", window, cx);
+        let w = self.bar.size.get().width;
+        let details = w == px(0.) || w >= px(DETAILS_MIN);
         let share = self.share_control(cx);
         let sounds = self.sounds_button(cx);
 
@@ -382,7 +391,8 @@ impl Vesper {
                     .flex()
                     .flex_col()
                     .w(px(192.))
-                    .min_w_0()
+                    // Room for the timer and the bars: they never slide under the mic.
+                    .min_w(px(40.))
                     .flex_shrink()
                     .child(
                         div()
@@ -394,18 +404,19 @@ impl Vesper {
                             // flex_1: without it GPUI sizes the cut-off name to nothing, and the timer sat
                             // alone on the line, too high.
                             .child(
-                                div()
-                                    .debug_selector(|| "call-room".into())
-                                    .flex_1()
-                                    .min_w_0()
-                                    .ellipsis()
-                                    .text_step(TEXT_SM)
-                                    .font_weight(t.weight_strong)
-                                    .text_color(t.fg)
-                                    .child(room.clone()),
+                                c::fit(
+                                    "call-room",
+                                    self.bar.room_w.clone(),
+                                    px(FIT_MIN),
+                                    room.clone(),
+                                )
+                                .text_step(TEXT_SM)
+                                .font_weight(t.weight_strong)
+                                .text_color(t.fg),
                             )
                             .child(
                                 div()
+                                    .debug_selector(|| "call-timer".into())
                                     .ml_auto()
                                     .flex_none()
                                     .text_step(TEXT_XS)
@@ -439,14 +450,7 @@ impl Vesper {
                                     q_color
                                 },
                             ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(q_text),
-                            ),
+                            .child(div().flex_1().min_w_0().ellipsis().child(q_text)),
                     ),
             )
             .child(
@@ -497,36 +501,52 @@ impl Vesper {
                     }),
             )
             .child(sep())
-            // The mode, on the right of the tray; it gives up its width first.
+            // The mode, on the right of the tray, in the free space: it gives up its width first, and goes once a
+            // few letters no longer fit.
             .child(
-                div()
-                    .debug_selector(|| "call-filter".into())
-                    .ml_auto()
-                    .px(px(8.))
-                    .min_w_0()
-                    .flex_shrink()
-                    .ellipsis()
-                    .text_step(TEXT_XS)
-                    .text_color(t.fg_3)
-                    .child(filter),
+                c::fit(
+                    "call-filter",
+                    self.bar.filter_w.clone(),
+                    px(FIT_MIN + 16.),
+                    filter,
+                )
+                .text_right()
+                .px(px(8.))
+                .text_step(TEXT_XS)
+                .text_color(t.fg_3),
             )
-            .child(
-                div()
-                    .id("call-details")
-                    .flex()
-                    .h(px(32.))
-                    .flex_none()
-                    .items_center()
-                    .rounded(t.radius)
-                    .px(px(8.))
-                    .text_step(TEXT_SM)
-                    .text_color(mix(t.fg_2.into(), t.fg.into(), dh))
-                    .bg(mix(transparent_black(), t.bg_hover.into(), dh))
-                    .cursor_pointer()
-                    .on_hover(details_hover)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
-                    .child("Call details"),
-            )
+            // In a narrow bar Call details is an icon button (the same tip), so Leave and the size button keep their place.
+            .map(|d| {
+                if !details {
+                    return d.child(
+                        div().debug_selector(|| "call-details-icon".into()).child(
+                            IconButton::new("call-details-icon", "signal")
+                                .tip("Call details")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_settings(window, cx);
+                                })),
+                        ),
+                    );
+                }
+                d.child(
+                    div()
+                        .id("call-details")
+                        .debug_selector(|| "call-details".into())
+                        .flex()
+                        .h(px(32.))
+                        .flex_none()
+                        .items_center()
+                        .rounded(t.radius)
+                        .px(px(8.))
+                        .text_step(TEXT_SM)
+                        .text_color(mix(t.fg_2.into(), t.fg.into(), dh))
+                        .bg(mix(transparent_black(), t.bg_hover.into(), dh))
+                        .cursor_pointer()
+                        .on_hover(details_hover)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+                        .child("Call details"),
+                )
+            })
             .child(
                 div().debug_selector(|| "call-leave".into()).child(
                     c::Button::new("call-leave", "Leave")
@@ -677,9 +697,19 @@ impl Vesper {
             })
             .on_hover(cx.listener(|this, on: &bool, _, cx| this.bar_hover(*on, cx)))
             .child(
-                canvas(move |b, _, _| box_size.set(b.size), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                canvas(
+                    move |b, window, _| {
+                        // Call details comes or goes at this width: draw once more with it.
+                        let wide = |w: Pixels| w == px(0.) || w >= px(DETAILS_MIN);
+                        if wide(b.size.width) != wide(box_size.get().width) {
+                            window.refresh();
+                        }
+                        box_size.set(b.size);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             )
             .map(|d| match morph {
                 None => d.rounded(radius).child(content),
