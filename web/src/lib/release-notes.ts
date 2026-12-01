@@ -16,6 +16,16 @@ export function whatsNew(seen: string | null, current: string, notes: readonly N
 
 export const RELEASE_NOTES: readonly Note[] = [
   {
+    version: '3.0.1',
+    items: [
+      'The call bar fits a narrow window without cutting its text.',
+      'Desktop: voice no longer lags or skips words after a pause.',
+      'Desktop: a screen share you watch no longer flickers.',
+      'Desktop: the buttons on a screen share stay while you point at them.',
+      'Desktop: the Ctrl+K hint line fits inside its panel.',
+    ],
+  },
+  {
     version: '3.0.0',
     items: [
       'Custom emoji: add your own in Admin > Emoji, use them in messages and reactions.',
