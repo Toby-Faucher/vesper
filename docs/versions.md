@@ -85,6 +85,14 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
   - What is in it: the v3.0.0-rc.1 and v3.0.0-rc.2 entries above.
   - Not verified: a real 2.5 desktop build against a 3.0 server (the tests play a protocol 2 client), and the desktop app on Windows outside CI. No benchmark was run for this release.
 
+- **v3.0.1**: desktop fixes from the first day of 3.0.0, and one call bar fix on the web too. Upgrade notes from v3.0.0: no migration, no new environment variable, no compose change, and no change to the server or the wire. The server image changes only in its version and the web app's call bar, so the desktop apps can update before or after the server. What is in it:
+  - **Desktop voice after a pause** (#314): the adaptive jitter buffer starts again on the next packet after a pause in the stream (DTX, mute, push to talk) instead of falling 300 to 400 ms behind and then skipping words. It moves only after 200 ms of quiet audio, not after one soft packet. The [ADR 0020](decisions/0020-adaptive-jitter-buffer.md) amendment has the numbers.
+  - **Desktop screen shares** (#311): a watched share no longer flickers when its tile is smaller than the share, and the tile's buttons stay while the pointer is on them.
+  - **Call bar in a narrow window** (#312, web and desktop): the noise suppression line and the room name give up their space instead of showing a cut "…", the timer stays clear of the mic, and under 680 px Call details becomes an icon button with the same name.
+  - **Desktop switcher** (#315): the Ctrl+K hint line wraps, so the Space key stays inside the panel.
+  - **Parity screenshots** (#313): `SHOTS_SIZE` and `SHOTS_SCALE` shoot web and desktop at another window size and pixel ratio ([dev.md](dev.md)).
+  - Not verified: the voice fix in a real call with friends (the jitter simulation and unit tests cover it), and the desktop app on Windows outside CI. No benchmark: the server code did not change.
+
 ## How a release is cut
 
 1. Work lands on `main` by pull request. CI must be green. Nothing is merged to `main` without a pull request.

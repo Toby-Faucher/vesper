@@ -2,7 +2,7 @@
 # (docs/decisions/0019-libvpx-decodes-shares.md). Its own crate so the fuzz target (vp8/fuzz) builds without GPUI.
 [package]
 name = "vesper-vp8"
-version = "3.0.0"
+version = "3.0.1"
 edition = "2024"
 license = "MIT"
 publish = false
