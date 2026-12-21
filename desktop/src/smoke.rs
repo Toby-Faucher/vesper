@@ -56,6 +56,8 @@ fn settings() -> Result<String, String> {
 
 /// Runs the checks, logs and prints them, and returns the exit code: 0, or 1 when one failed.
 pub fn run() -> i32 {
+    // Nobody can click a dialog in CI: a panic here ends the run with its message in the log.
+    crate::fatal::quiet();
     let dir = crate::logfile::dir();
     if let Some(d) = &dir {
         crate::logfile::start(d);
