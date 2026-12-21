@@ -7,7 +7,8 @@
 #   Linux: from a pinned source tarball. Needs a C compiler, make, and nasm or yasm; without either it first builds a
 #     pinned nasm into desktop/.libvpx/nasm (no root needed).
 #   Windows (Git Bash): vcpkg's libvpx port at VERSION (an overlay of the port, with the same tarball checked by
-#     SHA512), triplet x64-windows-static-md (a static library on the dynamic C runtime, as Rust uses). Needs vcpkg
+#     SHA512), triplet x64-windows-static (a static library on the static C runtime, /MT, as desktop/.cargo/config.toml
+#     asks rustc for: the exe needs no VC++ redistributable). Needs vcpkg
 #     (VCPKG_INSTALLATION_ROOT or VCPKG_ROOT; the GitHub runners have it).
 # Does nothing when desktop/.libvpx already holds this build. Usage: scripts/build-libvpx.sh
 set -euo pipefail
@@ -20,8 +21,8 @@ NASM_SHA256=1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/desktop/.libvpx"
 want="libvpx $VERSION $(uname -s)"
-# Windows builds before the overlay took vcpkg's own version (1.16.0): build again.
-case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) want="$want overlay" ;; esac
+# Windows builds before the overlay took vcpkg's own version (1.16.0), or linked the dynamic C runtime: build again.
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) want="$want overlay static-crt" ;; esac
 if [ "$(cat "$out/built" 2>/dev/null)" = "$want" ]; then
   echo "$want already in $out"
   exit 0
@@ -49,18 +50,18 @@ case "$(uname -s)" in
       exit 1
     fi
     echo "vcpkg libvpx port pinned to $VERSION"
-    # A release-only triplet: static libvpx, dynamic CRT (/MD), as rustc links.
+    # A release-only triplet: static libvpx, static CRT (/MT), as rustc links (crt-static).
     mkdir -p "$tmp/triplets"
-    cat > "$tmp/triplets/x64-windows-static-md-release.cmake" <<'EOF'
+    cat > "$tmp/triplets/x64-windows-static-release.cmake" <<'EOF'
 set(VCPKG_TARGET_ARCHITECTURE x64)
-set(VCPKG_CRT_LINKAGE dynamic)
+set(VCPKG_CRT_LINKAGE static)
 set(VCPKG_LIBRARY_LINKAGE static)
 set(VCPKG_BUILD_TYPE release)
 EOF
-    "$vcpkg_root/vcpkg" install libvpx:x64-windows-static-md-release \
+    "$vcpkg_root/vcpkg" install libvpx:x64-windows-static-release \
       --overlay-triplets="$(cygpath -w "$tmp/triplets")" --overlay-ports="$(cygpath -w "$tmp/ports")" \
       --x-install-root="$(cygpath -w "$tmp/installed")"
-    inst="$tmp/installed/x64-windows-static-md-release"
+    inst="$tmp/installed/x64-windows-static-release"
     mkdir -p "$out/lib"
     cp -r "$inst/include" "$out/include"
     # env-libvpx-sys links a static `libvpx.lib` on Windows; vcpkg names it vpx.lib (older ports vpxmd.lib).

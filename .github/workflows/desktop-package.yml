@@ -42,6 +42,15 @@ jobs:
           save-if: false
       - run: cargo build --release --locked
         working-directory: desktop
+      # The exe carries the C runtime (desktop/.cargo/config.toml, crt-static), so a clean Windows needs no VC++
+      # redistributable: it may not ask for VCRUNTIME, MSVCP or api-ms-win-crt DLLs.
+      - name: DLLs the exe asks for
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          & $dumpbin /dependents desktop\target\release\vesper-desktop.exe | Tee-Object -FilePath dependents.txt
+      - run: scripts/check-windows-dependents.sh < dependents.txt
       - name: Package
         run: |
           mkdir -p dist/Vesper
