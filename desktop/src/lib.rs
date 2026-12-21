@@ -16,6 +16,7 @@ pub mod notify;
 pub mod searchq;
 pub mod settings;
 pub mod single;
+pub mod smoke;
 pub mod sounds;
 pub mod state;
 pub mod store;
