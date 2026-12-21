@@ -46,8 +46,12 @@ fn run(
     stopped: Receiver<()>,
     emit: &dyn Fn(VoiceEvent),
 ) -> Result<(), String> {
-    let mut input = devices.input(setup.input.as_deref())?;
-    let mut output = devices.output(setup.output.as_deref())?;
+    let mut input = devices
+        .input(setup.input.as_deref())
+        .inspect_err(|e| log::warn!("mic check: {e}"))?;
+    let mut output = devices
+        .output(setup.output.as_deref())
+        .inspect_err(|e| log::warn!("mic check: {e}"))?;
     let mut capture = Capture::new(setup.denoise, denoiser, deep_filter, Late::default());
     if let Some(g) = setup.gate_db {
         capture.set_gate(g);

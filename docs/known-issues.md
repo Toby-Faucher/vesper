@@ -212,7 +212,7 @@ Last updated 2026-11-26. Nothing here was run in a headed browser or a real depl
 - Mute and deafen keys (Settings > Voice, under Keyboard shortcuts) act during a call, on the same key thread as push to
   talk, with the same limits on Wayland and macOS.
 - The log is `vesper.log` in `Vesper/logs` under the local data dir (`%LOCALAPPDATA%` on Windows, `~/.local/share` on
-  Linux), moved to `vesper.log.1` past 1 MB. It holds the app's info lines, other crates' warnings and panics; no message
+  Linux), moved to `vesper.log.1` past 1 MB. It holds the app's info lines (the microphone and speakers it opened, with their rate and format), other crates' warnings, capture and sound device errors, and panics; no message
   text, names, cookies or passwords. Settings > App > Copy diagnostics copies the version, system, graphics card, sound
   devices and the last 100 log lines.
 - Not verified: real keys, a real tray, start with the computer, real audio through DeepFilterNet, and running on Windows.

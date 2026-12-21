@@ -96,6 +96,16 @@ pub fn start(dir: &Path) {
         log::error!(target: "vesper::panic", "thread {thread}: {p}");
         log::logger().flush();
         before(p);
+        // The main thread is the app: a dialog says why it ended, as a Windows release has no console.
+        if thread == "main" {
+            let why = p
+                .payload()
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| p.payload().downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "an unexpected error".into());
+            crate::fatal::show(&why);
+        }
     }));
     log::info!(
         "Vesper {} starting on {} {}",

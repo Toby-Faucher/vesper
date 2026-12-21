@@ -59,7 +59,7 @@ impl PopOut {
                     _watch: cx.observe(&main, |_, _, cx| cx.notify()),
                 })
             })
-            .map_err(|e| eprintln!("vesper: pop out: {e}"))
+            .map_err(|e| log::warn!("pop out: {e}"))
             .ok()?;
         handle.entity(cx).ok()
     }

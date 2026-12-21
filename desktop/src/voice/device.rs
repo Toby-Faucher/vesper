@@ -27,8 +27,11 @@ fn on_error(failed: &Arc<AtomicBool>) -> impl FnMut(cpal::Error) + Send + 'stati
     let failed = failed.clone();
     move |e| {
         use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
-        if !matches!(e.kind(), Xrun | DeviceChanged | RealtimeDenied) {
-            failed.store(true, Ordering::Relaxed);
+        if !matches!(e.kind(), Xrun | DeviceChanged | RealtimeDenied)
+            && !failed.swap(true, Ordering::Relaxed)
+        {
+            // Once: a dead device calls this again and again.
+            log::warn!("audio device error: {e}");
         }
     }
 }
@@ -102,6 +105,7 @@ impl AudioDevices for Cpal {
         let dev = pick(host.input_devices(), name, host.default_input_device())
             .ok_or("No microphone was found.")?;
         let supported = dev.default_input_config().map_err(|e| fail(&e))?;
+        log::info!("microphone: {dev}, {supported:?}");
         let cfg = supported.config();
         let queue = Queue::default();
         let failed = Arc::new(AtomicBool::new(false));
@@ -128,6 +132,7 @@ impl AudioDevices for Cpal {
         let dev = pick(host.output_devices(), name, host.default_output_device())
             .ok_or("No speakers or headphones were found.")?;
         let supported = dev.default_output_config().map_err(|e| fail(&e))?;
+        log::info!("speakers: {dev}, {supported:?}");
         let cfg = supported.config();
         let queue = Queue::default();
         let failed = Arc::new(AtomicBool::new(false));

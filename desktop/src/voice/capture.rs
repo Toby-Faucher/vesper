@@ -87,7 +87,7 @@ pub fn open(fps: u32, source: Option<Source>) -> Result<Box<dyn Screen>, String>
 /// Logs the detail and gives the user a sentence.
 #[allow(dead_code)]
 fn failed(what: &str, e: impl std::fmt::Display) -> String {
-    eprintln!("vesper: screen capture: {what}: {e}");
+    log::warn!("screen capture: {what}: {e}");
     FAILED.into()
 }
 
@@ -155,7 +155,7 @@ mod wayland {
             .name("vesper-pipewire".into())
             .spawn(move || {
                 if let Err(e) = stream(fd, node, fps, &tx, &s) {
-                    eprintln!("vesper: screen capture: PipeWire: {e}");
+                    log::warn!("screen capture: PipeWire: {e}");
                 }
             })
             .map_err(|e| failed("a thread", e))?;
@@ -492,7 +492,7 @@ mod x11 {
             std::thread::sleep(self.due.saturating_duration_since(Instant::now()));
             self.due = Instant::now() + self.every;
             let lost = |e: &dyn std::fmt::Display| {
-                eprintln!("vesper: screen capture: X11: {e}");
+                log::warn!("screen capture: X11: {e}");
                 LOST.to_string()
             };
             let (drawable, x, y, w, h) = match self.target {
