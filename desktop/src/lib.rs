@@ -4,6 +4,7 @@
 pub mod composer_emoji;
 pub mod duck;
 pub mod emoji_sets;
+pub mod fatal;
 pub mod files;
 pub mod highlight;
 pub mod link;

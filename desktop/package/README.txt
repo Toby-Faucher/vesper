@@ -18,4 +18,7 @@ until you click it. The old Vesper.exe stays beside the new one as Vesper.exe.ol
 Vesper puts the old one back and does not offer that version again. Settings > Desktop app turns the check off.
 
 The noise filter downloads about 8 MB the first time you join a call.
+
+If Vesper does not start or a call fails, send Toby the log: %LOCALAPPDATA%\Vesper\logs\vesper.log (paste %LOCALAPPDATA%
+into the Explorer address bar). A fatal error also shows in a dialog. The log holds no passwords or message text.
 This is a test build. Tell Toby what breaks.

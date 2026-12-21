@@ -272,8 +272,12 @@ impl<'a> Engine<'a> {
         video: Video,
         emit: &'a dyn Fn(VoiceEvent),
     ) -> Result<Self, String> {
-        let input = devices.input(setup.input.as_deref())?;
-        let output = devices.output(setup.output.as_deref())?;
+        let input = devices
+            .input(setup.input.as_deref())
+            .inspect_err(|e| log::warn!("call: {e}"))?;
+        let output = devices
+            .output(setup.output.as_deref())
+            .inspect_err(|e| log::warn!("call: {e}"))?;
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
             .map_err(|e| format!("Could not open a network socket for the call: {e}"))?;
         let mut encoder = Encoder::new(RATE, Channels::Mono, Application::Voip)

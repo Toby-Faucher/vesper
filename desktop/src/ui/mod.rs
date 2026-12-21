@@ -243,7 +243,7 @@ pub fn run() {
             app_id: Some("vesper".into()),
             ..Default::default()
         };
-        let handle = cx
+        let opened = cx
             .open_window(options, |window, cx| {
                 let view = cx.new(|cx| {
                     let mut v = Vesper::new(cmds, window, cx);
@@ -290,7 +290,18 @@ pub fn run() {
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             })
-            .expect("the window opens");
+            .map_err(|e| e.to_string());
+        // No window: usually a graphics driver that cannot start Direct3D or Vulkan. Say so, then quit.
+        let handle = match opened {
+            Ok(h) => h,
+            Err(e) => {
+                crate::fatal::show(&format!(
+                    "The window could not open: {e}. A missing or old graphics driver is the usual cause."
+                ));
+                cx.quit();
+                return;
+            }
+        };
         if let Some(view) = handle
             .read(cx)
             .ok()

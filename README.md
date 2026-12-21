@@ -60,6 +60,12 @@ VESPER_HTTP_BIND=127.0.0.1:8080 VESPER_UDP_BIND=127.0.0.1:40000 VESPER_WEB_DIR=w
 Open the printed link to create the owner account, then sign in at http://127.0.0.1:8080. More detail, tests and the hot-reload setup are in [docs/dev.md](docs/dev.md).
 For friends on other machines, see [docs/deploy.md](docs/deploy.md): Docker or systemd, Caddy for HTTPS, and forwarding UDP 40000 on your router.
 
+## Desktop app
+
+`desktop/` is a native client (Windows is the main target; Linux works too). Builds to try are in [docs/dev.md](docs/dev.md).
+If it does not start or a call fails, read its log: `%LOCALAPPDATA%\Vesper\logs\vesper.log` on Windows, `~/.local/share/Vesper/logs/vesper.log` on Linux.
+It moves to `vesper.log.1` past 1 MB, so about 2 MB stay on disk. Capture, sound device and graphics errors go there, and a fatal error on Windows also shows in a dialog. Settings > App > Copy diagnostics copies the last lines.
+
 ## Status
 
 Last updated 2026-11-13. This is a personal project. The latest release is v1.7.1. [docs/versions.md](docs/versions.md) lists each release and what was verified in it.
