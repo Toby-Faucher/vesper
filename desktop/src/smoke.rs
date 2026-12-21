@@ -89,10 +89,10 @@ mod tests {
 
     #[test]
     fn the_checks_that_need_no_hardware_pass() {
-        assert!(opus().is_ok());
-        assert!(rnnoise().is_ok());
+        assert!(opus().unwrap().starts_with("encoded 20 ms into "));
+        assert_eq!(rnnoise().unwrap(), "one frame");
         let dir = tempfile::tempdir().unwrap();
-        assert!(logs(Some(dir.path())).is_ok());
-        assert!(logs(None).is_err());
+        assert!(logs(Some(dir.path())).unwrap().starts_with("writable, "));
+        assert_eq!(logs(None).unwrap_err(), "no local data folder");
     }
 }
