@@ -61,14 +61,15 @@ jobs:
           cat "$LOCALAPPDATA/Vesper/logs/vesper.log" || true
           test "$code" -eq 0
           grep -q '^smoke opus: ok' smoke.txt
-      # The DLLs the exe asks for. Windows' own are always there; the VC++ runtime (VCRUNTIME, MSVCP, api-ms-win-crt)
-      # is not on a clean machine unless the exe carries it.
+      # The DLLs the exe asks for. Windows' own are always there; the VC++ runtime (VCRUNTIME, MSVCP, api-ms-win-crt) is
+      # not on a clean machine, so the exe carries it (desktop/.cargo/config.toml, crt-static): this fails if one comes back.
       - name: DLLs the exe asks for
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $dumpbin = & $vswhere -latest -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
-          & $dumpbin /dependents desktop\target\release\vesper-desktop.exe
+          & $dumpbin /dependents desktop\target\release\vesper-desktop.exe | Tee-Object -FilePath dependents.txt
+      - run: scripts/check-windows-dependents.sh < dependents.txt
       - name: Copy the exe
         run: |
           mkdir dist

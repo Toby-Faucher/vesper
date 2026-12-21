@@ -20,7 +20,8 @@ Decision:
 - **Linked statically on both systems**, so the Linux tarball and AppImage do not depend on a distro's libvpx soname.
   `scripts/build-libvpx.sh` puts it in `desktop/.libvpx/` and `desktop/.cargo/config.toml` points the build there. Linux: built from
   the pinned v1.17.0 source tarball (sha256 checked) with nasm, runtime CPU detection on. Windows: vcpkg's libvpx, triplet
-  `x64-windows-static-md` built for release only (a static library on the dynamic C runtime, as rustc links). CI caches the folder,
+  `x64-windows-static` built for release only (a static library on the static C runtime, `/MT`, as `desktop/.cargo/config.toml` asks
+  rustc for; it was `x64-windows-static-md` on the dynamic runtime until static CRT, so the exe needs no VC++ redistributable). CI caches the folder,
   keyed on the script.
 - **Two crates patched in `desktop/vendor/`**: `vpx-rs` 0.2.1 passed cpu-used as a pointer, so libvpx clamped its bits to 16 or -16
   and ignored the speed asked for; `env-libvpx-sys` 5.1.3 uses bindgen 0.68, which wrote libvpx's config structs as opaque with
