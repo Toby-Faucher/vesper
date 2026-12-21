@@ -147,6 +147,14 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
 - Windows is the main target (the friends use it). CI's `desktop-windows` job builds the app and runs the unit and headless GPUI tests
   on Windows; the real-server tests in `desktop/tests/` are Unix only, because the server crates use Unix file permissions.
   Running the app on Windows is not verified by CI.
+- A Windows build to test without a release: the `desktop-windows-build` workflow builds the release `Vesper.exe`, runs
+  `Vesper.exe --smoke`, lists the DLLs the exe asks for (`dumpbin /dependents`) and uploads the exe as
+  `vesper-desktop-windows-exe-<commit>` for 14 days. Run it from the Actions tab, or put the `windows-build` label on a pull
+  request. It is not a required check. `--smoke` (`desktop/src/smoke.rs`) opens no window and no microphone. It checks that
+  the log folder is writable, that the sound system lists its devices (none is not a failure), that Opus and RNNoise run and
+  that the settings folder is known. It prints one line each and exits 0 when none failed; the lines go to the log file too,
+  which a Windows release exe needs because it has no console. Verified: the checks on Linux (unit test and a run). Not
+  verified: a run on Windows (the first run of the workflow is the check), and the window or a call.
 - Builds to try: the `desktop-package` workflow uploads `vesper-desktop-windows-x64-<commit>` (the zip with `Vesper.exe` and
   the per-user installer made with Inno Setup from `desktop/package/windows/vesper.iss`), `vesper-desktop-linux-x64-<commit>`
   (the tarball with `install.sh`, and an AppImage, built on Ubuntu 24.04, glibc 2.39 or newer) and

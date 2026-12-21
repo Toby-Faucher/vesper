@@ -1,0 +1,81 @@
+name: desktop-windows-build
+# A Windows build of the desktop client for testing, without cutting a release. It builds the release exe, runs
+# `Vesper.exe --smoke` (desktop/src/smoke.rs), lists the DLLs the exe asks for, and uploads the exe for 14 days, so
+# it can be handed to a friend. Not a required check. Run it by hand, or put the `windows-build` label on a pull
+# request (it builds again on each push while the label is on).
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'windows-build') }}
+    runs-on: windows-2025
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: keep Windows Defender out of the build folders
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", $env:RUNNER_TEMP
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install --no-self-update
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desktop/.libvpx
+          key: libvpx-v1-${{ runner.os }}-${{ hashFiles('scripts/build-libvpx.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            desktop/assets/twemoji
+            web/public/twemoji
+          key: twemoji-desktop-${{ runner.os }}-${{ hashFiles('scripts/fetch-twemoji.sh') }}
+      - run: scripts/fetch-twemoji.sh --desktop
+      - run: scripts/build-libvpx.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: desktop
+          key: release
+          save-if: false
+      - run: cargo build --release --locked
+        working-directory: desktop
+      # The exe is a GUI program, so its output may not reach this log: the checks go to the app's log file too.
+      - name: Smoke
+        run: |
+          exe=desktop/target/release/vesper-desktop.exe
+          set +e
+          "$exe" --smoke | tee smoke.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "exit code $code"
+          echo "--- vesper.log"
+          cat "$LOCALAPPDATA/Vesper/logs/vesper.log" || true
+          test "$code" -eq 0
+          grep -q '^smoke opus: ok' smoke.txt
+      # The DLLs the exe asks for. Windows' own are always there; the VC++ runtime (VCRUNTIME, MSVCP, api-ms-win-crt)
+      # is not on a clean machine unless the exe carries it.
+      - name: DLLs the exe asks for
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          & $dumpbin /dependents desktop\target\release\vesper-desktop.exe
+      - name: Copy the exe
+        run: |
+          mkdir dist
+          cp desktop/target/release/vesper-desktop.exe dist/Vesper.exe
+          sha256sum dist/Vesper.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vesper-desktop-windows-exe-${{ github.sha }}
+          path: dist/Vesper.exe
+          retention-days: 14
