@@ -26,7 +26,7 @@ use super::motion;
 use super::popout::PopOut;
 use super::theme::{TEXT_XS, TextStepExt, Tokens, tokens};
 use crate::model::Phase;
-use crate::net::Cmd;
+use crate::net::{Cmd, Event};
 use crate::settings::ShareLayout;
 use crate::voice::{Frame, VoiceCmd};
 
@@ -138,6 +138,10 @@ pub struct ShareView {
     /// The panel's part of the width in Dock, in per cent (in memory only, as on the web).
     dock: f32,
     divider: bool,
+    /// `swap_pictures` runs with the window's next frame.
+    swap_waits: bool,
+    /// Times it ran: the window is on screen (`frame_came`).
+    pub swaps: u64,
     /// The stage's size last frame, the row's bounds and each tile's, for the layout and the mouse.
     stage: Rc<Cell<Size<Pixels>>>,
     row: Rc<Cell<Bounds<Pixels>>>,
@@ -162,6 +166,8 @@ impl Default for ShareView {
             drag: None,
             dock: 60.,
             divider: false,
+            swap_waits: false,
+            swaps: 0,
             stage: Rc::default(),
             row: Rc::default(),
             tiles: Rc::default(),
@@ -189,6 +195,53 @@ impl ShareView {
 }
 
 impl Vesper {
+    /// Whether `f` can take the place of its share's last picture on screen: the same size, in this window.
+    pub(super) fn share_fits(&self, f: &Frame) -> bool {
+        self.model.call.popped.is_none()
+            && self.share.screens.get(&f.user_id).is_some_and(|i| {
+                let s = i.size(0);
+                (s.width.0 as u32, s.height.0 as u32) == (f.width, f.height)
+            })
+    }
+
+    /// The event of a picture that fits ([`Self::share_fits`]): only the pixels change, with no layout and no paint of
+    /// the rest of the window, up to 60 times a second.
+    pub(super) fn share_picture(&mut self, ev: Event, window: &mut Window, cx: &mut Context<Self>) {
+        let cmds = self.model.apply(ev);
+        self.run(cmds);
+        if !self.model.call.frames.is_empty() {
+            // Untaken with no frame for 2 s: the window is covered.
+            self.frame_came(cx);
+            if !window.waits_to_present() {
+                self.swap_pictures(window, cx);
+            } else if !std::mem::replace(&mut self.share.swap_waits, true) {
+                // The last one is not on screen yet: the newest goes in with the next frame.
+                let view = cx.entity().downgrade();
+                window.on_next_frame(move |window, cx| {
+                    let _ = view.update(cx, |v, cx| {
+                        v.share.swap_waits = false;
+                        v.swap_pictures(window, cx);
+                    });
+                });
+            }
+        }
+    }
+
+    /// The newest pictures in the place of the ones on screen; a draw for those that cannot be.
+    fn swap_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (id, f) in self.model.call.take_frames() {
+            let Some(new) = picture(f) else { continue };
+            let old = self.share.screens.insert(id, new.clone());
+            if !old.as_ref().is_some_and(|o| window.replace_image(o, &new)) {
+                if let Some(o) = old {
+                    cx.drop_image(o, Some(window));
+                }
+                cx.notify();
+            }
+        }
+        self.share.swaps += 1;
+    }
+
     /// Before each draw: tells the model whether the share view is on screen, swaps in the newest pictures (freeing
     /// the last ones' GPU copies), lets go of shares no longer shown, and keeps timers for the next `watch off` and
     /// the next point marker to go.

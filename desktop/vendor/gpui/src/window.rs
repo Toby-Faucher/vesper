@@ -3200,6 +3200,38 @@ impl Window {
         });
     }
 
+    /// vesper patch: shows `new` wherever this window drew `old`, a picture of the same size, with no layout and no
+    /// paint: the texture is written again and the last scene presented again. False if nothing was drawn of `old` or
+    /// the sizes differ: draw `new` the usual way then.
+    pub fn replace_image(&mut self, old: &RenderImage, new: &RenderImage) -> bool {
+        if old.frame_count() != 1 || new.frame_count() != 1 || old.size(0) != new.size(0) {
+            return false;
+        }
+        let key = |i: &RenderImage| RenderImageParams {
+            image_id: i.id,
+            frame_index: 0,
+        };
+        let bytes = new.as_bytes(0).expect("one frame");
+        let done = self
+            .sprite_atlas
+            .replace(&key(old).into(), key(new).into(), bytes);
+        if done {
+            self.needs_present.set(true);
+        }
+        done
+    }
+
+    /// vesper patch: whether the last scene has not been presented yet.
+    pub fn waits_to_present(&self) -> bool {
+        self.needs_present.get()
+    }
+
+    /// vesper patch: as if the last scene had been presented; the test platform has no frames.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_presented(&self) {
+        self.needs_present.set(false);
+    }
+
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
         for frame_index in 0..data.frame_count() {

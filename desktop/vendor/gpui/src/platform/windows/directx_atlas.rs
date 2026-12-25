@@ -92,6 +92,18 @@ impl PlatformAtlas for DirectXAtlas {
         }
     }
 
+    // vesper patch: UpdateSubresource, in order with the draws around it.
+    fn replace(&self, old: &AtlasKey, new: AtlasKey, bytes: &[u8]) -> bool {
+        let mut lock = self.0.lock();
+        let Some(tile) = lock.tiles_by_key.remove(old) else {
+            return false;
+        };
+        let texture = lock.texture(tile.texture_id);
+        texture.upload(&lock.device_context, tile.bounds, bytes);
+        lock.tiles_by_key.insert(new, tile);
+        true
+    }
+
     fn remove(&self, key: &AtlasKey) {
         let mut lock = self.0.lock();
 

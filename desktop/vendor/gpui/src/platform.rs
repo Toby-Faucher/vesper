@@ -772,6 +772,11 @@ pub(crate) trait PlatformAtlas: Send + Sync {
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>>;
     fn remove(&self, key: &AtlasKey);
+    /// vesper patch: puts `bytes` in the place of `old`'s picture, which must be of the same size, and names it `new`.
+    /// False if `old` is not here.
+    fn replace(&self, _old: &AtlasKey, _new: AtlasKey, _bytes: &[u8]) -> bool {
+        false
+    }
 }
 
 struct AtlasTextureList<T> {
