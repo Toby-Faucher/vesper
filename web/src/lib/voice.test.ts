@@ -118,7 +118,7 @@ async function joined() {
   const cap = fakeCapture();
   const pc = fakePc();
   const off = vi.fn();
-  const video = { replaceTrack: vi.fn(async (_t: unknown) => {}) };
+  const video = { replaceTrack: vi.fn(async (_t: unknown) => {}), getStats: vi.fn(async (): Promise<Map<string, object>> => new Map()) };
   joinRoom.mockResolvedValue({ pc, userId: me, off, peers: [], video });
   const p = v.join(1);
   h.capture!.resolve(cap);
@@ -846,6 +846,38 @@ describe('screen share', () => {
     expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 8 }); // still nobody
     sig.emit({ type: 'watchers', count: 1 });
     expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 15 });
+  });
+
+  it('a still screen: half the rate until it changes, new settings win, and a stopped share is not sampled', async () => {
+    const { video, track } = await sharing();
+    // 60 frames a second of `bytes` each.
+    let total = { timestamp: 0, bytesSent: 0, framesEncoded: 0, qpSum: 0 };
+    let bytes = 500;
+    video.getStats.mockImplementation(async () => {
+      total = { timestamp: total.timestamp + 1000, bytesSent: total.bytesSent + 60 * bytes, framesEncoded: total.framesEncoded + 60, qpSum: total.qpSum + 600 };
+      return new Map([['o', { type: 'outbound-rtp', ...total }]]);
+    });
+    sig.emit({ type: 'watchers', count: 1 });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 30 });
+    bytes = 20_000;
+    await vi.advanceTimersByTimeAsync(250);
+    expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 60 });
+    bytes = 500;
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 30 });
+    await v.updateShare({ fps: 15, kbps: 8000, prefer: 'sharp', size: '1440' });
+    expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 15 });
+    v.stopShare();
+    video.getStats.mockClear();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(video.getStats).not.toHaveBeenCalled();
+    // The next share starts from nothing.
+    const next = screen();
+    send.capture.mockResolvedValue(next);
+    await v.startShare({ fps: 60, kbps: 8000, prefer: 'sharp', size: '1440' });
+    sig.emit({ type: 'watchers', count: 1 });
+    expect(next.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 60 });
   });
 
   it('refused_start_ends_the_local_share', async () => {

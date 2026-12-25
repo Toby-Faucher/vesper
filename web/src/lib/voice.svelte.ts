@@ -25,6 +25,7 @@ import { api } from './api';
 import type { CallTally } from './call-summary';
 import type { ServerMsg } from './gen/ServerMsg';
 import type { ShareSettings } from './share/prefs';
+import type { Still } from './share/capture-rate';
 import { clearShares, shares, type Mine } from './share/state.svelte';
 import type { Signaling } from './signaling';
 import { claimSoundError } from './sound-claim';
@@ -87,7 +88,9 @@ let playback: Playback | undefined;
 let sender: RTCRtpSender | undefined;
 let video: RTCRtpSender | undefined; // the screen share's sender, from joinRoom
 let applying: Promise<unknown> = Promise.resolve(); // a sender takes one setParameters at a time
+let still: Still | undefined; // what my shared screen is doing (share/capture-rate.ts). Undefined: not known, so moving
 let captureRate = 0; // the rate last asked of my shared track
+let stillTimer: ReturnType<typeof setTimeout> | undefined;
 let known: MediaDeviceInfo[] = [];
 let poll: ReturnType<typeof setInterval> | undefined;
 let statsPoll: ReturnType<typeof setInterval> | undefined;
@@ -622,20 +625,43 @@ function applyMine(): Promise<unknown> {
     if (shares.mine) voice.error = `${SHARE_FAILED} The settings did not apply.`;
   }));
 }
-/** Asks my shared track for the rate that its settings and its watchers call for (share/capture-rate.ts). */
+/** Asks my shared track for the rate that its settings, its watchers and the screen call for. */
 function setCaptureRate() {
   const m = shares.mine;
   if (!m) return;
-  const fps = stack!.captureFps(m.fps, m.watchers);
+  const fps = stack!.captureFps(m.fps, m.watchers, still ?? stack!.MOVING);
   if (fps === captureRate) return;
   captureRate = fps;
   void m.track.applyConstraints({ frameRate: fps }).catch(() => {});
+}
+/** Takes the screen as moving again: for new settings, and for a watcher who is new. */
+function moveAgain() {
+  still = undefined;
+  setCaptureRate();
+}
+/** Samples my sender while someone watches, to slow a screen that does not change. Until the share of `track` ends. */
+function followStill(track: MediaStreamTrack) {
+  stillTimer = setTimeout(async () => {
+    const s = video;
+    if (shares.mine?.track !== track || !s) return;
+    if (shares.mine.watchers > 0) {
+      const sample = await s.getStats().then(stack!.sampleOf, () => null);
+      if (shares.mine?.track !== track) return;
+      if (sample) {
+        still = stack!.step(still ?? stack!.MOVING, sample);
+        setCaptureRate();
+      }
+    }
+    followStill(track);
+  }, stack!.pollMs(still ?? stack!.MOVING));
 }
 /** Ends my share here only. True if there was one. */
 function endShare(): boolean {
   const m = shares.mine;
   if (!m) return false;
   shares.mine = null;
+  clearTimeout(stillTimer);
+  still = undefined;
   m.track.stop();
   void video?.replaceTrack(null).catch(() => {});
   return true;
@@ -652,7 +678,7 @@ function shareRefused(e: Error & { code?: string }): string | null {
   if (!prev) endShare();
   else {
     shares.mine = { ...prev, watchers: m.watchers };
-    setCaptureRate();
+    moveAgain();
     void applyMine();
   }
   return e.code === 'forbidden' ? SHARE_DM : e.message;
@@ -660,7 +686,7 @@ function shareRefused(e: Error & { code?: string }): string | null {
 function onShareMsg(m: ServerMsg) {
   if (m.type === 'watchers' && shares.mine) {
     shares.mine = { ...shares.mine, watchers: m.count };
-    setCaptureRate(); // the frames come before the encoder is on
+    moveAgain(); // the frames come before the encoder is on
     void applyMine();
   } else if (m.type === 'peer_share' && m.user_id === voice.userId && !m.share) {
     if (endShare()) cutAt = Date.now(); // the server cut my share; its error says why
@@ -706,6 +732,7 @@ export async function startShare(s: ShareSettings): Promise<void> {
   const m = shares.mine;
   if (m?.track !== track) return;
   setCaptureRate(); // nobody watches yet
+  followStill(m.track);
   before = null;
   session.sig?.send({ type: 'share_start', fps: m.fps, bitrate_kbps: m.kbps });
 }
@@ -714,7 +741,7 @@ export async function updateShare(s: ShareSettings): Promise<void> {
   const m = shares.mine;
   if (!m) return;
   shares.mine = { ...m, fps: s.fps, kbps: shareKbps(stack!, s, m.track), prefer: s.prefer, size: s.size };
-  setCaptureRate();
+  moveAgain();
   before = m;
   session.sig?.send({ type: 'share_start', fps: s.fps, bitrate_kbps: shares.mine.kbps });
   await applyMine();
