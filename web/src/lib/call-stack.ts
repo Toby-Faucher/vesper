@@ -8,6 +8,7 @@ export { CallTally } from './call-summary';
 export { quality } from './ui/quality';
 export { linkSamples, ownSample, stepLink } from './ui/link-stats';
 export { applyShare, capture } from './share/send';
+export { captureFps } from './share/capture-rate';
 export { resetWatches } from './share/watch';
 export { ceilingKbps, engineOf, suggestKbps } from './share/ceiling';
 export { PRESET_KBPS, fitted } from './share/presets';
