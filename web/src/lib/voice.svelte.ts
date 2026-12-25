@@ -87,6 +87,7 @@ let playback: Playback | undefined;
 let sender: RTCRtpSender | undefined;
 let video: RTCRtpSender | undefined; // the screen share's sender, from joinRoom
 let applying: Promise<unknown> = Promise.resolve(); // a sender takes one setParameters at a time
+let captureRate = 0; // the rate last asked of my shared track
 let known: MediaDeviceInfo[] = [];
 let poll: ReturnType<typeof setInterval> | undefined;
 let statsPoll: ReturnType<typeof setInterval> | undefined;
@@ -621,6 +622,15 @@ function applyMine(): Promise<unknown> {
     if (shares.mine) voice.error = `${SHARE_FAILED} The settings did not apply.`;
   }));
 }
+/** Asks my shared track for the rate that its settings and its watchers call for (share/capture-rate.ts). */
+function setCaptureRate() {
+  const m = shares.mine;
+  if (!m) return;
+  const fps = stack!.captureFps(m.fps, m.watchers);
+  if (fps === captureRate) return;
+  captureRate = fps;
+  void m.track.applyConstraints({ frameRate: fps }).catch(() => {});
+}
 /** Ends my share here only. True if there was one. */
 function endShare(): boolean {
   const m = shares.mine;
@@ -641,8 +651,8 @@ function shareRefused(e: Error & { code?: string }): string | null {
   before = undefined;
   if (!prev) endShare();
   else {
-    if (prev.fps !== m.fps) void m.track.applyConstraints({ frameRate: prev.fps }).catch(() => {});
     shares.mine = { ...prev, watchers: m.watchers };
+    setCaptureRate();
     void applyMine();
   }
   return e.code === 'forbidden' ? SHARE_DM : e.message;
@@ -650,6 +660,7 @@ function shareRefused(e: Error & { code?: string }): string | null {
 function onShareMsg(m: ServerMsg) {
   if (m.type === 'watchers' && shares.mine) {
     shares.mine = { ...shares.mine, watchers: m.count };
+    setCaptureRate(); // the frames come before the encoder is on
     void applyMine();
   } else if (m.type === 'peer_share' && m.user_id === voice.userId && !m.share) {
     if (endShare()) cutAt = Date.now(); // the server cut my share; its error says why
@@ -680,6 +691,7 @@ export async function startShare(s: ShareSettings): Promise<void> {
     if (video !== sender || shares.mine) return void track.stop(); // the call ended, or another start won, during the picker
     const t = track;
     shares.mine = { track: t, fps: s.fps, kbps: shareKbps(code, s, t), prefer: s.prefer, size: s.size, watchers: 0 };
+    captureRate = s.fps; // what `capture` asked for
     t.addEventListener('ended', () => shares.mine?.track === t && stopShare()); // the browser's own Stop sharing
     await code.applyShare(sender, shares.mine, false);
     await sender.replaceTrack(t);
@@ -693,6 +705,7 @@ export async function startShare(s: ShareSettings): Promise<void> {
   }
   const m = shares.mine;
   if (m?.track !== track) return;
+  setCaptureRate(); // nobody watches yet
   before = null;
   session.sig?.send({ type: 'share_start', fps: m.fps, bitrate_kbps: m.kbps });
 }
@@ -700,8 +713,8 @@ export async function startShare(s: ShareSettings): Promise<void> {
 export async function updateShare(s: ShareSettings): Promise<void> {
   const m = shares.mine;
   if (!m) return;
-  if (s.fps !== m.fps) void m.track.applyConstraints({ frameRate: s.fps }).catch(() => {});
   shares.mine = { ...m, fps: s.fps, kbps: shareKbps(stack!, s, m.track), prefer: s.prefer, size: s.size };
+  setCaptureRate();
   before = m;
   session.sig?.send({ type: 'share_start', fps: s.fps, bitrate_kbps: shares.mine.kbps });
   await applyMine();

@@ -833,6 +833,21 @@ describe('screen share', () => {
 
   const capped = () => Object.assign(new Error('Too many screens are being shared right now.'), { code: 'share_cap' });
 
+  it('nobody watching: half the rate, and the full rate again before the encoder is on', async () => {
+    const { track } = await sharing();
+    expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 30 });
+    sig.emit({ type: 'watchers', count: 1 });
+    expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 60 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send.applyShare).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), true);
+    sig.emit({ type: 'watchers', count: 0 });
+    expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 30 });
+    await v.updateShare({ fps: 15, kbps: 8000, prefer: 'sharp', size: '1440' });
+    expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 8 }); // still nobody
+    sig.emit({ type: 'watchers', count: 1 });
+    expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 15 });
+  });
+
   it('refused_start_ends_the_local_share', async () => {
     const { video, track } = await sharing();
     const { onError } = joinRoom.mock.calls.at(-1)![1];
