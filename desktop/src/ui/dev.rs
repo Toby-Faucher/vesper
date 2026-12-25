@@ -43,7 +43,8 @@
 //! - `VESPER_DEV_RING`: a username: a DM call from them rings once ready (not from the server: for motion frames).
 //!
 //! - `VESPER_DEV_FRAMES`: once a second on stderr, `VESPER_DEV_FRAMES` with the draws, the share pictures that came,
-//!   and how late a 10 ms timer on the UI thread ran at most (a stall: the UI thread was busy that long).
+//!   and how late a 10 ms timer on the UI thread ran at most (a stall: the UI thread was busy that long). While I
+//!   share, `VESPER_DEV_SENT` too: the size, frame rate and bitrate sent (the encoder's figures, every 2 s).
 //!
 //! Prints `VESPER_DEV_READY` on stderr once the state is reached; the harness takes its picture after that. Then
 //! `VESPER_DEV_OFFLINE` once the socket drops (the harness stops the server for the offline scenes), and
@@ -334,7 +335,10 @@ impl Vesper {
                 let t = Instant::now();
                 cx.background_executor().timer(tick).await;
                 // Back on the UI thread: anything past the tick was the thread being busy.
-                let Ok(counts) = this.update(cx, |v, _| (v.draws, v.model.call.pictures)) else {
+                let Ok((counts, sent)) = this.update(cx, |v, _| {
+                    let c = &v.model.call;
+                    ((v.draws, c.pictures), c.mine.and_then(|m| m.figures))
+                }) else {
                     return;
                 };
                 let late = t.elapsed().saturating_sub(tick);
@@ -347,6 +351,9 @@ impl Vesper {
                         worst.as_millis(),
                         sum.as_secs_f64() * 1000. / f64::from(n.max(1)),
                     );
+                    if let Some((w, h, fps, kbps)) = sent {
+                        eprintln!("VESPER_DEV_SENT {w}x{h} {fps:.1} fps {kbps:.0} kbps");
+                    }
                     (since, worst, sum, n, last) =
                         (Instant::now(), Duration::ZERO, Duration::ZERO, 0, counts);
                 }
