@@ -9,7 +9,7 @@ pub mod c;
 mod call;
 mod chat;
 mod chrome;
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "dev-hooks"))]
 mod dev;
 mod face;
 mod find;
@@ -177,7 +177,7 @@ pub fn run() {
     }
     let audio: Arc<dyn crate::voice::AudioDevices> = Arc::new(Cpal);
     // The parity harness's calls run on fake devices (dev.rs).
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "dev-hooks"))]
     let audio = dev::audio().unwrap_or(audio);
     let media = Some(crate::files::cache_dir("media"));
     let (cmds, events) = net::start_with_media(Arc::new(Keyring), audio.clone(), media);
@@ -311,7 +311,7 @@ pub fn run() {
             view.update(cx, |v, _| (v._tray, v.audio) = (tray, Some(audio)));
             // A release build asks for a newer version at start, every few hours, and sooner after a failure
             // (update.rs). The schedule is in the model; this only ticks it.
-            if !cfg!(debug_assertions) {
+            if !cfg!(any(debug_assertions, feature = "dev-hooks")) {
                 let weak = view.downgrade();
                 cx.spawn(async move |cx: &mut gpui::AsyncApp| {
                     while weak
@@ -535,7 +535,7 @@ pub struct Vesper {
     after_field: Entity<InputState>,
     before_field: Entity<InputState>,
     /// Debug builds: what the parity harness asked for (`VESPER_DEV_*`).
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "dev-hooks"))]
     dev: dev::Dev,
     _subs: Vec<Subscription>,
     _pump: Option<Task<()>>,
@@ -715,7 +715,7 @@ impl Vesper {
             find_field,
             after_field,
             before_field,
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "dev-hooks"))]
             dev: dev::Dev::from_env(),
             _subs: subs,
             _pump: None,
@@ -791,7 +791,7 @@ impl Vesper {
     /// One event into the model; what it asks for goes to the network.
     pub fn apply(&mut self, ev: Event, window: &mut Window, cx: &mut Context<Self>) {
         let signed_out = matches!(ev, Event::SignedOut { .. });
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "dev-hooks"))]
         let latest = matches!(ev, Event::Latest { .. });
         // A late answer of a session that ended is not shown.
         let main = self.model.screen == Screen::Main;
@@ -879,7 +879,7 @@ impl Vesper {
         }
         self.sync_look(window, cx);
         self.sync_badge(window);
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "dev-hooks"))]
         self.dev_step(latest, window, cx);
         cx.notify();
     }

@@ -11,6 +11,11 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[features]
+# The VESPER_DEV_* hooks (src/ui/dev.rs) in a release build, to measure one: `--features dev-hooks`. Never in a
+# shipped build; a debug build always has them.
+dev-hooks = []
+
 [dependencies]
 auto-launch = "0.6"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
