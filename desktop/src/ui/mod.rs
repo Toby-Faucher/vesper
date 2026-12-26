@@ -94,6 +94,8 @@ mod keys {
 }
 pub use keys::*;
 
+/// A key bind command this soon after the same one is the desktop repeating a held key (25 a second in mango).
+const COMMAND_REPEAT: std::time::Duration = std::time::Duration::from_millis(150);
 /// The key context of the composer.
 const COMPOSER: &str = "Composer";
 /// The key context of a message's edit box.
@@ -391,6 +393,12 @@ pub fn run() {
             let window: gpui::AnyWindowHandle = handle.into();
             cx.spawn(async move |cx: &mut gpui::AsyncApp| {
                 while let Some(asked) = rx.recv().await {
+                    if let Some(act) = asked.act {
+                        if let Some(v) = &vesper {
+                            let _ = v.update(cx, |v, cx| v.command(act, cx));
+                        }
+                        continue;
+                    }
                     let _ = cx.update_window(window, |_, window, cx| {
                         // The launcher's token lets the compositor raise us; a token of our own is refused as
                         // focus stealing.
@@ -487,6 +495,8 @@ pub struct Vesper {
     page: settings::Page,
     /// To the key thread (none in tests).
     pub ptt_tx: Option<Sender<KeyMsg>>,
+    /// The last key bind command and when it came, to tell a held key's repeats.
+    commanded: Option<(crate::single::Act, Instant)>,
     /// A settings save waiting for a slider to stop.
     save_later: Option<Task<()>>,
     /// The key the key thread was last told to watch.
@@ -697,6 +707,7 @@ impl Vesper {
             settings_error: String::new(),
             page: Default::default(),
             ptt_tx: None,
+            commanded: None,
             watched: Default::default(),
             watched_toggles: Default::default(),
             os: None,
@@ -787,6 +798,19 @@ impl Vesper {
             }
         })
         .detach();
+    }
+
+    /// A key bind's command: as the key of the same name in Settings > Voice. Only in a call.
+    fn command(&mut self, act: crate::single::Act, cx: &mut Context<Self>) {
+        use crate::single::Act;
+        let last = self.commanded.replace((act, Instant::now()));
+        if last.is_some_and(|(a, at)| a == act && at.elapsed() < COMMAND_REPEAT) {
+            return;
+        }
+        match act {
+            Act::ToggleMute => self.act(Model::toggle_mute, cx),
+            Act::ToggleDeafen => self.act(Model::toggle_deafen, cx),
+        }
     }
 
     /// A key down or up in the window: the push-to-talk, mute and deafen keys go to the key thread (all there is on

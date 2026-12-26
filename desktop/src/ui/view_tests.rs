@@ -1146,6 +1146,40 @@ fn the_settings_view_changes_the_settings(cx: &mut TestAppContext) {
     );
 }
 
+/// A key bind's commands do what the mute and deafen keys do, in a call only, and a held key's repeats do nothing.
+#[gpui::test]
+fn key_bind_commands_act_on_the_call(cx: &mut TestAppContext) {
+    use crate::single::Act;
+
+    let (view, cx, mut rx) = open(cx);
+    signed_in(&view, cx);
+    view.update(cx, |v, cx| {
+        v.command(Act::ToggleMute, cx);
+        assert!(!v.model.call.muted, "no call: nothing to mute");
+        v.model.call.phase = crate::model::Phase::Joined;
+        v.commanded = None;
+    });
+    drain(&mut rx);
+    view.update(cx, |v, cx| {
+        for _ in 0..4 {
+            v.command(Act::ToggleMute, cx);
+            assert!(v.model.call.muted, "once, and the repeats do nothing");
+        }
+    });
+    assert!(
+        !drain(&mut rx).is_empty(),
+        "the engine and the server hear it"
+    );
+    view.update(cx, |v, cx| {
+        v.command(Act::ToggleDeafen, cx);
+        assert!(v.model.call.deafened, "another command acts at once");
+        v.command(Act::ToggleDeafen, cx);
+        v.commanded = v.commanded.map(|(a, at)| (a, at - super::COMMAND_REPEAT));
+        v.command(Act::ToggleDeafen, cx);
+        assert!(!v.model.call.deafened, "the next press");
+    });
+}
+
 /// Push to talk ignores a press while typing: the key thread hears when a text input gains and loses focus.
 #[gpui::test]
 fn the_key_thread_hears_when_an_input_has_focus(cx: &mut TestAppContext) {

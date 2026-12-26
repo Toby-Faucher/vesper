@@ -226,7 +226,9 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   (`scripts/fetch-model.sh`); without it the test prints `SKIPPED` and passes. CI has no model, so it skips there.
 - Push to talk watches its key globally on Windows, macOS (with Accessibility access) and X11, only during a call. On Wayland it
   works only while the window has focus. As on the web, a press while a text field in Vesper has focus is ignored, and a
-  release always counts. The mute and deafen keys (Settings > Voice) work the same way, once per press. The tray uses KSNI
+  release always counts. The mute and deafen keys (Settings > Voice) work the same way, once per press.
+  A desktop's key bind can mute and deafen from anywhere with a command to the running app (`vesper-desktop --help`, `Act`
+  in `desktop/src/single.rs`). The tray uses KSNI
   on Linux (no GTK headers needed); a desktop without a tray host shows none. The log file and notifications are in
   [known-issues.md](known-issues.md#desktop-client-v2-in-progress).
 - Sign in: the app asks for the server address (the one you open Vesper at in a browser, e.g. `https://vesper.example.com`), a
