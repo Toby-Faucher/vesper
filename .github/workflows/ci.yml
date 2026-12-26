@@ -90,10 +90,14 @@ jobs:
       - run: command -v shellcheck || (sudo apt-get update && sudo apt-get install -y shellcheck)
       # caltrop (test-honesty checks) is cloned outside the checkout so it is not scanned.
       - run: |
-          git clone https://github.com/Toby-Faucher/caltrop "$RUNNER_TEMP/caltrop"
+          # git has no retry of its own; if every try fails, the checkout below stops the job.
+          for wait in 1 2 4 8 16 0; do
+            git clone https://github.com/Toby-Faucher/caltrop "$RUNNER_TEMP/caltrop" && break
+            sleep "$wait"
+          done
           git -C "$RUNNER_TEMP/caltrop" checkout "$CALTROP_REF"
           # ast-grep 0.44.1 prebuilt binary (about 1 s, pipx took about 3 s); the checksum is GitHub's asset digest.
-          curl -fsSL -o "$RUNNER_TEMP/ast-grep.zip" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/ast-grep.zip" \
             https://github.com/ast-grep/ast-grep/releases/download/0.44.1/app-x86_64-unknown-linux-gnu.zip
           echo "611f9e5e76f2611ecea1a35dd3468ceedf600641a11224b80341d79c6ee7b9dd  $RUNNER_TEMP/ast-grep.zip" | sha256sum -c -
           unzip -q "$RUNNER_TEMP/ast-grep.zip" -d "$RUNNER_TEMP/ast-grep"

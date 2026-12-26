@@ -16,7 +16,7 @@ echo "$FILES" | while read -r sha path name; do
   dst="$OUT/$name"
   if [ ! -f "$dst" ] || [ "$(sha256sum "$dst" | cut -d' ' -f1)" != "$sha" ]; then
     tmp=$(mktemp "$OUT/.download.XXXXXX")
-    curl -fsSL -o "$tmp" "$BASE/$path" || { rm -f "$tmp"; exit 1; }
+    curl -fsSL --retry 5 --retry-all-errors -o "$tmp" "$BASE/$path" || { rm -f "$tmp"; exit 1; }
     got=$(sha256sum "$tmp" | cut -d' ' -f1)
     [ "$got" = "$sha" ] || { rm -f "$tmp"; echo "checksum mismatch for $name: got $got, expected $sha" >&2; exit 1; }
     mv "$tmp" "$dst"
