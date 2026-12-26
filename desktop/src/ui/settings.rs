@@ -1438,7 +1438,7 @@ impl Vesper {
                 os.show(crate::notify::Toast {
                     title: "Vesper".into(),
                     body: "Mentions show like this.".into(),
-                    room: 0,
+                    about: crate::notify::About::Test,
                 });
             }
         });

@@ -205,8 +205,12 @@ Last updated 2026-11-26. Nothing here was run in a headed browser or a real depl
   PowerShell". The unread count (mentions, plus unread messages in DMs) is in the window title as on the web, a red dot on
   the tray icon and on the Windows taskbar button (an overlay icon, set through a patch in the vendored gpui since the
   crates forbid `unsafe`), and on Linux the launcher's count (`com.canonical.Unity.LauncherEntry`, for `vesper.desktop`:
-  KDE, Dash to Dock, Plank). Verified: the rules, the count and the dot's pixels by unit tests, and the D-Bus calls build.
-  Not verified: a notification on a real desktop, a click on one, and anything on Windows (CI only compiles it).
+  KDE, Dash to Dock, Plank). Verified: the rules, the count and the dot's pixels by unit tests.
+  On Linux a notification goes away once its room has nothing unread (read here or on another device) or its call stops
+  ringing; on Windows it stays in the notification centre. On Wayland a click brings the window up only when the
+  notification server sends an activation token with it (`ActivationToken`, version 1.2 of the spec).
+  Verified on a private D-Bus with a stand-in server: show, click with a token, and close. Not verified: a notification
+  on a real desktop, a click on one, and anything on Windows (CI only compiles it).
 - The window's size, place and maximised state are kept in the settings file and restored at the next start; a place that
   is on no screen now is dropped and the window is centred at its old size. On Wayland the place is the compositor's.
 - Mute and deafen keys (Settings > Voice, under Keyboard shortcuts) act during a call, on the same key thread as push to
