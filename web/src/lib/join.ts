@@ -6,6 +6,7 @@ import { applyBitrate } from './devices';
 import type { ServerMsg } from './gen/ServerMsg';
 import { SIGNAL_MESSAGES, type Signaling } from './signaling';
 import { watchIce } from './ice-restart';
+import { engineOf } from './share/ceiling';
 
 type Kind = 'audio' | 'video';
 
@@ -24,6 +25,11 @@ export async function joinRoom(
     onRemoteStreamEnd?: (id: string, kind: Kind) => void;
     /** ICE restarts did not bring the media back (see ice-restart.ts): the caller joins the call again. */
     onLost?: () => void;
+    /**
+     * Firefox only: the first ICE attempt failed and a restart connected it. Firefox then sends no audio or video,
+     * though the call shows as connected. The caller leaves and joins again.
+     */
+    onSilent?: () => void;
   },
 ): Promise<{
   pc: RTCPeerConnection; peers: Peer[]; userId: string; off: () => void; video: RTCRtpSender;
@@ -123,7 +129,8 @@ export async function joinRoom(
   try {
     const { answer, peers, user_id, session = 0, ice_restart = false } = await joined;
     await pc.setRemoteDescription({ type: 'answer', sdp: tune(answer) });
-    if (ice_restart) ice = watchIce(pc, () => cur.send({ type: 'restart_ice' }), () => opts.onLost?.());
+    const silent = engineOf(navigator.userAgent) === 'firefox' ? opts.onSilent : undefined;
+    if (ice_restart) ice = watchIce(pc, () => cur.send({ type: 'restart_ice' }), () => opts.onLost?.(), undefined, silent);
     const audio = pc.getSenders().find((x) => x.track?.kind === 'audio');
     if (audio) {
       await applyBitrate(audio, opts.bitrateKbps).catch(report); // the SDP value is only a hint
