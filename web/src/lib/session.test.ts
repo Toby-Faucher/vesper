@@ -111,7 +111,7 @@ describe('session', () => {
     const history = vi.fn(async (url: string) => Response.json({ messages: [{ id: newest[url] }], more_before: false, more_after: false }));
     vi.stubGlobal('fetch', history);
     session.connect();
-    FakeWS.all[0].hello('b1', [], dms, []);
+    FakeWS.all[0].hello('b1', [], dms, [entry(3), entry(4)]);
     FakeWS.all[0].onmessage!({ data: JSON.stringify(message(12, 3)) }); // before any answer
     expect(await order(session)).toEqual([3, 4]);
     expect(asked(history)).toEqual(Object.keys(newest));

@@ -2413,19 +2413,19 @@ mod tests {
         );
     }
 
-    /// `hello()` as the current server sends it: each DM (3 with Bob, 4 with Cy) has its newest id.
-    fn hello_with_newest(bob: i64, cy: i64) -> ServerMsg {
+    /// `hello()` with an entry for each DM (3 with Bob, 4 with Cy) and its newest id: none from an older server.
+    fn hello_with_newest(bob: Option<i64>, cy: Option<i64>) -> ServerMsg {
         let mut h = hello();
         if let ServerMsg::Hello { unread, .. } = &mut h {
-            unread.extend(
-                [(3, bob), (4, cy)].map(|(room_id, id)| vesper_protocol::Unread {
+            unread.extend([(3, bob), (4, cy)].map(|(room_id, newest_id)| {
+                vesper_protocol::Unread {
                     room_id,
                     last_read_id: 0,
                     unread: 0,
                     mentions: 0,
-                    newest_id: Some(id),
-                }),
-            );
+                    newest_id,
+                }
+            }));
         }
         h
     }
@@ -2438,11 +2438,12 @@ mod tests {
     #[test]
     fn dms_order_from_hello_without_asking_and_as_an_older_server_gets_it() {
         let mut new = signed_in();
-        let cmds = new.apply(Event::Server(Box::new(hello_with_newest(0, 9))));
+        let cmds = new.apply(Event::Server(Box::new(hello_with_newest(Some(0), Some(9)))));
         assert_matches!(cmds.as_slice(), [Cmd::LoadLatest(1, ..)]);
         assert_eq!(dm_names(&new), ["Cy", "Bob"]);
         let mut old = signed_in();
-        old.apply(Event::Server(Box::new(hello())));
+        let cmds = old.apply(Event::Server(Box::new(hello_with_newest(None, None))));
+        assert_matches!(cmds.as_slice(), [Cmd::LoadLatest(1, ..), Cmd::SeedActivity(d)] if d == &[3, 4]);
         old.apply(Event::Activity(vec![(3, 0), (4, 9)]));
         assert_eq!(dm_names(&old), dm_names(&new));
     }
@@ -2453,12 +2454,12 @@ mod tests {
             message: msg(12, 3, "a", "mine"),
         };
         let mut new = signed_in();
-        new.apply(Event::Server(Box::new(hello_with_newest(5, 9))));
+        new.apply(Event::Server(Box::new(hello_with_newest(Some(5), Some(9)))));
         new.apply(Event::Server(Box::new(new_message.clone())));
         assert_eq!(dm_names(&new), ["Bob", "Cy"]);
         // An older server: the answers may come after the message.
         let mut old = signed_in();
-        old.apply(Event::Server(Box::new(hello())));
+        old.apply(Event::Server(Box::new(hello_with_newest(None, None))));
         old.apply(Event::Server(Box::new(new_message)));
         old.apply(Event::Activity(vec![(3, 5), (4, 9)]));
         assert_eq!(dm_names(&old), ["Bob", "Cy"]);
