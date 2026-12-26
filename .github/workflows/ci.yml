@@ -90,7 +90,11 @@ jobs:
       - run: command -v shellcheck || (sudo apt-get update && sudo apt-get install -y shellcheck)
       # caltrop (test-honesty checks) is cloned outside the checkout so it is not scanned.
       - run: |
-          git clone https://github.com/Toby-Faucher/caltrop "$RUNNER_TEMP/caltrop"
+          # git has no retry of its own; if every try fails, the checkout below stops the job.
+          for wait in 1 2 4 8 16 0; do
+            git clone https://github.com/Toby-Faucher/caltrop "$RUNNER_TEMP/caltrop" && break
+            sleep "$wait"
+          done
           git -C "$RUNNER_TEMP/caltrop" checkout "$CALTROP_REF"
           # ast-grep 0.44.1 prebuilt binary (about 1 s, pipx took about 3 s); the checksum is GitHub's asset digest.
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/ast-grep.zip" \
