@@ -3221,6 +3221,12 @@ impl Window {
         done
     }
 
+    /// vesper patch: draws the cached view `view_id` again in the frame being built, not its last picture. For a parent
+    /// that finds out while it renders that the view changed; `Context::notify` is for the next frame.
+    pub fn redraw_view(&mut self, view_id: EntityId) {
+        self.dirty_views.insert(view_id);
+    }
+
     /// vesper patch: whether the last scene has not been presented yet.
     pub fn waits_to_present(&self) -> bool {
         self.needs_present.get()

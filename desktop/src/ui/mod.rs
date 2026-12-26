@@ -16,6 +16,7 @@ mod find;
 pub mod icons;
 mod md;
 pub mod motion;
+mod panes;
 mod person;
 mod popout;
 mod room;
@@ -401,6 +402,9 @@ pub fn run() {
 }
 
 pub struct Vesper {
+    /// The views that draw the window and the messages in it (`panes.rs`).
+    frame: Entity<panes::Frame>,
+    messages: Entity<panes::Messages>,
     pub model: Model,
     cmds: UnboundedSender<Cmd>,
     /// How the last custom emoji add went (`admin::pick_emoji_file`): shown in the picker foot and on Admin > Emoji.
@@ -634,7 +638,10 @@ impl Vesper {
         }
         let list = Self::new_list(false, cx);
         let _ = cmds.send(Cmd::Restore); // the first thing the app asks for: the stored session
+        let (frame, messages) = panes::new(cx);
         Vesper {
+            frame,
+            messages,
             model: Model::default(),
             cmds,
             server,
@@ -795,6 +802,7 @@ impl Vesper {
         let latest = matches!(ev, Event::Latest { .. });
         // A late answer of a session that ended is not shown.
         let main = self.model.screen == Screen::Main;
+        let around = main && around_messages(&ev);
         if let Event::Http { tag, result } = ev {
             if main {
                 self.http_answer(&tag, result, window, cx);
@@ -889,7 +897,11 @@ impl Vesper {
         self.sync_badge(window);
         #[cfg(any(debug_assertions, feature = "dev-hooks"))]
         self.dev_step(latest, window, cx);
-        cx.notify();
+        if around && self.model.screen == Screen::Main {
+            self.notify_frame(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// A system notification for a message or a DM call, when the settings want one (`notify.rs`).
@@ -1290,6 +1302,7 @@ impl Vesper {
             && self.list.viewport_bounds().size.height > px(0.);
         let flip = fits != self.list_top;
         if flip {
+            self.tl.changed = true;
             self.list_top = !self.list_top;
             self.list = Self::new_list(self.list_top, cx);
             self.list.reset(n);
@@ -1301,6 +1314,7 @@ impl Vesper {
     fn sync_list(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let calm = self.side.calm(now);
+        self.tl.changed = false;
         self.fit_list(cx);
         self.sync_timeline(now, calm, cx);
         let new_after = self.new_row_after(cx);
@@ -1344,12 +1358,14 @@ impl Vesper {
             })
             .collect();
         if let Some(ix) = m.jump.and_then(|id| msgs.iter().position(|x| x.id == id)) {
+            self.tl.changed = true;
             self.list.scroll_to_reveal_item(ix);
             self.tl.flash = Some((msgs[ix].id, now));
         }
         self.model.jump = None;
         if room != self.shown.0 {
             // Another room opens at its bottom; fit_list tops a short one on the next frame.
+            self.tl.changed = true;
             if self.list_top {
                 self.list_top = false;
                 self.list = Self::new_list(false, cx);
@@ -1357,6 +1373,7 @@ impl Vesper {
             self.list.reset(rows.len());
         } else {
             for (range, count) in splices(&self.shown.1, &rows) {
+                self.tl.changed = true;
                 self.list.splice(range, count);
             }
         }
@@ -1493,11 +1510,46 @@ pub fn splices<T: PartialEq>(old: &[(i64, T)], new: &[(i64, T)]) -> Vec<(Range<u
     ops
 }
 
+/// Events that come all through a call or while someone types, and change nothing a message row shows.
+fn around_messages(ev: &Event) -> bool {
+    use vesper_protocol::ServerMsg;
+    match ev {
+        Event::Voice { ev, .. } => matches!(
+            ev,
+            VoiceEvent::Speaking { .. }
+                | VoiceEvent::Stats { .. }
+                | VoiceEvent::Level(_)
+                | VoiceEvent::MutedSpeech(_)
+                | VoiceEvent::Frame(_)
+                | VoiceEvent::ShareSeen { .. }
+                | VoiceEvent::ShareFigures { .. }
+                | VoiceEvent::Struggling { .. }
+        ),
+        Event::Server(m) => matches!(**m, ServerMsg::Typing { .. }),
+        _ => false,
+    }
+}
+
 impl Render for Vesper {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // As an `AnyView`: a plain entity's `render` runs with this view as the current one, not its own.
+        gpui::AnyView::from(self.frame.clone())
+    }
+}
+
+impl Vesper {
+    /// Everything in the window. The [`panes::Frame`] view draws it, not this one, so what only moves around the
+    /// messages leaves them as they are (`panes.rs`).
+    fn draw(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        debug_assert_eq!(
+            window.current_view(),
+            self.frame.entity_id(),
+            "an animation out here must not draw the messages"
+        );
         // With the texts of the last frame, before they are drawn again.
         self.drag_scroll(window, cx);
-        select::Selection::new_frame(cx);
+        self.tl.shown = false;
+        select::Selection::new_frame(&[select::PINS, select::FIND], cx);
         let body = match self.model.screen {
             Screen::Starting => div()
                 .size_full()
@@ -1514,6 +1566,9 @@ impl Render for Vesper {
             self.dialog_focus.focus(window);
         } else if self.dialog_focus.is_focused(window) {
             self.composer.update(cx, |i, cx| i.focus(window, cx));
+        }
+        if !self.tl.shown {
+            select::Selection::new_frame(&[select::CHAT], cx);
         }
         let reveal = self.reveal_layer(window, cx);
         let t = theme::tokens(cx);
@@ -1586,6 +1641,7 @@ impl Render for Vesper {
             })
             .children(self.window_controls(window, cx))
             .children(reveal)
+            .into_any_element()
     }
 }
 

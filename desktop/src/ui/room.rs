@@ -3,8 +3,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Context, Div, ExternalPaths, InteractiveElement, ParentElement, Styled, Window, div, list,
-    px, rgb,
+    App, Context, Div, ExternalPaths, InteractiveElement, ParentElement, Styled, Window, div, px,
+    rgb,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{h_flex, v_flex};
@@ -157,15 +157,7 @@ impl Vesper {
                         window.focus(&focus);
                     }
                 })
-                .child(
-                    list(
-                        self.list.clone(),
-                        cx.processor(|this, ix: usize, window, cx| {
-                            this.message_row(ix, window, cx)
-                        }),
-                    )
-                    .flex_1(),
-                )
+                .child(self.message_list(opacity == 1., window))
         };
         let timeline = div()
             .relative()
@@ -211,7 +203,7 @@ impl Vesper {
         let dialog = self.delete_dialog(cx);
         let poll_dialog = self.poll_dialog(window, cx);
         if self.timeline_moving() {
-            window.request_animation_frame();
+            self.next_frame(window, cx);
         }
         let main = self
             .main_pane(window, cx)

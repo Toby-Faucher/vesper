@@ -1296,6 +1296,76 @@ fn markdown_reactions_links_and_files(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("pinned-21").is_some());
 }
 
+/// The messages keep their picture (`panes.rs`) while only things around them change, and are drawn again when one of
+/// them changes.
+#[gpui::test]
+fn what_moves_around_the_messages_does_not_draw_them_again(cx: &mut TestAppContext) {
+    let (view, cx, _rx) = open(cx);
+    signed_in(&view, cx);
+    let server = |m: serde_json::Value| Event::Server(Box::new(serde_json::from_value(m).unwrap()));
+    let draws = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.draws, v.tl.list_draws));
+    // The motion of the first page is over.
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let texts = cx.read(super::select::Selection::drawn).len();
+    assert!(texts > 3, "{texts}");
+    let (all, list) = draws(cx);
+
+    apply(
+        &view,
+        cx,
+        server(json!({ "type": "typing", "room_id": 1, "user_id": "b" })),
+    );
+    assert!(cx.debug_bounds("typing").is_some());
+    let typing = draws(cx);
+    assert!(typing.0 > all, "the typing line is drawn");
+    view.update_in(cx, |v, window, cx| {
+        v.composer.update(cx, |i, cx| i.insert("hey", window, cx));
+    });
+    cx.run_until_parked();
+    let typed = draws(cx);
+    assert!(typed.0 > typing.0, "the composer is drawn");
+    let button = cx.debug_bounds("send").unwrap();
+    cx.simulate_mouse_move(button.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(draws(cx).1, list, "not one of them drew the messages");
+    assert_eq!(
+        cx.read(super::select::Selection::drawn).len(),
+        texts,
+        "and their text can still be selected"
+    );
+
+    // A row's More menu opens, and stays as it is while the messages are not drawn.
+    view.update(cx, |v, cx| {
+        v.tl.menu = Some(10);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(draws(cx).1 > list, "the row with the menu is drawn");
+    let around = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, _, cx| v.notify_frame(cx));
+        cx.run_until_parked();
+        draws(cx).1
+    };
+    let open = around(cx);
+    assert_eq!((around(cx), around(cx)), (open, open));
+
+    let mut new = msg(13, "b", "a new one");
+    new["created_at"] = json!(1_700_000_000_013_i64);
+    apply(
+        &view,
+        cx,
+        server(json!({ "type": "message_new", "message": new })),
+    );
+    assert!(draws(cx).1 > open, "a new message is drawn");
+    assert!(
+        cx.read(super::select::Selection::drawn)
+            .iter()
+            .any(|(_, t)| t.as_ref() == "a new one")
+    );
+}
+
 #[gpui::test]
 fn new_messages_rise_a_jump_flashes_and_a_reaction_bumps(cx: &mut TestAppContext) {
     let (view, cx, mut rx) = open(cx);
