@@ -227,10 +227,10 @@ pub fn scaled(w: u32, h: u32, size: Option<(u32, u32)>) -> (u32, u32) {
 }
 
 /// I420 to BGRA with BT.601 limited range, VP8's colour space (RFC 6386 section 9.2), at `w` x `h`, both steps in
-/// SIMD. A smaller size scales the three planes down first, to the nearest source pixel, so the conversion follows the
-/// size drawn, not the size sent. Black if the picture cannot be read.
-/// shortcut: nearest pixel, no filter; small text in a much smaller tile can shimmer. A box filter costs about 4 ms
-/// more for a 1440p share in a 720p tile (`fast_image_resize` on one channel); average 2x2 blocks by hand if it shows.
+/// SIMD. A smaller size scales the three planes down first, so the conversion follows the size drawn, not the size sent.
+/// Luma is filtered (Hamming), or small text loses strokes and shimmers; colour takes the nearest source pixel, where
+/// it does not show. The filter costs 1.2 ms a picture for a 1080p share in a tile of 1116x698, 2.6 ms for 1440p at 720p
+/// (i7-12700). Black if the picture cannot be read.
 pub fn bgra(p: &Picture, w: u32, h: u32) -> Vec<u8> {
     let mut out = vec![0u8; w as usize * h as usize * 4];
     if (w, h) == (p.width, p.height) {
@@ -269,8 +269,10 @@ pub fn bgra(p: &Picture, w: u32, h: u32) -> Vec<u8> {
                 ch,
             ),
         ];
-        for (src, stride, sw, sh, dst, dw, dh) in planes {
-            if scale_plane(resizer, pad, src, stride, sw, sh, dst, dw, dh).is_none() {
+        let luma = fr::ResizeAlg::Convolution(fr::FilterType::Hamming);
+        let algs = [luma, fr::ResizeAlg::Nearest, fr::ResizeAlg::Nearest];
+        for ((src, stride, sw, sh, dst, dw, dh), alg) in planes.into_iter().zip(algs) {
+            if scale_plane(resizer, alg, pad, src, stride, sw, sh, dst, dw, dh).is_none() {
                 return;
             }
         }
@@ -295,6 +297,7 @@ use fast_image_resize as fr;
 #[allow(clippy::too_many_arguments)]
 fn scale_plane(
     r: &mut fr::Resizer,
+    alg: fr::ResizeAlg,
     pad: &mut Vec<u8>,
     src: &[u8],
     stride: usize,
@@ -318,7 +321,7 @@ fn scale_plane(
     let padded = fr::images::ImageRef::new(stride as u32, sh, src, fr::PixelType::U8).ok()?;
     let from = fr::images::CroppedImage::new(&padded, 0, 0, sw, sh).ok()?;
     let mut to = fr::images::Image::from_slice_u8(dw, dh, dst, fr::PixelType::U8).ok()?;
-    let how = fr::ResizeOptions::new().resize_alg(fr::ResizeAlg::Nearest);
+    let how = fr::ResizeOptions::new().resize_alg(alg);
     r.resize(&from, &mut to, &how).ok()
 }
 
@@ -431,10 +434,14 @@ mod tests {
         );
         assert_eq!(scaled(1280, 720, None), (1280, 720));
         assert_eq!(scaled(1000, 10, Some((10, 10))), (10, 1));
-        // Black on the left, white on the right: halved, one pixel of each.
+        // Black on the left, white on the right: halved, one pixel of each. The filter takes 4 % of the pixel next to it.
         let i420 = [16, 16, 235, 235, 16, 16, 235, 235, 128, 128, 128, 128];
         let out = bgra(&Picture::from_i420(&i420, 4, 2).unwrap(), 2, 1);
-        assert_eq!(out, [0, 0, 0, 255, 255, 255, 255, 255]);
+        let want = [0, 0, 0, 255, 255, 255, 255, 255];
+        assert!(
+            out.iter().zip(want).all(|(o, w)| o.abs_diff(w) <= 12),
+            "{out:?}"
+        );
 
         // The size can come before the watch, as the tile draws first.
         let got = Arc::new(Mutex::new(Vec::<Frame>::new()));
@@ -448,6 +455,21 @@ mod tests {
         wait("a picture", || !got.lock().unwrap().is_empty());
         let f = got.lock().unwrap()[0].clone();
         assert_eq!((f.width, f.height, f.bgra.len()), (32, 24, 32 * 24 * 4));
+    }
+
+    #[test]
+    fn fine_lines_are_averaged_in_a_smaller_tile() {
+        // Black and white rows a pixel high, in a tile of half the size: grey, not one of the two (which rows would
+        // show depended on the size, so thin strokes of text came and went).
+        let (w, h) = (64u32, 48u32);
+        let mut i420 = vec![128u8; (w * h * 3 / 2) as usize];
+        for (y, row) in i420[..(w * h) as usize].chunks_mut(w as usize).enumerate() {
+            row.fill(if y % 2 == 0 { 16 } else { 235 });
+        }
+        let small = bgra(&Picture::from_i420(&i420, w, h).unwrap(), w / 2, h / 2);
+        for (i, px) in small.as_chunks::<4>().0.iter().enumerate() {
+            assert!((100..=155).contains(&px[1]), "pixel {i}: {px:?}");
+        }
     }
 
     #[test]
