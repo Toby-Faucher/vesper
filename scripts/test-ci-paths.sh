@@ -9,6 +9,10 @@ exec python3 -I - <<'PY'
 import os, re, subprocess, sys, tempfile
 from pathlib import Path
 
+# Not the caller's repository (a git hook sets GIT_DIR) nor their settings (signing, hooks).
+for k in [k for k in os.environ if k.startswith("GIT_")]:
+    del os.environ[k]
+os.environ.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
 root = Path.cwd()
 workflow = (root / ".github/workflows/ci.yml").read_text()
 bad = 0
@@ -37,6 +41,7 @@ def git(*args):
 
 
 git("init", "-q")
+git("config", "maintenance.auto", "false")  # no repack in the background while this runs
 git("commit", "-q", "--allow-empty", "-m", "root")
 
 
@@ -72,7 +77,7 @@ for p in read:
     check((root / p).is_file() and runs("desktop", p), f"desktop runs for {p}, which it compiles in")
 
 # The scripts the image runs, and the scripts those run.
-image, todo = set(), set(re.findall(r"scripts/[\w-]+\.sh", "\n".join(re.findall(r"^RUN .*", (root / "deploy/Dockerfile").read_text(), re.M))))
+image, todo = set(), set(re.findall(r"scripts/[\w-]+\.sh", "\n".join(re.findall(r"^RUN (?:.*\\\n)*.*", (root / "deploy/Dockerfile").read_text(), re.M))))
 while todo:
     s = todo.pop()
     image.add(s)
@@ -81,12 +86,11 @@ while todo:
 for p in sorted(image) + [".dockerignore", "web/package.json", "web/package-lock.json", "deploy/Dockerfile"]:
     check((root / p).is_file() and runs("docker", p), f"docker runs for {p}")
 
+both = ["crates/vesper-protocol/src/lib.rs", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml", ".github/workflows/ci.yml"]
+desktop = ["desktop/src/main.rs", "scripts/build-libvpx.sh", "scripts/check-desktop.sh", "scripts/fetch-twemoji.sh"]
 for job, path, want in [
-    ("desktop", "desktop/src/main.rs", True),
-    ("desktop", "crates/vesper-protocol/src/lib.rs", True),
-    ("docker", "Cargo.lock", True),
-    ("desktop", ".github/workflows/ci.yml", True),
-    ("docker", ".github/workflows/ci.yml", True),
+    *((job, p, True) for p in both for job in ("desktop", "docker")),
+    *(("desktop", p, True) for p in desktop),
     ("desktop", "docs/dev.md", False),
     ("docker", "docs/dev.md", False),
     ("desktop", "web/src/routes/Timeline.svelte", False),
