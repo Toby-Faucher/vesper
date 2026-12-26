@@ -504,15 +504,12 @@ async fn stretch(
     }
 }
 
-/// The desktop sender under a bitrate drop. Ann shares faint noise (it takes every bit the encoder is given) at
-/// 2.5 Mbps through a relay. Squeezed to 1 Mbps, her encoder follows str0m's estimate of the upload down within
-/// seconds, so the link stops dropping and bob keeps getting pictures. Let go, the estimate climbs again.
-/// Ann shares faint noise at 30 fps and `kbps` through a relayed server, and bob watches it.
-async fn noise_share(kbps: u32) -> (common::Server, Client, Client, String) {
+/// Ann shares faint noise `width` wide at 30 fps and `kbps` through a relayed server, and bob watches it.
+async fn noise_share(width: u32, kbps: u32) -> (common::Server, Client, Client, String) {
     let (s, mut a, mut b) = common::two_on(common::Server::start_relayed().await).await;
     a.audio
         .noise
-        .store(true, std::sync::atomic::Ordering::Relaxed);
+        .store(width, std::sync::atomic::Ordering::Relaxed);
     let room = a.room("general");
     let ann = a.id();
     let cmds = a.model.join_voice(room);
@@ -541,9 +538,30 @@ async fn noise_share(kbps: u32) -> (common::Server, Client, Client, String) {
     (s, a, b, ann)
 }
 
+/// A share that wants 8 Mbps is over 3 Mbps soon on a link that carries it: in the first 2 s (4 runs). With a wait on the
+/// socket after each packet they queued at the sender, the estimate saw a slow link, and it was at 1.6 to 2 Mbps after
+/// 10 s.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_desktop_share_speeds_up_on_a_free_link() {
+    let (s, mut a, mut b, ann) = noise_share(640, 8_000).await;
+    let mut kbps = vec![];
+    // 10 s at most, for a loaded machine: it looks like a slower link.
+    for _ in 0..5 {
+        kbps.extend(stretch(&s, &mut a, &mut b, &ann, 2).await.kbps);
+        if kbps.last().is_some_and(|k| *k >= 3_000.) {
+            break;
+        }
+    }
+    println!("kbps encoded {kbps:?}");
+    assert!(kbps.last().is_some_and(|k| *k >= 3_000.), "{kbps:?}");
+}
+
+/// The desktop sender under a bitrate drop. Ann shares faint noise (it takes every bit the encoder is given) at
+/// 2.5 Mbps through a relay. Squeezed to 1 Mbps, her encoder follows str0m's estimate of the upload down within
+/// seconds, so the link stops dropping and bob keeps getting pictures. Let go, the estimate climbs again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_desktop_share_follows_a_squeezed_upload() {
-    let (s, mut a, mut b, ann) = noise_share(2500).await;
+    let (s, mut a, mut b, ann) = noise_share(320, 2500).await;
     let squeeze = |kbps| {
         if let Some(r) = s.relay.as_ref() {
             r.set_up_kbps(kbps);

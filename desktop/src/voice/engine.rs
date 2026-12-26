@@ -43,6 +43,8 @@ const TICK: Duration = Duration::from_millis(20);
 /// bitrate (what it sent before there was an estimate), and str0m brings it down within a second where the link
 /// has less room.
 const BWE_START_KBPS: u64 = 1_000;
+/// Timeouts already due that one turn of the loop handles before it reads the socket again.
+const MOST_DUE: u32 = 100;
 /// Voice and headers (kbps), what the estimate must find room for without a share.
 const VOICE_KBPS: u64 = 80;
 /// The longest wait for the socket while my share sends, so its frames go out soon after they are encoded.
@@ -280,6 +282,9 @@ impl<'a> Engine<'a> {
             .inspect_err(|e| log::warn!("call: {e}"))?;
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
             .map_err(|e| format!("Could not open a network socket for the call: {e}"))?;
+        if let Err(e) = socket2::SockRef::from(&socket).set_recv_buffer_size(RECV_BUFFER) {
+            log::warn!("call: the socket keeps its small receive buffer: {e}");
+        }
         let mut encoder = Encoder::new(RATE, Channels::Mono, Application::Voip)
             .map_err(|e| format!("Could not start the Opus encoder: {e}"))?;
         let bits = setup.bitrate_kbps.clamp(32, 510) as i32 * 1000;
@@ -291,8 +296,10 @@ impl<'a> Engine<'a> {
             .enable_opus(true, false)
             .enable_vp8(true)
             .set_stats_interval(Some(Duration::from_secs(2)))
-            // Reported as str0m's mean of the last 3 s (its default), so a moment of delay does not cut the share.
+            // As it is, not str0m's mean of the last 3 s (its default): with the mean, a share kept sending too much for that
+            // long when its link got slower. `Follow` drops at once and climbs slowly.
             .enable_bwe(Some(Rate::kbps(BWE_START_KBPS)))
+            .set_bwe_smoothing(false)
             .set_extension(
                 layers::DD_EXTENSION_ID,
                 Extension::with_serializer(dd::URI, dd::Serializer),
@@ -616,9 +623,21 @@ impl<'a> Engine<'a> {
 
     /// Sends what str0m wants sent and handles its events, until its next timeout.
     fn poll(&mut self) -> Result<Instant, &'static str> {
+        let mut due = 0;
         loop {
             match self.rtc.poll_output().map_err(|_| LOST)? {
-                Output::Timeout(t) => return Ok(t),
+                // str0m's pacer gives one packet, then wants the time again at once. A wait on the socket takes a
+                // millisecond or more each, so with one between packets a share got no faster than about 3.5 Mbps.
+                Output::Timeout(t) => {
+                    let now = Instant::now();
+                    if t > now || due == MOST_DUE {
+                        return Ok(t);
+                    }
+                    due += 1;
+                    self.rtc
+                        .handle_input(Input::Timeout(now))
+                        .map_err(|_| LOST)?;
+                }
                 Output::Transmit(t) => {
                     let _ = self.socket.send_to(&t.contents, t.destination);
                 }
@@ -1035,6 +1054,11 @@ pub fn vp8_size(f: &[u8]) -> Option<(u32, u32)> {
     let dim = |i: usize| u32::from(u16::from_le_bytes([f[i], f[i + 1]]) & 0x3fff);
     Some((dim(6), dim(8)))
 }
+
+/// The receive buffer asked of the system for the call's socket. A sharp picture of a whole screen comes as a burst of a
+/// few hundred KB; the default (64 KB on Windows, about 100 KB of packets on Linux) loses some of it, and the server
+/// then sends this viewer fewer pictures (ADR 0016). Linux gives no more than its `net.core.rmem_max`.
+const RECV_BUFFER: usize = 1 << 20;
 
 /// The local address the OS would send from towards `remote`: connecting a UDP socket sends nothing, it only picks the
 /// route. `None` without one (no network).

@@ -58,6 +58,8 @@ vesper-vp8 = { path = "vp8" }
 # Sending a screen share: libvpx's VP8 encoder in realtime mode, linked statically from desktop/.libvpx
 # (scripts/build-libvpx.sh, docs/dev.md).
 vpx-rs = "0.2.1"
+# The call socket's receive buffer (src/voice/engine.rs). Already in the tree through tokio.
+socket2 = "0.6"
 yuv = "0.8.20"
 
 # Screen capture (desktop/src/voice/capture.rs): Windows Graphics Capture on Windows; on Linux the ScreenCast portal
