@@ -10,9 +10,9 @@ class FakeWS {
   send() {}
   close() { this.onclose?.({ code: 1000 }); }
   drop(code: number) { this.onclose?.({ code }); }
-  hello(build = 'b1', features: string[] = []) {
+  hello(build = 'b1', features: string[] = [], rooms: object[] = [], unread: object[] = []) {
     const me = { user: { user_id: 'a', username: 'a', display_name: 'A', accent: '#888888', role: 'member', banned: false }, session_id: 1, server: { version: '1.4.0', build }, upload_max: 1 << 20 };
-    this.onmessage?.({ data: JSON.stringify({ type: 'hello', me, users: [me.user], rooms: [], voice: [], unread: [], protocol: 3, features }) });
+    this.onmessage?.({ data: JSON.stringify({ type: 'hello', me, users: [me.user], rooms, voice: [], unread, protocol: 3, features }) });
   }
 }
 
@@ -83,6 +83,39 @@ describe('session', () => {
     session.connect();
     FakeWS.all[0].hello('b1', ['polls']);
     expect(session.features).toEqual(['polls']);
+  });
+  // DMs 3 (with Bob) and 4 (with Cy), as the server lists them.
+  const dms = [[3, 'b'], [4, 'c']].map(([id, peer]) => ({ kind: 'dm', id, name: `dm-${id}`, position: 0, restricted: true, members: ['a', peer], archived: false }));
+  const entry = (room_id: number, newest_id?: number) => ({ room_id, last_read_id: 0, unread: 0, mentions: 0, newest_id });
+  const message = (id: number, room_id: number) => ({ type: 'message_new', message: { id, room_id, author_id: 'a', mentions: [] } });
+  const asked = (mock: { mock: { calls: unknown[] } }) => (mock.mock.calls as [string][]).map(([url]) => url).filter((url) => url.includes('/messages'));
+  /** The DM ids as the sidebar orders them. */
+  async function order(session: (typeof import('./session.svelte'))['session']) {
+    await vi.advanceTimersByTimeAsync(0); // the history answers, if any were asked for
+    const { sortDms } = await import('./state');
+    return sortDms(session.state.dms, session.state.unread, session.state.activity).map((r) => r.id);
+  }
+
+  it('orders DMs from hello alone when it gives their newest ids', async () => {
+    const { session } = await load();
+    session.connect();
+    FakeWS.all[0].hello('b1', [], dms, [entry(3, 0), entry(4, 9)]);
+    expect(await order(session)).toEqual([4, 3]);
+    expect(asked(fetchMock)).toEqual([]);
+    FakeWS.all[0].onmessage!({ data: JSON.stringify(message(12, 3)) });
+    expect(await order(session)).toEqual([3, 4]);
+  });
+  it('asks for each DM\'s newest page when an older server\'s hello does not say, and a live message wins', async () => {
+    const newest: Record<string, number> = { '/api/rooms/3/messages?limit=1': 5, '/api/rooms/4/messages?limit=1': 9 };
+    const { session } = await load();
+    const history = vi.fn(async (url: string) => Response.json({ messages: [{ id: newest[url] }], more_before: false, more_after: false }));
+    vi.stubGlobal('fetch', history);
+    session.connect();
+    FakeWS.all[0].hello('b1', [], dms, [entry(3), entry(4)]);
+    FakeWS.all[0].onmessage!({ data: JSON.stringify(message(12, 3)) }); // before any answer
+    expect(await order(session)).toEqual([3, 4]);
+    expect(asked(history)).toEqual(Object.keys(newest));
+    expect(session.state.activity).toEqual({ 3: 12, 4: 9 });
   });
   it('4005 says the server is newer and does not reconnect', async () => {
     const { session } = await load();

@@ -107,6 +107,11 @@ impl AppState {
                         .collect(),
                     voice: voice.clone(),
                     unread: unread.iter().map(|u| (u.room_id, u.clone())).collect(),
+                    // DMs only; none from an older server, then `Model` asks.
+                    activity: unread
+                        .iter()
+                        .filter_map(|u| Some((u.room_id, u.newest_id?)))
+                        .collect(),
                     ..Default::default()
                 };
                 self.set_rooms(rooms);
@@ -121,6 +126,7 @@ impl AppState {
                     last_read_id: 0,
                     unread: 0,
                     mentions: 0,
+                    newest_id: None,
                 });
                 if mine || msg.id <= u.last_read_id {
                     return;
@@ -138,6 +144,7 @@ impl AppState {
                     last_read_id: *last_read_id,
                     unread: 0,
                     mentions: 0,
+                    newest_id: None,
                 };
                 self.unread.insert(*room_id, u);
             }
@@ -383,6 +390,7 @@ pub(crate) mod tests {
                 last_read_id: 10,
                 unread: 2,
                 mentions: 0,
+                newest_id: None,
             }],
             protocol: vesper_protocol::PROTOCOL,
             features: vec![],

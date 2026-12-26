@@ -356,6 +356,11 @@ pub struct Unread {
     pub last_read_id: i64,
     pub unread: u32,
     pub mentions: u32,
+    /// For a DM, the id of its newest message (a deleted one too), 0 when it has none. The apps order DMs by it.
+    /// Absent for other rooms, and from an older server: then a client asks for the DM's newest page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub newest_id: Option<i64>,
 }
 
 /// A chat message. A deleted one keeps its id and times with an empty body and no reactions,

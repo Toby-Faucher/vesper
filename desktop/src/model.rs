@@ -969,7 +969,19 @@ impl Model {
                 self.active = Some(id);
                 cmds.push(Cmd::LoadLatest(id, self.socket));
             }
-            let dms: Vec<i64> = self.state.dms.iter().map(|r| r.id).collect();
+            // Only an older server leaves a DM's newest id out of `hello`.
+            let dms: Vec<i64> = self
+                .state
+                .dms
+                .iter()
+                .map(|r| r.id)
+                .filter(|id| {
+                    self.state
+                        .unread
+                        .get(id)
+                        .is_none_or(|u| u.newest_id.is_none())
+                })
+                .collect();
             if !dms.is_empty() {
                 cmds.push(Cmd::SeedActivity(dms));
             }
@@ -2420,6 +2432,58 @@ mod tests {
         assert_matches!(
             cmds.as_slice(), [Cmd::LoadLatest(1, _), Cmd::SeedActivity(d)] if d == &[3, 4]
         );
+    }
+
+    /// `hello()` with an entry for each DM (3 with Bob, 4 with Cy) and its newest id: none from an older server.
+    fn hello_with_newest(bob: Option<i64>, cy: Option<i64>) -> ServerMsg {
+        let mut h = hello();
+        if let ServerMsg::Hello { unread, .. } = &mut h {
+            unread.extend([(3, bob), (4, cy)].map(|(room_id, newest_id)| {
+                vesper_protocol::Unread {
+                    room_id,
+                    last_read_id: 0,
+                    unread: 0,
+                    mentions: 0,
+                    newest_id,
+                }
+            }));
+        }
+        h
+    }
+
+    fn dm_names(m: &Model) -> Vec<&str> {
+        let dms = m.state.sorted_dms();
+        dms.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    #[test]
+    fn dms_order_from_hello_without_asking_and_as_an_older_server_gets_it() {
+        let mut new = signed_in();
+        let cmds = new.apply(Event::Server(Box::new(hello_with_newest(Some(0), Some(9)))));
+        assert_matches!(cmds.as_slice(), [Cmd::LoadLatest(1, ..)]);
+        assert_eq!(dm_names(&new), ["Cy", "Bob"]);
+        let mut old = signed_in();
+        let cmds = old.apply(Event::Server(Box::new(hello_with_newest(None, None))));
+        assert_matches!(cmds.as_slice(), [Cmd::LoadLatest(1, ..), Cmd::SeedActivity(d)] if d == &[3, 4]);
+        old.apply(Event::Activity(vec![(3, 0), (4, 9)]));
+        assert_eq!(dm_names(&old), dm_names(&new));
+    }
+
+    #[test]
+    fn a_message_that_arrives_meanwhile_beats_the_dms_newest_id() {
+        let new_message = ServerMsg::MessageNew {
+            message: msg(12, 3, "a", "mine"),
+        };
+        let mut new = signed_in();
+        new.apply(Event::Server(Box::new(hello_with_newest(Some(5), Some(9)))));
+        new.apply(Event::Server(Box::new(new_message.clone())));
+        assert_eq!(dm_names(&new), ["Bob", "Cy"]);
+        // An older server: the answers may come after the message.
+        let mut old = signed_in();
+        old.apply(Event::Server(Box::new(hello_with_newest(None, None))));
+        old.apply(Event::Server(Box::new(new_message)));
+        old.apply(Event::Activity(vec![(3, 5), (4, 9)]));
+        assert_eq!(dm_names(&old), ["Bob", "Cy"]);
     }
 
     #[test]

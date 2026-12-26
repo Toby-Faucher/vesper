@@ -331,6 +331,7 @@ mod tests {
             last_read_id: 0,
             unread,
             mentions,
+            newest_id: None,
         };
         st.unread.insert(1, u(1, 7, 2));
         st.unread.insert(3, u(3, 3, 0));

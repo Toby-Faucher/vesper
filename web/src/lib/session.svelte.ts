@@ -111,7 +111,8 @@ export const session = $state({
   },
 });
 
-/** Newest message id of each DM, from one small page per DM (Hello carries no activity). A failed fetch leaves that DM unranked. */
+/** Newest message id of each DM, from one small page per DM: for a server whose hello does not say (`Unread.newest_id`).
+ * A failed fetch leaves that DM unranked. */
 async function seedActivity(dms: AppState['dms']): Promise<Record<number, number>> {
   const got = await Promise.all(
     dms.map((d) => api<MessagePage>('GET', `/api/rooms/${d.id}/messages?limit=1`).then((p) => [d.id, p.messages.at(-1)?.id ?? 0] as const, () => [d.id, 0] as const)),
@@ -139,7 +140,10 @@ function open(): void {
     else if (m.type === 'emoji_changed') session.emoji = m.emoji;
     if (m.type === 'sounds_changed') void import('./sounds.svelte').then((s) => s.onSoundsMsg(m)); // lazy: out of the first load
     badge(session.state.unread);
-    if (m.type === 'hello') void seedActivity(session.state.dms).then((a) => (session.state = { ...session.state, activity: { ...a, ...session.state.activity } }));
+    if (m.type === 'hello') {
+      const unsaid = session.state.dms.filter((d) => session.state.unread[d.id]?.newest_id === undefined);
+      if (unsaid.length) void seedActivity(unsaid).then((a) => (session.state = { ...session.state, activity: { ...a, ...session.state.activity } }));
+    }
     if (m.type === 'hello') void resync(); // events may have been missed while the socket was down
   });
   sig.onClose((byClient, code) => {
