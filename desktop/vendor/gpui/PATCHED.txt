@@ -54,6 +54,8 @@ and presents the last scene again, with no layout and no paint. A watched share'
 and each change laid out and painted the whole window. Window::waits_to_present says whether the last one is still to be
 shown. Apply it again when updating, unless the new release can change an image's pixels in place.
 
-A ninth change (src/window.rs): Window::redraw_view draws a cached view again in the frame being built. Vesper's
-message list keeps its last picture (AnyView::cached), and the window's render finds out what changed in it; a notify
-during a draw counts for the next frame only. Apply it again when updating, unless the new release has its own way.
+A ninth change (src/window.rs and src/elements/div.rs): Window::redraw_view draws a cached view again in the frame being
+built. Vesper's message list keeps its last picture (AnyView::cached), and the window's render finds out what changed in
+it; a notify during a draw counts for the next frame only. In tests a cached view's debug selectors also keep their
+bounds (VisualTestContext::debug_bounds lost them in a frame that reused the picture). Apply it again when updating,
+unless the new release has its own way.

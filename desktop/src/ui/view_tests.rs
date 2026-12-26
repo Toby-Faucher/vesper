@@ -1356,7 +1356,13 @@ fn what_moves_around_the_messages_does_not_draw_them_again(cx: &mut TestAppConte
         cx,
         server(json!({ "type": "message_new", "message": new })),
     );
-    assert!(draws(cx).1 > open, "a new message is drawn");
+    let shown = draws(cx).1;
+    assert!(shown > open, "a new message is drawn");
+    assert_eq!(around(cx), shown);
+    assert!(
+        cx.debug_bounds("message-13").is_some(),
+        "a test finds it in a frame that kept the picture"
+    );
     assert!(
         cx.read(super::select::Selection::drawn)
             .iter()
