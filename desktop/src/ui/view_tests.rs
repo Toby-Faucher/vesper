@@ -2039,6 +2039,26 @@ fn a_minimised_window_stops_watching(cx: &mut TestAppContext) {
     assert_off_due(&view, cx);
 }
 
+/// Back from the tray, a share is watched again at the first draw, even when the window did not get the focus.
+#[gpui::test]
+fn a_window_back_from_the_tray_watches_again(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    watching_bob(&view, cx, &mut rx);
+    // No draw while it is hidden, as on Wayland: the test platform would draw it.
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.go_to_tray(true, window, cx);
+            assert!(v.minimised && !v.model.call.share_visible);
+        });
+        window.refresh();
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert!(!v.minimised);
+        assert!(v.model.call.share_visible);
+    });
+}
+
 /// "Keep running in the tray" counts for the app's own close button too, with no call: it quit before.
 #[gpui::test]
 fn the_app_s_close_button_follows_the_setting(cx: &mut TestAppContext) {

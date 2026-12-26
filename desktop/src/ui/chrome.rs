@@ -79,7 +79,8 @@ impl Vesper {
     /// bring it back; anywhere else it is minimised (GPUI 0.2.2 cannot hide a window on Windows).
     pub(super) fn go_to_tray(&mut self, host: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.minimised_by_close(cx);
-        if !(host && window.hide_window()) {
+        self.hidden = host && window.hide_window();
+        if !self.hidden {
             window.minimize_window();
         }
     }

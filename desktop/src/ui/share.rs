@@ -246,6 +246,10 @@ impl Vesper {
     /// the last ones' GPU copies), lets go of shares no longer shown, and keeps timers for the next `watch off` and
     /// the next point marker to go.
     pub(super) fn sync_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Back from the tray, with or without the focus.
+        if std::mem::take(&mut self.hidden) {
+            self.minimised = false;
+        }
         let m = &self.model;
         self.draws += 1;
         let visible = !self.settings_open

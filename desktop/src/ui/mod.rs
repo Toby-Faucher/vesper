@@ -511,6 +511,8 @@ pub struct Vesper {
     ring_sound: Option<(i64, Task<()>)>,
     /// The window was minimised by its close button, so nothing of it is on screen until it is active again.
     minimised: bool,
+    /// Hidden by a close to the tray (Wayland). A hidden window draws nothing, so the next draw says it is back.
+    hidden: bool,
     /// Frames drawn, and the check that a picture waiting untaken means the window is not drawn.
     draws: u64,
     frame_check: Option<Task<()>>,
@@ -709,6 +711,7 @@ impl Vesper {
             duck: None,
             ring_sound: None,
             minimised: false,
+            hidden: false,
             draws: 0,
             frame_check: None,
             dialog_focus: cx.focus_handle(),
