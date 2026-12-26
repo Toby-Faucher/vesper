@@ -14,7 +14,11 @@ Vesper for Linux (early test build)
    New here? Open your invite link and pick "Open in the desktop app", or make the account in the web app.
    Passkeys are only in the web app.
 4. Push to talk works while a game has focus only under X11 (or a game running through XWayland). On a Wayland
-   session the push to talk key works while the Vesper window has focus.
+   session the push to talk, mute and deafen keys work while the Vesper window has focus. To mute or deafen from
+   anywhere on Wayland, bind a key in your desktop to a command of the running Vesper. In mango:
+     bind=SUPER,F10,spawn,vesper-desktop --toggle-mute
+     bind=SUPER,F11,spawn,vesper-desktop --toggle-deafen
+   Tap the key: many desktops run the command again while a key is held.
 5. Staying signed in needs a Secret Service keyring (GNOME Keyring or KWallet). Without one you sign in each time.
 6. Lowering other apps while people talk (Settings > Voice, off by default) needs pactl, version 16 or newer. Most
    desktops with PulseAudio or PipeWire have it (Arch: libpulse; Debian and Ubuntu: pulseaudio-utils).

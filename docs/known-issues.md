@@ -166,7 +166,11 @@ Last updated 2026-11-26. Nothing here was run in a headed browser or a real depl
   lowered volume for an app whose stream ended while lowered (PulseAudio's and WirePlumber's stream restore, the Windows
   volume mixer); Vesper puts such an app back when it plays again within 10 minutes, or at the next start, and not after
   that. Linux needs `pactl` 16 or newer; without it Settings says so and nothing is lowered.
-- Push to talk needs X11 for a global key on Linux; on Wayland it works only while the window has focus. On macOS it needs
+- Push to talk needs X11 for a global key on Linux; on Wayland it works only while the window has focus. Mute and
+  deafen work from anywhere there through a key bind of the desktop that runs `vesper-desktop --toggle-mute` or
+  `--toggle-deafen`. Holding the key past the desktop's repeat delay (600 ms in mango) toggles it back. There is no command
+  for push to talk: after a bound key's release, mango 0.12.8 repeats the bind of its press (seen, and in its source), which
+  would open the mic again. On macOS it needs
   Accessibility access. A game running as administrator on Windows may hide its keys from the app (not tried).
 - Settings > App says what the close button does: quit but keep a call going (the default), always go to the tray, or always
   quit. On Wayland, going to the tray hides the window (a patch in the vendored gpui) while something shows tray icons;

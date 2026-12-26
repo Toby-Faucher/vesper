@@ -5,6 +5,9 @@
 //!
 //! The links: `vesper://room/<id>` and `vesper://invite/<code>?server=<address>`. An invite code is a secret: it is
 //! held in a [`Secret`], whose `Debug` prints `***`, and never logged.
+//!
+//! The same socket carries the key bind commands ([`Act`]): a Wayland compositor gives an app no keys while another
+//! has focus, but it runs a command for a key.
 
 use vesper_protocol::Secret;
 
@@ -43,6 +46,58 @@ fn ask(link: Option<&str>, token: Option<&str>) -> Vec<u8> {
     m.into_bytes()
 }
 
+/// What a launch such as `vesper-desktop --toggle-mute` asks of the running app. The window stays where it is.
+/// There is none for push to talk: after the release of a bound key, mango 0.12.8 repeats the bind of its press, which
+/// would open the mic again with nobody holding the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    ToggleMute,
+    ToggleDeafen,
+}
+
+/// What `vesper-desktop --help` prints.
+pub const HELP: &str = "\
+Usage: vesper-desktop [vesper:// link | command]
+
+Without a command it opens Vesper, or shows the window of the one that runs.
+
+Commands for the running Vesper, to bind to a key in your desktop:
+  --toggle-mute     mute or unmute, in a call
+  --toggle-deafen   deafen or undeafen, in a call
+";
+
+impl Act {
+    const ALL: [(Act, &'static str); 2] = [
+        (Act::ToggleMute, "toggle-mute"),
+        (Act::ToggleDeafen, "toggle-deafen"),
+    ];
+
+    fn read(name: &str) -> Option<Act> {
+        Act::ALL.iter().find(|(_, n)| *n == name).map(|(a, _)| *a)
+    }
+
+    fn message(self) -> Vec<u8> {
+        let name = Act::ALL.iter().find(|(a, _)| *a == self).map(|(_, n)| *n);
+        format!("do {}\n", name.unwrap_or_default()).into_bytes()
+    }
+}
+
+/// The command in a launch's arguments, if any.
+pub fn act_arg() -> Option<Act> {
+    std::env::args()
+        .skip(1)
+        .find_map(|a| Act::read(a.strip_prefix("--")?))
+}
+
+/// Passes the command on to the running app. The exit code: 1 when no Vesper runs. It never starts one.
+pub fn send_act(act: Act) -> i32 {
+    if name().is_some_and(|n| tell(n, &act.message())) {
+        return 0;
+    }
+    eprintln!("Vesper is not running.");
+    1
+}
+
 /// The longest message read: a link is far shorter.
 const MAX_ASK: usize = 4096;
 
@@ -51,6 +106,8 @@ const MAX_ASK: usize = 4096;
 pub struct Asked {
     pub link: Option<String>,
     pub token: Option<String>,
+    /// A key bind command: it comes alone.
+    pub act: Option<Act>,
 }
 
 /// The token this launch was started with (Wayland), passed to the running app.
@@ -68,6 +125,12 @@ fn valid_token(t: &str) -> bool {
 /// `None` for anything else than [`ask`] writes: nothing happens then.
 fn heard(buf: &[u8]) -> Option<Asked> {
     let s = std::str::from_utf8(buf).ok()?.strip_suffix('\n')?;
+    if let Some(name) = s.strip_prefix("do ") {
+        return Some(Asked {
+            act: Some(Act::read(name)?),
+            ..Asked::default()
+        });
+    }
     let mut lines = s.split('\n');
     let first = lines.next()?;
     let token = match lines.next() {
@@ -88,7 +151,11 @@ fn heard(buf: &[u8]) -> Option<Asked> {
         link(l)?;
         Some(l.to_string())
     };
-    Some(Asked { link, token })
+    Some(Asked {
+        link,
+        token,
+        act: None,
+    })
 }
 
 /// A `vesper://` link the app opens.
@@ -135,6 +202,8 @@ pub fn link(s: &str) -> Option<Link> {
 }
 
 #[cfg(unix)]
+use unix::tell;
+#[cfg(unix)]
 pub use unix::{Listener, claim};
 
 #[cfg(unix)]
@@ -161,11 +230,17 @@ mod unix {
         }
     }
 
+    /// Sends `msg` to the running app. False when none answers.
+    pub(super) fn tell(name: &str, msg: &[u8]) -> bool {
+        tell_at(&path(name), msg)
+    }
+
+    pub(super) fn tell_at(path: &Path, msg: &[u8]) -> bool {
+        UnixStream::connect(path).is_ok_and(|mut s| s.write_all(msg).is_ok())
+    }
+
     pub(super) fn claim_at(path: &Path, link: Option<&str>) -> Claim {
-        if let Ok(mut s) = UnixStream::connect(path)
-            && s.write_all(&ask(link, super::token_arg().as_deref()))
-                .is_ok()
-        {
+        if tell_at(path, &ask(link, super::token_arg().as_deref())) {
             return Claim::Second;
         }
         // Nobody answers: no file, or one left by a Vesper that crashed.
@@ -195,6 +270,8 @@ mod unix {
 }
 
 #[cfg(windows)]
+use windows::tell;
+#[cfg(windows)]
 pub use windows::{Listener, claim};
 
 #[cfg(windows)]
@@ -206,26 +283,42 @@ mod windows {
 
     pub struct Listener(NamedPipeServer, String, tokio::runtime::Runtime);
 
+    /// One pipe per user: another user's Vesper is never asked.
+    fn pipe(name: &str) -> String {
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        format!(r"\\.\pipe\{name}-{user}")
+    }
+
+    fn runtime() -> Option<tokio::runtime::Runtime> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()
+    }
+
+    fn tell_on(rt: &tokio::runtime::Runtime, pipe: &str, msg: &[u8]) -> bool {
+        rt.block_on(async {
+            match ClientOptions::new().open(pipe) {
+                Ok(mut c) => c.write_all(msg).await.is_ok(),
+                Err(_) => false,
+            }
+        })
+    }
+
+    /// Sends `msg` to the running app. False when none answers.
+    pub(super) fn tell(name: &str, msg: &[u8]) -> bool {
+        runtime().is_some_and(|rt| tell_on(&rt, &pipe(name), msg))
+    }
+
     pub fn claim(link: Option<&str>) -> Claim {
         let Some(n) = super::name() else {
             return Claim::First(None);
         };
-        // One pipe per user: another user's Vesper is never asked.
-        let user = std::env::var("USERNAME").unwrap_or_default();
-        let pipe = format!(r"\\.\pipe\{n}-{user}");
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
+        let pipe = pipe(n);
+        let Some(rt) = runtime() else {
             return Claim::First(None);
         };
-        let asked = rt.block_on(async {
-            match ClientOptions::new().open(&pipe) {
-                Ok(mut c) => c.write_all(&ask(link, None)).await.is_ok(),
-                Err(_) => false,
-            }
-        });
-        if asked {
+        if tell_on(&rt, &pipe, &ask(link, None)) {
             return Claim::Second;
         }
         // first_pipe_instance: fails if another process made the pipe first, so none can stand in for Vesper.
@@ -298,6 +391,35 @@ mod tests {
     }
 
     #[test]
+    fn a_key_bind_command_reaches_the_running_app_and_starts_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v.sock");
+        assert!(!unix::tell_at(&path, &Act::ToggleMute.message()));
+        assert!(!path.exists(), "no Vesper runs, and none was started");
+        let Claim::First(Some(l)) = unix::claim_at(&path, None) else {
+            panic!("the first");
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        l.serve(move |asked| tx.send(asked).unwrap());
+        for (act, name) in Act::ALL {
+            assert!(
+                HELP.contains(&format!("  --{name} ")),
+                "{name} is in the help"
+            );
+            assert_eq!(act.message(), format!("do {name}\n").into_bytes());
+            assert!(unix::tell_at(&path, &act.message()));
+            let got = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            let want = Asked {
+                act: Some(act),
+                ..Asked::default()
+            };
+            assert_eq!(got, want);
+        }
+        assert_eq!(heard(b"do quit\n"), None);
+        assert_eq!(heard(b"do toggle-mute\ntoken t\n"), None);
+    }
+
+    #[test]
     fn links_are_read_strictly() {
         let code = "ab".repeat(32);
         assert_eq!(link("vesper://room/12"), Some(Link::Room(12)));
@@ -329,7 +451,8 @@ mod tests {
             heard(&ask(Some("vesper://room/3"), Some("tok-1"))),
             Some(Asked {
                 link: Some("vesper://room/3".into()),
-                token: Some("tok-1".into())
+                token: Some("tok-1".into()),
+                act: None
             })
         );
         assert_eq!(
