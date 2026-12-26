@@ -222,6 +222,9 @@ struct Shared {
     /// Pictures compared with the one before, for the tests.
     #[cfg(test)]
     compared: AtomicU32,
+    /// A viewer asks for a keyframe while the next picture is converted, for the tests.
+    #[cfg(test)]
+    ask_mid_frame: AtomicBool,
 }
 
 /// The engine's end of a running share. Dropping it ends both threads.
@@ -240,6 +243,8 @@ impl Sending {
             slot: Slot::default(),
             #[cfg(test)]
             compared: AtomicU32::new(0),
+            #[cfg(test)]
+            ask_mid_frame: AtomicBool::new(false),
         });
         let (tx, out) = channel();
         let (s, t) = (shared.clone(), tx.clone());
@@ -390,6 +395,10 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
             converted = (!i.is_empty()).then_some((w, h));
             i
         };
+        #[cfg(test)]
+        if shared.ask_mid_frame.swap(false, Ordering::Relaxed) {
+            shared.keyframe.store(true, Ordering::Relaxed);
+        }
         let link = Some(shared.link.load(Ordering::Relaxed)).filter(|&k| k > 0);
         let kbps = follow
             .get_or_insert_with(|| Follow::new(setup.kbps, now))
@@ -404,7 +413,11 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
             if e.kbps != kbps {
                 e.set_kbps(kbps).ok()?;
             }
-            shared.keyframe.store(false, Ordering::Relaxed);
+            // Only a keyframe answers a request. One that came since `key` was read keeps for the next frame: the
+            // viewer asks right after a frame of ours, so cleared here each of its tries could be lost the same way.
+            if key || e.since_key.is_none() {
+                shared.keyframe.store(false, Ordering::Relaxed);
+            }
             let rtp = (now - start).as_micros() as u64 * 90 / 1000;
             let (data, since_key) = e.encode(i420, rtp, why.time(setup.fps), key)?;
             Some((data, since_key, rtp, e.quantizer()))
@@ -1130,6 +1143,10 @@ mod tests {
         }
         s.keyframe();
         assert!((0..5).any(|_| is_key(&frame())), "a keyframe on request");
+        // Asked for while a frame is on its way to the encoder: the next one is the keyframe, and only that one.
+        s.shared.ask_mid_frame.store(true, Ordering::Relaxed);
+        let keys = (0..10).filter(|_| is_key(&frame())).count();
+        assert_eq!(keys, 1, "a request during a frame is not lost");
     }
 
     /// A screen that shows one colour until `shade` changes, at 60 pictures a second (paced by a [`Pattern`]), as X11
