@@ -177,27 +177,35 @@ pub enum Out {
 /// The newest picture, waiting for the encoder.
 #[derive(Default)]
 struct Slot {
-    shot: Mutex<Option<Shot>>,
+    /// The picture, and whether the encoder must look again without one.
+    shot: Mutex<(Option<Shot>, bool)>,
     came: Condvar,
 }
 
 impl Slot {
     fn put(&self, s: Shot) {
-        *self.shot.lock().unwrap() = Some(s);
+        self.shot.lock().unwrap().0 = Some(s);
         self.came.notify_one();
     }
 
-    /// The newest picture, waiting until `until` for one.
+    /// Ends the encoder's wait: something else than the picture changed.
+    fn wake(&self) {
+        self.shot.lock().unwrap().1 = true;
+        self.came.notify_one();
+    }
+
+    /// The newest picture, waiting for one until `until` or a `wake`.
     fn take(&self, until: Instant) -> Option<Shot> {
         let mut g = self.shot.lock().unwrap();
-        while g.is_none() {
+        while g.0.is_none() && !g.1 {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
             }
             g = self.came.wait_timeout(g, left).unwrap().0;
         }
-        g.take()
+        g.1 = false;
+        g.0.take()
     }
 }
 
@@ -241,6 +249,7 @@ impl Sending {
 
     pub fn set(&self, setup: ShareSetup) {
         *self.shared.setup.lock().unwrap() = setup;
+        self.shared.slot.wake();
     }
 
     /// The upload's estimate (str0m's BWE) in kbps, or none when it cannot be measured.
@@ -251,13 +260,14 @@ impl Sending {
     /// A viewer asked for a keyframe (a PLI through the SFU).
     pub fn keyframe(&self) {
         self.shared.keyframe.store(true, Ordering::Relaxed);
+        self.shared.slot.wake();
     }
 }
 
 impl Drop for Sending {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
-        self.shared.slot.came.notify_one();
+        self.shared.slot.wake();
     }
 }
 
@@ -299,54 +309,59 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
     let mut follow: Option<Follow> = None;
     let mut pictures = I420::default();
     let mut held: Option<Shot> = None;
+    // Whether `held` differs from the picture encoded last.
+    let mut changed = false;
     // The size `pictures` holds `held` at, converted; none after a new shot.
     let mut converted: Option<(u32, u32)> = None;
-    // Frames of this picture encoded since it changed or since the last keyframe, that one counted. Until `SETTLE` the
-    // picture is encoded at the frame rate, a new shot or the one held (damage-driven capture sends none while the
-    // screen is still), so libvpx sharpens it; from then on it is not encoded until it changes.
-    let mut settled = 0u32;
-    let mut due = start;
+    let mut pace = Pace::new(start);
     let (mut since, mut frames, mut bytes) = (start, 0u32, 0usize);
+    let mut wait = start;
     while !shared.stop.load(Ordering::Relaxed) {
-        if let Some(s) = shared
-            .slot
-            .take(due.max(Instant::now() + Duration::from_millis(1)))
-        {
-            if !held.as_ref().is_some_and(|h| h.same_picture(&s)) {
-                settled = 0;
-            }
+        if let Some(s) = shared.slot.take(wait) {
+            // X11 capture sends a picture every frame, changed or not.
+            changed |= !held.as_ref().is_some_and(|h| h.same_picture(&s));
             (held, converted) = (Some(s), None);
-            if Instant::now() < due {
-                continue;
-            }
         }
         let setup = *shared.setup.lock().unwrap();
+        let now = Instant::now();
         if !setup.active {
             // Off until watched; the next start begins with a keyframe.
             enc = None;
-            due = Instant::now() + Duration::from_millis(100);
+            (since, frames, bytes) = (now, 0, 0);
+            wait = now + FIGURES;
             continue;
         }
-        let key = shared.keyframe.load(Ordering::Relaxed);
-        let still = settled >= SETTLE;
-        let Some(shot) = held.as_ref().filter(|_| !still || key || enc.is_none()) else {
-            due = Instant::now() + Duration::from_millis(10);
+        let secs = since.elapsed();
+        if let Some(e) = enc.as_ref().filter(|_| secs >= FIGURES) {
             // A still screen sends nothing; the figures say so.
-            let secs = since.elapsed().as_secs_f32();
-            if let Some(e) = enc.as_ref().filter(|_| secs >= 2.) {
-                let _ = out.send(Out::Figures {
-                    width: e.w,
-                    height: e.h,
-                    fps: frames as f32 / secs,
-                    kbps: bytes as f32 * 8. / secs / 1000.,
-                });
-                (since, frames, bytes) = (Instant::now(), 0, 0);
-            }
+            let _ = out.send(Out::Figures {
+                width: e.w,
+                height: e.h,
+                fps: frames as f32 / secs.as_secs_f32(),
+                kbps: bytes as f32 * 8. / secs.as_secs_f32() / 1000.,
+            });
+            (since, frames, bytes) = (now, 0, 0);
+        }
+        wait = since.max(now - FIGURES) + FIGURES;
+        let Some(shot) = held.as_ref() else {
             continue;
         };
-        let now = Instant::now();
-        due = now + Duration::from_secs(1) / setup.fps.max(1);
         let (w, h) = fit(shot.width, shot.height, setup.size);
+        let key = shared.keyframe.load(Ordering::Relaxed);
+        let why = if key || !enc.as_ref().is_some_and(|e| (e.w, e.h) == (w, h)) {
+            Why::Key
+        } else if changed {
+            Why::Changed
+        } else {
+            Why::Again
+        };
+        match pace.due(why, setup.fps) {
+            Some(due) if due <= now => {}
+            due => {
+                wait = due.unwrap_or(wait).min(wait);
+                continue;
+            }
+        }
         let i420 = if converted == Some((w, h)) {
             &pictures.out[..]
         } else {
@@ -363,21 +378,30 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         if !enc.as_ref().is_some_and(|e| (e.w, e.h) == (w, h)) {
             enc = Vp8::new(w, h, kbps, threads(w, h, setup.fps));
         }
-        let Some(e) = enc.as_mut() else {
+        let sent = enc.as_mut().and_then(|e| {
+            let kbps = why.kbps(kbps, setup.fps);
+            if e.kbps != kbps {
+                e.set_kbps(kbps).ok()?;
+            }
+            shared.keyframe.store(false, Ordering::Relaxed);
+            let rtp = (now - start).as_micros() as u64 * 90 / 1000;
+            let (data, since_key) = e.encode(i420, rtp, why.time(setup.fps), key)?;
+            Some((data, since_key, rtp, e.quantizer()))
+        });
+        let done = Done {
+            why,
+            bytes: sent.as_ref().map_or(0, |s| s.0.len()),
+            link: link.map_or(kbps, |l| l / 10 * PACED),
+            quantizer: sent.as_ref().map_or(0, |s| s.3),
+            took: now.elapsed(),
+        };
+        pace.sent(now, setup.fps, done);
+        wait = now; // the next turn finds out how long
+        let Some((data, since_key, rtp, _)) = sent else {
+            enc = None; // libvpx refused it: a new encoder next frame
             continue;
         };
-        if e.kbps != kbps && e.set_kbps(kbps).is_err() {
-            enc = None; // libvpx refused it: a new encoder at the new bitrate next frame
-            continue;
-        }
-        shared.keyframe.store(false, Ordering::Relaxed);
-        let rtp = (now - start).as_micros() as u64 * 90 / 1000;
-        let Some((data, since_key)) =
-            e.encode(i420, rtp, 90_000 / u64::from(setup.fps.max(1)), key)
-        else {
-            continue;
-        };
-        settled = if since_key == 0 { 1 } else { settled + 1 };
+        changed = false;
         (frames, bytes) = (frames + 1, bytes + data.len());
         if out
             .send(Out::Frame {
@@ -389,30 +413,200 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
         {
             return;
         }
-        let secs = since.elapsed().as_secs_f32();
-        if secs >= 2. {
-            let _ = out.send(Out::Figures {
-                width: w,
-                height: h,
-                fps: frames as f32 / secs,
-                kbps: bytes as f32 * 8. / secs / 1000.,
-            });
-            (since, frames, bytes) = (Instant::now(), 0, 0);
+    }
+}
+
+/// How often the share's figures go out.
+const FIGURES: Duration = Duration::from_secs(2);
+/// A picture that has not changed is encoded again this often, so libvpx sharpens it: the bitrate, not the number of
+/// frames, sets how fast it gets sharp (`pace_bench`).
+const AGAIN_EVERY: Duration = Duration::from_millis(100);
+/// The same while the picture is still coarse, as after a long scroll: libvpx takes a few frames to come down from its
+/// highest quantizer, however many bits there are.
+const COARSE_EVERY: Duration = Duration::from_millis(33);
+/// A quantizer (0 to 63) from which on a picture is coarse.
+const COARSE_QUANTIZER: i32 = 30;
+/// What such a frame may take, in time of the share's bitrate: there are few of them, and each waits until the link is
+/// nearly done with the last.
+const AGAIN_BUDGET: Duration = Duration::from_millis(150);
+/// The most time a frame counts for in libvpx's budget, however long ago the last one was: a changed picture (or a tick
+/// of the frame rate, if that is longer), and the same one again. With the real time, a letter typed after a pause went
+/// out as one burst of 200 KB, and what a burst loses on its way costs the viewer pictures. The same one again has one
+/// time at every frame rate: with a tick of 30 fps libvpx kept to its coarse quantizers while someone typed.
+const CHANGED_TIME: Duration = Duration::from_millis(66);
+const AGAIN_TIME: Duration = Duration::from_millis(25);
+/// str0m sends at the estimate times this over 10 (its `PACING_FACTOR`); what is more waits in its queue.
+const PACED: u32 = 11;
+/// How much of the link's time the frames before may still need when a picture is encoded again.
+const AHEAD: Duration = Duration::from_millis(250);
+/// The same for a changed picture. A long scroll can take more than the bitrate at any quantizer: the frames then come
+/// slower instead of ever later. With less than this a scroll stutters, since each frame of a slower one moves further
+/// and takes more bits (`pace_bench`).
+const MOST_BEHIND: Duration = Duration::from_secs(1);
+/// Frames of one picture at `SHARP_QUANTIZER` or finer before no more are encoded until it changes: one
+/// turn of the layers (`layers::PATTERN`), so a viewer that gets layer 0 alone has a sharp one too.
+const SHARP_FRAMES: u32 = 4;
+/// Frames of one picture at most, sharp or not (a bitrate too low for the picture).
+const MOST_FRAMES: u32 = 60;
+
+/// Why a frame would be encoded now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// A viewer waits for a keyframe, or the size changed.
+    Key,
+    /// The picture changed.
+    Changed,
+    /// The same picture, to sharpen it.
+    Again,
+}
+
+impl Why {
+    /// The most time such a frame counts for at `fps`.
+    fn time(self, fps: u32) -> Duration {
+        match self {
+            Why::Again => AGAIN_TIME,
+            _ => CHANGED_TIME.max(Duration::from_secs(1) / fps.max(1)),
+        }
+    }
+
+    /// libvpx's bitrate for such a frame of a share at `kbps`.
+    fn kbps(self, kbps: u32, fps: u32) -> u32 {
+        match self {
+            Why::Again => {
+                (kbps * AGAIN_BUDGET.as_millis() as u32) / self.time(fps).as_millis() as u32
+            }
+            _ => kbps,
         }
     }
 }
 
-/// Frames of a picture encoded after it changes (or from a keyframe on), then no more until it changes. libvpx
-/// sharpens a still picture with each frame: share_bench's text page after a scroll went from 26 dB to 50 dB of luma
-/// PSNR in about 180 frames at 1080p (3 s at 60 fps) and 30 to 50 dB in 120 at 1440p (8 s at 15 fps). Past that each
-/// frame costs a whole encode for no visible gain. X11 capture sends a picture every frame, changed or not; damage-driven
-/// capture (Windows, most Wayland) sends none while the screen is still, so the held picture is encoded again.
-const SETTLE: u32 = 180;
+/// What one encoded frame came to.
+struct Done {
+    why: Why,
+    bytes: usize,
+    /// What the link takes, in kbps.
+    link: u32,
+    /// libvpx's quantizer for the frame, 0 (finest) to 63.
+    quantizer: i32,
+    /// Time spent on it, converting and encoding.
+    took: Duration,
+}
+
+/// When the next frame is encoded. Each frame costs a whole encode, changed or not, so none is made that a viewer
+/// would not see.
+struct Pace {
+    last: Instant,
+    /// When the link is done with the frames so far, at the share's bitrate.
+    free_at: Instant,
+    /// The time a frame of a changed picture takes, a running mean.
+    work: Duration,
+    /// Every `step`th tick of the frame rate has a frame: more than one when encoding takes longer than a tick.
+    step: u32,
+    /// When a smaller step was tried last, or is tried next, and the wait before it.
+    up_at: Instant,
+    wait: Duration,
+    /// Frames of the picture since it changed, and how many in a row were sharp.
+    frames: u32,
+    sharp: u32,
+    /// The last frame was a coarse one.
+    coarse: bool,
+}
+
+impl Pace {
+    fn new(now: Instant) -> Pace {
+        Pace {
+            last: now - Duration::from_secs(1),
+            free_at: now,
+            work: Duration::ZERO,
+            step: 1,
+            up_at: now - STEADY,
+            wait: STEADY,
+            frames: 0,
+            sharp: 0,
+            coarse: false,
+        }
+    }
+
+    /// When to encode a frame, at `fps`; none for a picture that is done.
+    fn due(&self, why: Why, fps: u32) -> Option<Instant> {
+        let tick = Duration::from_secs(1) / fps.max(1);
+        let every = tick * self.step;
+        match why {
+            Why::Key => Some(self.last + tick),
+            // More frames than the link takes only wait behind each other, and the viewer falls behind.
+            Why::Changed => Some((self.last + every).max(self.free_at - MOST_BEHIND)),
+            Why::Again if self.sharp >= SHARP_FRAMES || self.frames >= MOST_FRAMES => None,
+            // Never ahead of the link, so a change to come goes out at once.
+            Why::Again => {
+                let again = if self.coarse {
+                    COARSE_EVERY
+                } else {
+                    AGAIN_EVERY
+                };
+                Some((self.last + every.max(again)).max(self.free_at - AHEAD))
+            }
+        }
+    }
+
+    /// A frame begun at `at` is encoded.
+    fn sent(&mut self, at: Instant, fps: u32, d: Done) {
+        self.last = at;
+        let on_link = Duration::from_micros(d.bytes as u64 * 8 * 1000 / u64::from(d.link.max(1)));
+        self.free_at = self.free_at.max(at) + on_link;
+        if d.why != Why::Again {
+            (self.frames, self.sharp) = (0, 0);
+        }
+        self.frames += 1;
+        self.sharp = if d.quantizer <= SHARP_QUANTIZER {
+            self.sharp + 1
+        } else {
+            0
+        };
+        self.coarse = d.quantizer >= COARSE_QUANTIZER;
+        if d.why != Why::Changed {
+            return; // a keyframe takes several times a frame's time, a still picture less
+        }
+        // Too slow for the frame rate: half of it, evenly, in place of a core kept busy for uneven frames. Then the
+        // full rate on trial after a while, longer each time it fails: a frame's time at the lower rate does not tell,
+        // since the picture has moved further and the processor clocks down.
+        let every = Duration::from_secs(1) / fps.max(1) * self.step;
+        self.work = (self.work * 15 + d.took) / 16;
+        if self.work > every && self.step < 4 {
+            let trial = at < self.up_at + STEADY;
+            self.wait = if trial {
+                (self.wait * 2).min(MOST_WAIT)
+            } else {
+                STEADY
+            };
+            self.up_at = at + self.wait;
+            self.step *= 2;
+        } else if self.step > 1 && at >= self.up_at {
+            self.step /= 2;
+            self.work = Duration::ZERO;
+            self.up_at = at;
+        }
+    }
+}
+
+/// How long a lower frame rate lasts before the higher one is tried again, at first and at most.
+const STEADY: Duration = Duration::from_secs(2);
+const MOST_WAIT: Duration = Duration::from_secs(32);
 
 /// libvpx's VP8 speed in realtime: -n is a fixed speed n (higher is faster), +n lets libvpx pick by the time left.
 /// share_bench: -6 (WebRTC's) scrolls 1080p text in 2.4 ms at 11 KB a frame; -8 and faster send twice the bytes on
 /// a scroll and lose 3 to 11 dB of PSNR, and are no quicker.
 const CPU_USED: i32 = -6;
+
+/// How little a block may differ from the last frame's for libvpx to copy it and look no further. `pace_bench`: 1
+/// takes about 30 % off a frame that is mostly still and changes no quality; WebRTC's 100 for screens is no faster.
+const STATIC_THRESHOLD: u32 = 1;
+
+/// libvpx's rate buffer. Its default (5 s) lets a scroll run seconds of bitrate ahead, and the page stays blurred that
+/// much longer once it stops. With 1 s the frames vary more, and a link that gets slower loses more of them.
+const RATE_BUFFER: Duration = Duration::from_secs(2);
+
+/// A quantizer (0 to 63) at or under this shows no more detail in a finer one.
+const SHARP_QUANTIZER: i32 = 6;
 
 /// libvpx's VP8 encoder, set up for a screen as WebRTC does: realtime, no lag, constant bitrate, screen content,
 /// error resilient, keyframes only when asked (a viewer's PLI) or when it starts.
@@ -423,6 +617,8 @@ struct Vp8 {
     kbps: u32,
     /// Frames since the last keyframe; none before the first.
     since_key: Option<u64>,
+    /// The last frame's RTP time, and its time on libvpx's clock (`Why::time`).
+    clock: (u64, u64),
 }
 
 /// libvpx's encoder threads for `w` x `h` at `fps`: one up to 1080p at 60 fps (both presets), else two. Each thread
@@ -464,11 +660,15 @@ impl Vp8 {
         c.lag_in_frames = 0;
         c.kf_mode = KeyFrameMode::Disabled;
         c.rc_resize_allowed = None;
-        // Start the rate buffer full: libvpx's default (4 s of an optimal 5) underspends until it fills.
-        c.rc_buf_initial_sz = c.rc_buf_optimal_sz;
+        // Started full: libvpx's default (4 s of an optimal 5) underspends until it fills.
+        c.rc_buf_optimal_sz = RATE_BUFFER;
+        c.rc_buf_initial_sz = RATE_BUFFER;
+        c.rc_buf_sz = RATE_BUFFER * 6 / 5;
         let mut enc = vpx_rs::Encoder::new(c).ok()?;
         enc.codec_control_set(Set::CpuUsed(CPU_USED)).ok()?;
         enc.codec_control_set(Set::Vp8ScreenContentMode(Vp8ScreenContentMode::On))
+            .ok()?;
+        enc.codec_control_set(Set::StaticThreshold(STATIC_THRESHOLD))
             .ok()?;
         Some(Vp8 {
             enc,
@@ -476,6 +676,7 @@ impl Vp8 {
             h,
             kbps,
             since_key: None,
+            clock: (0, 0),
         })
     }
 
@@ -486,7 +687,12 @@ impl Vp8 {
         Ok(())
     }
 
-    /// One frame of I420 at `rtp` (90 kHz) that lasts `ticks`, and frames since the last keyframe; none if libvpx
+    /// The quantizer of the frame encoded last, 0 (finest) to 63.
+    fn quantizer(&mut self) -> i32 {
+        self.enc.last_quantizer().unwrap_or(0)
+    }
+
+    /// One frame of I420 at `rtp` (90 kHz) that counts for `most` time at most in the bitrate, and frames since the last keyframe; none if libvpx
     /// failed or dropped it. The first frame is a keyframe.
     ///
     /// L1T3 with two of VP8's reference buffers, as libvpx's `vp8_scalable_patterns` does: "last" holds the newest
@@ -494,7 +700,13 @@ impl Vp8 {
     /// frame refers to "last" and replaces "golden"; the first layer 2 frame refers to "last", the second to both, and
     /// neither replaces anything. So no frame refers to a higher layer, and a viewer can switch up at any layer 1
     /// frame or first layer 2 frame.
-    fn encode(&mut self, i420: &[u8], rtp: u64, ticks: u64, key: bool) -> Option<(Vec<u8>, u64)> {
+    fn encode(
+        &mut self,
+        i420: &[u8],
+        rtp: u64,
+        most: Duration,
+        key: bool,
+    ) -> Option<(Vec<u8>, u64)> {
         use super::layers::PATTERN;
         use vpx_rs::enc::ctrl::EncoderControlSet as Set;
         use vpx_rs::enc::{EncoderFrameFlags as F, EncodingDeadline, Packet};
@@ -517,9 +729,19 @@ impl Vp8 {
         self.enc
             .codec_control_set(Set::Vp8TemporalLayerID(i32::from(layer)))
             .ok()?;
+        let ticks = rtp
+            .saturating_sub(self.clock.0)
+            .clamp(1, most.as_micros() as u64 * 90 / 1000);
+        self.clock = (rtp, self.clock.1 + ticks);
         let mut packets = self
             .enc
-            .encode(rtp as i64, ticks, pic, EncodingDeadline::Realtime, flags)
+            .encode(
+                self.clock.1 as i64,
+                ticks,
+                pic,
+                EncodingDeadline::Realtime,
+                flags,
+            )
             .ok()?;
         let data = packets.find_map(|p| match p {
             Packet::CompressedFrame(f) => Some(f.data),
@@ -729,6 +951,9 @@ impl Screen for Pattern {
 mod tests {
     use super::*;
 
+    /// No frame counts for less than its real time.
+    const ANY_TIME: Duration = Duration::from_secs(9);
+
     #[test]
     fn one_encoder_thread_up_to_1080p60() {
         assert_eq!(threads(1920, 1080, 60), 1);
@@ -772,7 +997,7 @@ mod tests {
         let shot = p.next().unwrap().unwrap();
         let i420 = to_i420(&shot, 64, 16);
         let mut enc = Vp8::new(64, 16, 2_000, 1).unwrap();
-        let (f, _) = enc.encode(&i420, 0, 3000, true).unwrap();
+        let (f, _) = enc.encode(&i420, 0, ANY_TIME, true).unwrap();
         // libvpx's VP8, read by the viewers' decoder.
         let mut dec = vp8_decoder::Decoder::new();
         let pic = dec.decode(&f).unwrap().unwrap();
@@ -939,7 +1164,10 @@ mod tests {
         while let Ok(o) = s.out.recv_timeout(Duration::from_millis(500)) {
             n += u32::from(matches!(o, Out::Frame { .. }));
         }
-        assert_eq!(n, SETTLE, "the one picture, encoded SETTLE times");
+        assert!(
+            (SHARP_FRAMES..=MOST_FRAMES).contains(&n),
+            "the one picture, until it is sharp: {n} frames"
+        );
     }
 
     #[test]
@@ -967,22 +1195,89 @@ mod tests {
                 }
             }
         };
-        assert_eq!(
-            frames(),
-            SETTLE,
-            "the keyframe and the same picture again: SETTLE frames"
+        let some = SHARP_FRAMES..=MOST_FRAMES;
+        let n = frames();
+        assert!(
+            some.contains(&n),
+            "the keyframe and the same picture again: {n} frames"
         );
         shade.store(200, Ordering::Relaxed);
-        assert_eq!(
-            frames(),
-            SETTLE,
-            "a change: SETTLE frames of the new picture"
-        );
+        let n = frames();
+        assert!(some.contains(&n), "a change: {n} frames of the new picture");
         s.keyframe();
-        assert_eq!(
-            frames(),
-            SETTLE,
-            "a keyframe asked for while still starts them again"
+        let n = frames();
+        assert!(
+            some.contains(&n),
+            "a keyframe asked for while still starts them again: {n} frames"
+        );
+    }
+
+    /// A second of a screen that changes `changes` times, in frames encoded: each takes `took` and `bytes`.
+    fn paced(p: &mut Pace, t0: Instant, changes: u32, took: Duration, bytes: usize) -> u32 {
+        let ms = |n: u32| t0 + Duration::from_millis(n.into());
+        let (mut n, mut pending, mut seen) = (0, false, 0);
+        for i in 0..1000 {
+            let shown = i * changes / 1000 + 1;
+            pending |= shown != seen;
+            seen = shown;
+            let why = if pending { Why::Changed } else { Why::Again };
+            if p.due(why, 60).is_some_and(|d| d <= ms(i)) {
+                let done = Done {
+                    why,
+                    bytes,
+                    link: 4_000,
+                    quantizer: 4,
+                    took,
+                };
+                p.sent(ms(i), 60, done);
+                (n, pending) = (n + 1, false);
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn frames_are_encoded_when_they_show_something_and_fit() {
+        let (t0, fast) = (Instant::now(), Duration::from_millis(5));
+        let sec = |n| t0 + Duration::from_secs(n);
+        // Typing, 8 changes a second: each at once, and at most one more frame before the next change.
+        let mut p = Pace::new(t0);
+        let n = paced(&mut p, t0, 8, fast, 1_000);
+        assert!((8..=16).contains(&n), "typing: {n} frames");
+        // A video that fits keeps the frame rate (61 ticks of a millisecond clock at most).
+        let n = paced(&mut p, sec(2), 60, fast, 8_000);
+        assert!((55..=61).contains(&n), "a video: {n} frames");
+        // The same picture again waits for the link: 100 KB takes 200 ms at 4 Mbps.
+        let mut p = Pace::new(t0);
+        paced(&mut p, t0, 1, fast, 100_000);
+        assert_eq!(p.frames, SHARP_FRAMES);
+        assert!(
+            p.last >= t0 + Duration::from_millis(340),
+            "{:?}",
+            p.last - t0
+        );
+        // A scroll of 80 KB a frame, 160 ms each at 4 Mbps: as many as the link takes, about a second behind.
+        let mut p = Pace::new(t0);
+        paced(&mut p, t0, 60, fast, 80_000);
+        let n = paced(&mut p, sec(1), 60, fast, 80_000);
+        assert!((5..=8).contains(&n), "a scroll: {n} frames");
+        assert!(p.free_at <= sec(2) + MOST_BEHIND + Duration::from_millis(160));
+        // Frames of 20 ms at 60 a second: 30 even ones, and 60 again once they are fast.
+        let mut p = Pace::new(t0);
+        paced(&mut p, t0, 60, Duration::from_millis(20), 1_000);
+        let n = paced(&mut p, sec(1), 60, Duration::from_millis(20), 1_000);
+        assert!((28..=31).contains(&n), "a slow machine: {n} frames");
+        for n in 2..6 {
+            paced(&mut p, sec(n), 60, fast, 1_000);
+        }
+        let n = paced(&mut p, sec(6), 60, fast, 1_000);
+        assert!((55..=61).contains(&n), "fast again: {n} frames");
+        // Still: a turn of the layers, then nothing.
+        paced(&mut p, sec(7), 1, fast, 1_000);
+        assert_eq!(p.due(Why::Again, 60), None);
+        assert!(
+            p.due(Why::Key, 60).is_some(),
+            "a viewer always gets its keyframe"
         );
     }
 
@@ -1023,6 +1318,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_frame_after_a_pause_is_no_burst() {
+        let (w, h) = (640, 360);
+        let kbps = 1_000;
+        let mut enc = Vp8::new(w, h, kbps, 1).unwrap();
+        let mut seed = 7;
+        // Noise takes every bit there is, and a frame comes every 2 s.
+        let sizes: Vec<usize> = (0..12)
+            .map(|i| {
+                let pic = noise(w as usize, h as usize, &mut seed);
+                enc.encode(&pic, i * 180_000, Why::Changed.time(60), i == 0)
+                    .unwrap()
+                    .0
+                    .len()
+            })
+            .collect();
+        let mean = sizes[4..].iter().sum::<usize>() / 8;
+        let most = kbps as usize * 1000 / 8 / 5; // 200 ms of the bitrate
+        println!("{sizes:?}");
+        assert!(mean < most, "{mean} bytes a frame, {most} at most");
+    }
+
     /// Faint noise of `w` x `h` as I420: libvpx spends all of its bitrate on it, and can keep to it (full-range noise
     /// takes more than 3 Mbps at 320x180 at any quantizer).
     fn noise(w: usize, h: usize, seed: &mut u64) -> Vec<u8> {
@@ -1048,7 +1365,7 @@ mod tests {
             for i in from..from + 2 * fps {
                 let pic = noise(w, h, &mut seed);
                 let f = enc
-                    .encode(&pic, i * 3000, 3000, i == 0)
+                    .encode(&pic, i * 3000, ANY_TIME, i == 0)
                     .map(|f| f.0)
                     .unwrap_or_default();
                 keys += usize::from(!f.is_empty() && is_key(&f) && i > 0);
@@ -1087,7 +1404,7 @@ mod tests {
         let frames: Vec<(Vec<u8>, u64)> = (0..40u64)
             .map(|i| {
                 let i420 = to_i420(&p.next().unwrap().unwrap(), 64, 32);
-                enc.encode(&i420, i * 3000, 3000, i == 0).unwrap()
+                enc.encode(&i420, i * 3000, ANY_TIME, i == 0).unwrap()
             })
             .collect();
         let layer = |since: u64| super::super::layers::PATTERN[since as usize % 4];
@@ -1176,9 +1493,11 @@ mod tests {
     #[test]
     #[ignore = "a benchmark, run by hand in release"]
     fn share_bench() {
-        // `BENCH=watch` runs only the viewer's part.
-        if std::env::var("BENCH").as_deref() == Ok("watch") {
-            return watch_bench();
+        // `BENCH=watch` runs only the viewer's part, `BENCH=pace` when the encoder makes a frame.
+        match std::env::var("BENCH").as_deref() {
+            Ok("watch") => return watch_bench(),
+            Ok("pace") => return pace_bench(),
+            _ => {}
         }
         let src = bench_picture();
         let (iw, ih) = (src.width() as usize, src.height() as usize);
@@ -1224,7 +1543,7 @@ mod tests {
                         let t = Instant::now();
                         let i420 = pictures.convert(&s, w, h);
                         let t2 = Instant::now();
-                        let out = enc.encode(i420, f as u64 * ticks, ticks, f == 0);
+                        let out = enc.encode(i420, f as u64 * ticks, ANY_TIME, f == 0);
                         let t3 = Instant::now();
                         let Some((out, _)) = out else { continue };
                         let t4 = Instant::now();
@@ -1275,6 +1594,191 @@ mod tests {
         watch_bench();
     }
 
+    /// The pacing against a frame every tick (how it was until 2026-12), on a clock of its own: 38 s of someone's
+    /// screen, with pages that change whole, typing, a flick, a long scroll and a 24 fps video, over a link a little faster than the
+    /// share's bitrate and over a free one. For each part: how sharp the viewer's picture is against the screen at that
+    /// moment (dB, the mean over every tick), then frames, bitrate and the encoder's time a second.
+    /// `BENCH_PICTURE=file.png`: a screenshot in place of the made-up text.
+    fn pace_bench() {
+        let fps: u32 = std::env::var("BENCH_FPS").map_or(60, |f| f.parse().unwrap());
+        let src = match std::env::var("BENCH_PICTURE") {
+            Ok(p) => image::imageops::resize(
+                &image::open(p).unwrap().to_rgba8(),
+                1920,
+                2400,
+                image::imageops::Nearest,
+            ),
+            Err(_) => text_page(1920, 2400),
+        };
+        // The page at line `top`, mirrored for another one, with `keys` characters typed.
+        let page = |(top, mirrored, keys): (u32, bool, u32)| {
+            let mut data = Vec::with_capacity(1920 * 1200 * 4);
+            for y in 0..1200 {
+                let row = ((y + top) % 2400) as usize * 1920 * 4;
+                data.extend_from_slice(&src.as_raw()[row..][..1920 * 4]);
+                if mirrored {
+                    let n = data.len();
+                    data[n - 1920 * 4..].as_chunks_mut::<4>().0.reverse();
+                }
+            }
+            for (y, x) in (600..611).flat_map(|y| (0..keys as usize * 8).map(move |x| (y, x))) {
+                let o = (y * 1920 + 300 + x) * 4;
+                data[o..o + 3].fill(if (x * 7 + y * 3) % 5 < 2 { 20 } else { 250 });
+            }
+            Shot {
+                width: 1920,
+                height: 1200,
+                stride: 1920 * 4,
+                bpp: 4,
+                rgb: [0, 1, 2],
+                data,
+            }
+        };
+        // What the screen shows at a tick, and the part it counts for.
+        let screen = |t: u32| -> (usize, (u32, bool, u32)) {
+            let typed = |from: u32| (t - from) * 8 / 60 + 1;
+            match t {
+                0..180 => (0, (0, false, 0)),
+                180..210 => (0, (300, true, 0)),
+                210..540 => (1, (300, true, typed(210))),
+                540..720 => (0, (900, false, 0)),
+                720..780 => (2, (900 + (t - 720) * 18, false, 0)),
+                780..960 => (4, (900 + 60 * 18, false, 0)),
+                960..1020 => (0, (0, true, 0)),
+                1020..1080 => (0, (400, false, 0)),
+                1080..1140 => (0, (700, true, 0)),
+                1140..1500 => (1, (700, true, typed(1140))),
+                1500..1680 => (3, (700 + (t - 1500) * 18, true, 0)),
+                1680..1920 => (4, (700 + 180 * 18, true, 0)),
+                _ => (5, ((t - 1920) * 24 / 60 * 3, false, 0)),
+            }
+        };
+        let parts = ["page", "typing", "flick", "scroll", "after", "24 fps"];
+        let (w, h) = fit(1920, 1200, Size::P1080);
+        for (kbps, link) in [
+            (PRESET_KBPS, PRESET_KBPS),
+            (PRESET_KBPS, PRESET_KBPS * 5 / 4),
+            (1_000, 1_250),
+        ] {
+            for paced in [false, true] {
+                let t0 = Instant::now();
+                let mut enc = Vp8::new(w, h, kbps, 1).unwrap();
+                let mut dec = vesper_vp8::Decoder::new(vesper_vp8::Backend::Libvpx);
+                let mut pace = Pace::new(t0);
+                let mut shown = (u32::MAX, false, 0);
+                let (mut i420, mut seen) = (vec![], vec![0; (w * h * 3 / 2) as usize]);
+                let (mut changed, mut same) = (false, 0);
+                let mut lag = Duration::ZERO;
+                let (mut n, mut bytes, mut cost, mut free) =
+                    ([0u32; 6], [0usize; 6], [Duration::ZERO; 6], t0);
+                let (mut db, mut line, mut ticks) = ([0f64; 6], 0f64, [0u32; 6]);
+                // Seconds from the end of each scroll until the viewer's page is at 40 dB, and its dB 3 s after.
+                let (mut clear, mut at_3s) = ([f64::NAN; 2], [0f64; 2]);
+                let mut way = std::collections::VecDeque::<(Instant, Vec<u8>)>::new();
+                for tick in 0..2280u32 {
+                    let now = t0 + Duration::from_secs(1) * tick / 60 + AGAIN_EVERY;
+                    let (part, want) = screen(tick);
+                    if want != shown {
+                        (shown, changed, same) = (want, true, 0);
+                        i420 = to_i420(&page(want), w, h);
+                    }
+                    let why = match tick {
+                        0 => Why::Key,
+                        _ if changed => Why::Changed,
+                        _ => Why::Again,
+                    };
+                    let slack = Duration::from_millis(2);
+                    let go = match paced {
+                        true => pace.due(why, fps).is_some_and(|d| d <= now + slack),
+                        false => same < 180 && tick % (60 / fps) == 0,
+                    };
+                    if go {
+                        if paced && enc.kbps != why.kbps(kbps, fps) {
+                            enc.set_kbps(why.kbps(kbps, fps)).unwrap();
+                        }
+                        let most = if paced { why.time(fps) } else { ANY_TIME };
+                        let begun = Instant::now();
+                        let (f, _) = enc
+                            .encode(&i420, u64::from(tick) * 1500, most, tick == 0)
+                            .unwrap();
+                        let took = begun.elapsed();
+                        let quantizer = enc.quantizer();
+                        pace.sent(
+                            now,
+                            fps,
+                            Done {
+                                why,
+                                bytes: f.len(),
+                                link,
+                                quantizer,
+                                took: took.min(Duration::from_millis(12)),
+                            },
+                        );
+                        (changed, same) = (false, same + 1);
+                        (n[part], bytes[part], cost[part]) =
+                            (n[part] + 1, bytes[part] + f.len(), cost[part] + took);
+                        free = free.max(now)
+                            + Duration::from_micros(f.len() as u64 * 8000 / u64::from(link));
+                        lag = lag.max(free - now);
+                        way.push_back((free, dec.decode(&f).unwrap().unwrap().to_i420()));
+                    }
+                    while way.front().is_some_and(|f| f.0 <= now) {
+                        seen = way.pop_front().unwrap().1;
+                    }
+                    let now_db = psnr(&i420, &seen, w, h);
+                    db[part] += now_db;
+                    for (i, end) in [780, 1680].into_iter().enumerate().filter(|e| e.1 <= tick) {
+                        if clear[i].is_nan() && now_db >= 40. {
+                            clear[i] = f64::from(tick - end) / 60.;
+                        }
+                        if tick == end + 179 {
+                            at_3s[i] = now_db;
+                        }
+                    }
+                    ticks[part] += 1;
+                    if part == 1 {
+                        let rows = |p: &[u8]| p[569 * w as usize..580 * w as usize].to_vec();
+                        line += psnr(&rows(&i420), &rows(&seen), w, 11);
+                    }
+                }
+                print!(
+                    "PACE {kbps} on {link:6} {:5}",
+                    if paced { "paced" } else { "every" }
+                );
+                for p in 0..6 {
+                    let s = f64::from(ticks[p]) / 60.;
+                    print!(
+                        " | {} {:4.1} dB {:4.1} fps {:5.0} kbps {:3.0} ms/s",
+                        parts[p],
+                        db[p] / f64::from(ticks[p]),
+                        f64::from(n[p]) / s,
+                        bytes[p] as f64 * 8e-3 / s,
+                        cost[p].as_secs_f64() * 1e3 / s
+                    );
+                }
+                println!(
+                    " | late {:.1} s at most | typed line {:4.1} dB | after flick, scroll: 40 dB in {:.1}, {:.1} s, {:.1}, {:.1} dB at 3 s | all {:4.1} fps {:3.0} ms/s",
+                    lag.as_secs_f64(),
+                    line / f64::from(ticks[1]),
+                    clear[0],
+                    clear[1],
+                    at_3s[0],
+                    at_3s[1],
+                    f64::from(n.iter().sum::<u32>()) / 38.,
+                    cost.iter().sum::<Duration>().as_secs_f64() * 1e3 / 38.
+                );
+            }
+        }
+    }
+
+    /// The luma PSNR (dB) of `b` against `a`, both I420 of `w` x `h`.
+    fn psnr(a: &[u8], b: &[u8], w: u32, h: u32) -> f64 {
+        let n = w as usize * h as usize;
+        let off = |(a, b): (&u8, &u8)| u64::from(a.abs_diff(*b)).pow(2);
+        let se: u64 = a[..n].iter().zip(&b[..n]).map(off).sum();
+        10. * (255f64 * 255. / (se as f64 / n as f64).max(1e-3)).log10()
+    }
+
     /// The benchmarks' picture: web/e2e/parity/image-viewer-side.png (`desktop/scripts/parity.sh image-viewer`) when
     /// it is there, else a page of made-up text.
     fn bench_picture() -> image::RgbaImage {
@@ -1323,7 +1827,7 @@ mod tests {
                     data,
                 };
                 let i420 = pictures.convert(&s, w, h);
-                enc.encode(i420, f as u64 * ticks, ticks, f == 0)
+                enc.encode(i420, f as u64 * ticks, ANY_TIME, f == 0)
                     .map(|(out, _)| out)
             })
             .collect()

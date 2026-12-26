@@ -468,6 +468,8 @@ struct Stretch {
     pictures: u64,
     /// Datagrams the relay's upload dropped.
     dropped: u64,
+    /// The longest bob's picture stood still.
+    frozen: Duration,
 }
 
 /// Pumps ann and bob for `secs`, as the views would.
@@ -483,6 +485,7 @@ async fn stretch(
     let mut last = a.model.call.mine.and_then(|m| m.figures);
     let mut kbps = vec![];
     let until = Instant::now() + Duration::from_secs(secs);
+    let (mut seen, mut since, mut frozen) = (pictures, Instant::now(), Duration::ZERO);
     // Each event as it comes (a picture for bob, figures for ann) until the stretch is over.
     while Instant::now() < until {
         tokio::select! {
@@ -491,6 +494,10 @@ async fn stretch(
         }
         // A copy: the next picture comes only once this one is dropped, as the view does.
         b.model.call.take_frames().remove(ann);
+        frozen = frozen.max(since.elapsed());
+        if b.model.call.pictures != seen {
+            (seen, since) = (b.model.call.pictures, Instant::now());
+        }
         let now = a.model.call.mine.and_then(|m| m.figures);
         if now != last {
             kbps.extend(now.map(|f| f.3));
@@ -501,6 +508,7 @@ async fn stretch(
         kbps,
         pictures: b.model.call.pictures - pictures,
         dropped: s.relay.as_ref().map_or(0, |r| r.dropped().0) - dropped,
+        frozen,
     }
 }
 
@@ -580,9 +588,10 @@ async fn a_desktop_share_follows_a_squeezed_upload() {
         ("free again", &freed),
     ] {
         println!(
-            "{name}: kbps sent {:?}, bob decoded {} pictures, the upload dropped {} datagrams",
+            "{name}: kbps sent {:?}, bob decoded {} pictures (frozen {} ms at most), the upload dropped {} datagrams",
             st.kbps.iter().map(|k| k.round()).collect::<Vec<_>>(),
             st.pictures,
+            st.frozen.as_millis(),
             st.dropped
         );
     }
@@ -602,6 +611,12 @@ async fn a_desktop_share_follows_a_squeezed_upload() {
         settled.dropped <= 120,
         "the squeezed link still drops: {} datagrams",
         settled.dropped
+    );
+    // It stood still for 220 ms at most in 20 runs, and for all 6 s without the estimate.
+    assert!(
+        settled.frozen < Duration::from_secs(2),
+        "bob's picture stood still for {:?}",
+        settled.frozen
     );
     assert!(
         settled.pictures >= 6 * 15,
