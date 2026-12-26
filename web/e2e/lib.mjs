@@ -77,17 +77,17 @@ for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) 
 // Last resort for a plain process.exit(): no time to wait, but the groups still get SIGKILL. Playwright closes its browsers on exit itself.
 process.on('exit', () => children.forEach((c) => killGroup(c, 'SIGKILL')));
 
-// Starts the server on 127.0.0.1 on this run's free ports (ORIGIN) with a new data dir and waits for /health. Returns stop(),
+// Starts the server on 127.0.0.1 on this run's free ports (ORIGIN; media on `udpIp`) with a new data dir and waits for /health. Returns stop(),
 // which also has stop.restart(during, extraEnv): it stops the server, awaits during() while it is down, then starts it again
 // on the same ports and data, with extraEnv added to its environment.
-export async function startServer() {
+export async function startServer({ udpIp = '127.0.0.1' } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'vesper-e2e-'));
   env = {
     ...process.env,
     VESPER_DATA_DIR: dataDir,
     VESPER_ORIGIN: ORIGIN,
     VESPER_HTTP_BIND: `127.0.0.1:${httpPort}`,
-    VESPER_UDP_BIND: `127.0.0.1:${udpPort}`,
+    VESPER_UDP_BIND: `${udpIp}:${udpPort}`,
     VESPER_WEB_DIR: 'dist',
     VESPER_UPLOAD_MAX_MB: '8', // two-browser.mjs checks the client takes this from Me (its fallback is 25)
   };

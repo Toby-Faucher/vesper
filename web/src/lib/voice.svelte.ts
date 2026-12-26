@@ -97,6 +97,7 @@ let heardMuted = MUTED_QUIET;
 let tally: CallTally | undefined; // this call's summary for Your recent calls, sent when it ends
 let posted: Promise<unknown> = Promise.resolve(); // the last summary post, which sign out waits for
 let rejoinTimer: ReturnType<typeof setTimeout> | undefined;
+let silentRejoin = false; // the pending rejoin replaces a silent call, so it may not ask for another
 export const DISCONNECTED = 'Disconnected from the server.';
 export const REJOINING = 'Connection lost. You rejoin the call as soon as it is back.';
 /** How long a call whose socket dropped waits for the socket to come back before it gives up. */
@@ -470,6 +471,8 @@ export async function join(roomId: number): Promise<boolean> {
     voice.error = 'Not connected to the server. Wait a moment and try again.';
     return false;
   }
+  const afterSilent = silentRejoin && voice.rejoin === roomId; // the one fresh join after a silent call
+  silentRejoin = false;
   cancelRejoin(); // this join is the rejoin, or replaces it
   const room = roomId;
   voice.joining = true;
@@ -527,6 +530,12 @@ export async function join(roomId: number): Promise<boolean> {
       onError: (err) => claimSoundError((err as { code?: string }).code) || (voice.error = shareRefused(err) ?? (shareLimited(err) ? SHARE_CUT : err.message)),
       // ICE restarts did not bring the media back: join the room again, as after a failed resume.
       onLost: () => rejoinLater(room),
+      // Firefox sends nothing on a call that a restart first connected: leave it and join again, once.
+      onSilent: afterSilent ? undefined : () => {
+        session.sig?.leave(); // the server holds the call as connected and refuses a second join
+        silentRejoin = true;
+        rejoinLater(room);
+      },
       onRemoteStream: (id, s, kind) => {
         if (kind === 'video') return void (shares.streams = new Map(shares.streams).set(id, s)); // never to playback
         tracks.forEach((u, t) => u === id && tracks.delete(t));

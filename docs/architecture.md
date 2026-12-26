@@ -241,6 +241,9 @@ The web app (`web/src/lib/ice-restart.ts`, wired in `join.ts`) asks when `iceCon
 down. After a dropped socket the web app asks on the new one right after `resumed`; the desktop app asks at its next try. After 20 s without media they give up and join the room again, as after
 `resume_failed`. A desktop app sends nothing to a server whose `joined` lacks `ice_restart`.
 
+In Firefox, a call whose first ICE attempt failed and that a restart then connects sends no audio or video. The web app
+sends `leave` and joins the room again. It does that once: the new call does not repeat it. Others see a leave and a join.
+
 Each socket may send a burst of 20 messages, then 5 a second (`answer` does not count, since the server asks for it). A message
 over the limit is dropped with `error { code: rate_limited }`. Past 20 such refusals (then 1 a second) the socket closes with 1008.
 

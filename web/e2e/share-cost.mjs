@@ -2,6 +2,7 @@
 // figures. A real server, a sharer in a private headless sway on the real GPU (share-cost-session.sh), a real portal
 // capture of its 1920x1200 screen, and one watcher. Linux only, wants a GPU (/dev/dri/renderD128).
 // Needs ../target/release/vesper-server (or VESPER_SERVER_BIN) and dist/ (scripts/build-dsp.sh, then npm run build).
+// The server's HTTP is on 127.0.0.1; its media port is open on the machine's own address while a run lasts.
 // Run from web/:
 //   node e2e/share-cost.mjs --side send|watch --preset sharp|smooth --content scroll|video|still|bursts|dot --seconds 30
 // --browser firefox|chromium is the sharer (default firefox, driven over WebDriver BiDi; chromium over Playwright).
@@ -28,6 +29,7 @@
 // first of five frames in a row at the preset's rate; a watcher that cannot decode scrolling that fast has no use for
 // it, compare the counts).
 import { spawnSync } from 'node:child_process';
+import { createSocket } from 'node:dgram';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { availableParallelism as cpuCount, loadavg, tmpdir } from 'node:os';
@@ -616,7 +618,15 @@ const portalFrames = (env) => {
 };
 
 class Done extends Error {} // ends a run early, through the clean-up
-const stop = await startServer();
+// Media goes to this machine's own address, not 127.0.0.1: Firefox's first offer can hold only that address (seen with
+// this harness's fake mic), so a server on loopback got no media from it. Connecting a UDP socket sends nothing.
+const lanIp = () => new Promise((done) => {
+  const s = createSocket('udp4');
+  const end = (ip) => { s.close(); done(ip); };
+  s.once('error', () => end('127.0.0.1'));
+  s.connect(9, '192.0.2.1', (e) => end(e ? '127.0.0.1' : s.address().address));
+});
+const stop = await startServer({ udpIp: await lanIp() });
 const browsers = [];
 try {
   const ownerLink = await cli(['create-owner']);

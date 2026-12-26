@@ -280,6 +280,26 @@ describe('joinRoom', () => {
   });
 });
 
+describe('a call whose first ICE attempt failed', () => {
+  for (const [ua, calls] of [['Mozilla/5.0 Gecko/20100101 Firefox/160.0', 1], ['Mozilla/5.0 Chrome/158.0 Safari/537.36', 0]] as const) {
+    it(`calls onSilent ${calls} times once a restart connects, on ${ua.split(' ')[1]}`, async () => {
+      const t = setup();
+      vi.stubGlobal('navigator', { userAgent: ua });
+      const onSilent = vi.fn();
+      const p = joinRoom(t.sig, { roomId: 1, stream: t.stream, bitrateKbps: 64, onSilent });
+      await tick();
+      t.emit({ ...joined, ice_restart: true });
+      const r = await p;
+      for (const s of ['failed', 'connected']) {
+        FakePC.last.iceConnectionState = s;
+        FakePC.last.dispatchEvent(new Event('iceconnectionstatechange'));
+      }
+      expect(onSilent).toHaveBeenCalledTimes(calls);
+      r.off();
+    });
+  }
+});
+
 describe('addShareSender', () => {
   it('asks for three temporal layers, and one where the browser refuses them', () => {
     const asked: unknown[] = [];

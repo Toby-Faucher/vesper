@@ -9,13 +9,15 @@ class FakePc extends EventTarget {
   }
 }
 
-function setup() {
+function setup(state: RTCIceConnectionState = 'connected') {
   const pc = new FakePc();
+  pc.iceConnectionState = state;
   const net = new EventTarget();
   const ask = vi.fn();
   const lost = vi.fn();
-  const w = watchIce(pc as unknown as RTCPeerConnection, ask, lost, net as unknown as Window);
-  return { pc, net, ask, lost, w };
+  const silent = vi.fn();
+  const w = watchIce(pc as unknown as RTCPeerConnection, ask, lost, net as unknown as Window, silent);
+  return { pc, net, ask, lost, silent, w };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -71,6 +73,33 @@ describe('watchIce', () => {
     t.pc.iceConnectionState = 'disconnected';
     t.w.kick();
     expect(t.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls silent once when the first attempt failed and a restart connects', () => {
+    const t = setup('checking');
+    t.pc.set('failed');
+    t.pc.set('checking');
+    expect(t.silent).not.toHaveBeenCalled();
+    t.pc.set('connected');
+    expect(t.silent).toHaveBeenCalledTimes(1);
+    t.pc.set('failed');
+    t.pc.set('connected');
+    expect(t.silent).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call silent for a restart of a call that was connected', () => {
+    const t = setup('checking');
+    t.pc.set('connected');
+    t.pc.set('failed');
+    t.pc.set('connected');
+    expect(t.silent).not.toHaveBeenCalled();
+  });
+
+  it('does not call silent when the first attempt connects, even after an early ask', () => {
+    const t = setup('checking');
+    t.net.dispatchEvent(new Event('online'));
+    t.pc.set('connected');
+    expect(t.silent).not.toHaveBeenCalled();
   });
 
   it('stop removes the listeners and timers', () => {
