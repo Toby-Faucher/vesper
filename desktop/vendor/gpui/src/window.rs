@@ -680,6 +680,9 @@ pub(crate) struct Frame {
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
+    /// vesper patch: `debug_bounds` in paint order, so a reused paint keeps its part.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) debug_bounds_log: Vec<(String, Bounds<Pixels>)>,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) next_inspector_instance_ids: FxHashMap<Rc<crate::InspectorElementPath>, usize>,
     #[cfg(any(feature = "inspector", debug_assertions))]
@@ -706,6 +709,8 @@ pub(crate) struct PaintIndex {
     accessed_element_states_index: usize,
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
+    #[cfg(any(test, feature = "test-support"))]
+    debug_bounds_index: usize,
 }
 
 impl Frame {
@@ -727,6 +732,8 @@ impl Frame {
 
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_log: Vec::new(),
 
             #[cfg(any(feature = "inspector", debug_assertions))]
             next_inspector_instance_ids: FxHashMap::default(),
@@ -749,6 +756,8 @@ impl Frame {
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
+        #[cfg(any(test, feature = "test-support"))]
+        self.debug_bounds_log.clear();
         self.tab_stops.clear();
         self.focus = None;
 
@@ -2293,10 +2302,25 @@ impl Window {
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
             line_layout_index: self.text_system.layout_index(),
+            #[cfg(any(test, feature = "test-support"))]
+            debug_bounds_index: self.next_frame.debug_bounds_log.len(),
         }
     }
 
+    /// vesper patch: records where the element with this debug selector is.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn record_debug_bounds(&mut self, selector: String, bounds: Bounds<Pixels>) {
+        let frame = &mut self.next_frame;
+        frame.debug_bounds.insert(selector.clone(), bounds);
+        frame.debug_bounds_log.push((selector, bounds));
+    }
+
     pub(crate) fn reuse_paint(&mut self, range: Range<PaintIndex>) {
+        #[cfg(any(test, feature = "test-support"))]
+        for i in range.start.debug_bounds_index..range.end.debug_bounds_index {
+            let (selector, bounds) = self.rendered_frame.debug_bounds_log[i].clone();
+            self.record_debug_bounds(selector, bounds);
+        }
         self.next_frame.cursor_styles.extend(
             self.rendered_frame.cursor_styles
                 [range.start.cursor_styles_index..range.end.cursor_styles_index]
@@ -3219,6 +3243,12 @@ impl Window {
             self.needs_present.set(true);
         }
         done
+    }
+
+    /// vesper patch: draws the cached view `view_id` again in the frame being built, not its last picture. For a parent
+    /// that finds out while it renders that the view changed; `Context::notify` is for the next frame.
+    pub fn redraw_view(&mut self, view_id: EntityId) {
+        self.dirty_views.insert(view_id);
     }
 
     /// vesper patch: whether the last scene has not been presented yet.

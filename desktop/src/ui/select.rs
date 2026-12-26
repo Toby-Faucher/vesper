@@ -5,7 +5,7 @@
 //!
 //! Each `SelText` has a `Key` that orders it in the document: (scope, row, part); in the chat the row is the message
 //! id. The selection is two places, a key and a byte offset in that text, and each text paints the part of the range
-//! it holds. Each text drawn records its text and bounds (`laid`, cleared when the root view renders). A drag puts the
+//! it holds. Each text drawn records its text and bounds (`laid`, cleared when its scope is drawn again). A drag puts the
 //! head on the text under the pointer, or the nearest one, so it runs over gaps and messages, and the chat list
 //! scrolls when it passes the list's edge (`chat.rs`). A copy takes the drawn texts, and in the chat the model's
 //! (`chat_texts`), so rows scrolled away are copied too: one line per text.
@@ -141,9 +141,11 @@ impl Selection {
             .is_some_and(|s| s.dragging && s.anchor.key.0 == scope)
     }
 
-    /// The root view renders: the texts are drawn again.
-    pub fn new_frame(cx: &mut App) {
-        cx.default_global::<Selection>().laid.clear();
+    /// The texts of `scopes` are drawn again. (The messages keep theirs in a frame that keeps their picture.)
+    pub fn new_frame(scopes: &[u8], cx: &mut App) {
+        cx.default_global::<Selection>()
+            .laid
+            .retain(|k, _| !scopes.contains(&k.0));
     }
 
     /// While a drag goes on, moves the head to `p`.
@@ -383,7 +385,12 @@ impl Element for SelText {
                 if !e.modifiers.shift && (s.anchor != s.head || s.dragging) {
                     s.head = s.anchor;
                     s.dragging = false;
-                    cx.notify(view);
+                    if s.anchor.key.0 == key.0 {
+                        cx.notify(view);
+                    } else {
+                        // It was in another view (`panes.rs`).
+                        window.refresh();
+                    }
                 }
                 return;
             }

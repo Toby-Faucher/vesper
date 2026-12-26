@@ -189,7 +189,7 @@ impl Vesper {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                     let tick = |v: &mut Vesper, cx: &mut Context<Vesper>| {
                         if v.model.call.frames.is_empty() {
-                            cx.notify();
+                            v.notify_frame(cx);
                         }
                     };
                     if this.update(cx, tick).is_err() {

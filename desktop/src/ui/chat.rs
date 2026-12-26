@@ -170,21 +170,42 @@ pub struct Tl {
     emoji_tab: &'static str,
     emoji_hover: String,
     pub emoji_query: Option<Entity<InputState>>,
-    /// When each popup (menu, picker, @ list, typing mark) showed, by name: this frame's and the last frame's.
-    pops: HashMap<String, Instant>,
-    pops_last: HashMap<String, Instant>,
+    /// The popups around the messages (@ list, pickers, typing mark), and those in a row (menu, reaction picker).
+    pops: Pops,
+    pub(super) row_pops: Pops,
+    /// The messages are part of this frame, and changed since the last one with no word to their view (`panes.rs`).
+    pub(super) shown: bool,
+    pub(super) changed: bool,
+    /// How often the messages were drawn.
+    #[cfg(test)]
+    pub(super) list_draws: u64,
     /// Something is moving: draw the next frame.
     moving: bool,
 }
 
-impl Tl {
-    /// Since when the popup `name` shows (now, if it was not there last frame).
-    fn shown_since(&mut self, name: String, now: Instant) -> Instant {
-        let at = self.pops_last.get(&name).copied().unwrap_or(now);
-        self.pops.insert(name, at);
-        at
+/// When each popup showed, by name: this frame's and the last frame's.
+#[derive(Default)]
+pub(super) struct Pops {
+    now: HashMap<String, Instant>,
+    last: HashMap<String, Instant>,
+}
+
+impl Pops {
+    /// The view the popups are in is drawn again.
+    pub(super) fn new_frame(&mut self) {
+        std::mem::swap(&mut self.now, &mut self.last);
+        self.now.clear();
     }
 
+    /// Since when the popup `name` shows (now, if it was not there last frame).
+    fn shown_since(&mut self, name: String, now: Instant) -> Instant {
+        let at = self.last.get(&name).copied().unwrap_or(now);
+        self.now.insert(name, at);
+        at
+    }
+}
+
+impl Tl {
     /// The `pop` pose of a popup shown since `at`: its opacity, 1 once done.
     fn pop(&mut self, m: &super::theme::Motion, at: Instant, now: Instant) -> f32 {
         match motion::pose(m, POP, false, at, now) {
@@ -382,8 +403,7 @@ impl Vesper {
         let m = &self.model;
         let room = m.active;
         let tl = &mut self.tl;
-        std::mem::swap(&mut tl.pops, &mut tl.pops_last);
-        tl.pops.clear();
+        tl.pops.new_frame();
         tl.moving = false;
         if room != tl.room {
             tl.swap_due = tl.room.is_some();
@@ -1217,7 +1237,7 @@ impl Vesper {
         self.list
             .scroll_by(px((out / px(1.)).clamp(-60., 60.) / 3.));
         Selection::drag(p, cx);
-        window.request_animation_frame();
+        self.next_frame(window, cx);
     }
 
     /// Each selectable text of the loaded messages whose ids are in `rows`, as `message_row` draws it: what a copy
@@ -1378,7 +1398,10 @@ impl Vesper {
     /// for a moderator).
     fn more_menu(&mut self, msg: &Message, now: Instant, cx: &mut Context<Self>) -> AnyElement {
         let mo = tokens(cx).motion.clone();
-        let at = self.tl.shown_since(format!("menu-{}", msg.id), now);
+        let at = self
+            .tl
+            .row_pops
+            .shown_since(format!("menu-{}", msg.id), now);
         let o = self.tl.pop(&mo, at, now);
         let m = &self.model;
         let id = msg.id;
@@ -1461,7 +1484,10 @@ impl Vesper {
     /// pick adds my reaction, or takes it off when I gave it already (those are marked).
     fn picker(&mut self, msg: &Message, now: Instant, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
-        let at = self.tl.shown_since(format!("picker-{}", msg.id), now);
+        let at = self
+            .tl
+            .row_pops
+            .shown_since(format!("picker-{}", msg.id), now);
         // It grows from the React button: 6 px up with a little overshoot (`grow`), fading in.
         let (o, rise) = match motion::pose(&t.motion, motion::GROW, false, at, now) {
             Some(p) => {
@@ -2103,8 +2129,11 @@ impl Vesper {
         }
         // A room's draft put back is not typing.
         if !std::mem::take(&mut self.draft_put) {
-            self.act(|m| m.typed(&text, Instant::now()), cx);
+            let cmds = self.model.typed(&text, Instant::now());
+            self.run(cmds);
         }
+        // The text is around the messages, and so is the @ list.
+        self.notify_frame(cx);
     }
 
     /// Puts `@username ` in place of the @ being typed.
@@ -2320,7 +2349,7 @@ impl Vesper {
                 )
         });
         let bounds = self.tl.composer_box.clone();
-        let slot = self.composer_slot(over, &t, now, cx);
+        let slot = self.composer_slot(over, &t, now, window, cx);
         let reply = self.reply_bar(&t, window, cx);
         let away = self.away_line(room, &t);
         let tray = self.upload_tray(room, &t, window, cx);
@@ -2440,6 +2469,7 @@ impl Vesper {
         over: usize,
         t: &Tokens,
         now: Instant,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let m = &self.model;
@@ -2481,7 +2511,7 @@ impl Vesper {
         let typer = (ids.len() == 1)
             .then(|| m.state.users.get(&ids[0]).cloned())
             .flatten();
-        let at = self.tl.shown_since("typing".into(), now);
+        let at = self.tl.pops.shown_since("typing".into(), now);
         let enter = motion::pose(&mo, motion::ROW, false, at, now);
         // The dots hop once per typing event (in the typer's colour for one typer), then rest: frames only while one
         // hops or the mark enters.
@@ -2489,7 +2519,9 @@ impl Vesper {
             .typing_beat(room)
             .map_or(Duration::MAX, |b| now.saturating_duration_since(b));
         let hopping = (0..3).any(|i| motion::hop(&mo, since, i) != 0.) || since < mo.dur_3;
-        self.tl.moving = (hopping && !mo.reduced) || enter.is_some() || self.tl.moving;
+        if (hopping && !mo.reduced) || enter.is_some() {
+            window.request_animation_frame();
+        }
         let dot_c: Hsla = match &typer {
             Some(u) => t.avatar[super::c::avatar_slot(&u.user_id, &u.accent) - 1].into(),
             None => t.fg_3.into(),
@@ -2880,7 +2912,7 @@ impl Vesper {
         if people.is_empty() {
             return None;
         }
-        let at = self.tl.shown_since("mentions".into(), now);
+        let at = self.tl.pops.shown_since("mentions".into(), now);
         let o = self.tl.pop(&t.motion, at, now);
         let active = self.mention_ix.min(people.len() - 1);
         let line = t.line;
@@ -3240,7 +3272,7 @@ impl Vesper {
     /// The composer's emoji picker over its button: [`Self::emoji_panel`] in a popover. A pick goes into the composer
     /// at the caret.
     fn emoji_picker(&mut self, t: &Tokens, now: Instant, cx: &mut Context<Self>) -> AnyElement {
-        let at = self.tl.shown_since("emoji".into(), now);
+        let at = self.tl.pops.shown_since("emoji".into(), now);
         let o = self.tl.pop(&t.motion, at, now);
         let body = self.emoji_panel(PickFor::Compose, &HashSet::new(), t, cx);
         div()
@@ -3292,7 +3324,7 @@ impl Vesper {
 
     /// The formatting help over its button (`Popover` side top): 288 px, 8 px padding, the marks and what they make.
     fn help(&mut self, t: &Tokens, now: Instant, cx: &mut Context<Self>) -> AnyElement {
-        let at = self.tl.shown_since("help".into(), now);
+        let at = self.tl.pops.shown_since("help".into(), now);
         let o = self.tl.pop(&t.motion, at, now);
         let code = |s: &'static str| {
             div()
@@ -3369,7 +3401,7 @@ impl Vesper {
     ) -> Option<AnyElement> {
         let t = tokens(cx).clone();
         let now = Instant::now();
-        let at = self.tl.shown_since("pins".into(), now);
+        let at = self.tl.pops.shown_since("pins".into(), now);
         let o = self.tl.pop(&t.motion, at, now);
         let m = &self.model;
         let (_, list) = m.pins.as_ref()?;
