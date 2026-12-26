@@ -96,7 +96,7 @@ fn json_strs(s: &[String]) -> String {
     serde_json::to_string(s).expect("strings serialise")
 }
 
-/// Fills reactions, mentions and attachments with one query each.
+/// Fills reactions, mentions, attachments, poll options and votes with one query each.
 pub(crate) async fn load(c: &mut SqliteConnection, rows: Vec<MsgRow>) -> Result<Vec<Message>> {
     if rows.is_empty() {
         return Ok(Vec::new());

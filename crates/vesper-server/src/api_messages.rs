@@ -129,6 +129,16 @@ async fn visible_message(
     Ok((msg, room))
 }
 
+/// [`visible_message`] for a change that needs nothing of the message: only its room.
+async fn visible_message_room(
+    st: &AppState,
+    user: &UserInfo,
+    id: i64,
+) -> Result<RoomInfo, ApiError> {
+    let room = st.store.message_room(id).await?;
+    Ok(visible_room(st, user, room).await?)
+}
+
 /// `@everyone` mentions every member who can see the room; `@here` only those with a socket open.
 /// Neither can be a username (signup refuses them).
 pub const EVERYONE: &str = "everyone";
@@ -339,7 +349,7 @@ async fn react(
 ) -> Result<Json<Message>, ApiError> {
     let id = path(id)?;
     let req = body(req)?;
-    let (_, room) = visible_message(&st, &a.user, id).await?;
+    let room = visible_message_room(&st, &a.user, id).await?;
     if !valid_reaction(&req.emoji) {
         return Err(bad(
             "reaction: 1 to 32 bytes, no letters, digits or spaces, or a custom emoji's :name:",
@@ -371,7 +381,7 @@ async fn vote(
 ) -> Result<Json<Message>, ApiError> {
     let id = path(id)?;
     let req = body(req)?;
-    let (_, room) = visible_message(&st, &a.user, id).await?;
+    let room = visible_message_room(&st, &a.user, id).await?;
     limit(&st, Kind::Change, &a.user.user_id)?;
     let msg = st
         .store
@@ -399,7 +409,7 @@ async fn pin(
 ) -> Result<Json<Message>, ApiError> {
     let id = path(id)?;
     let req = body(req)?;
-    let (_, room) = visible_message(&st, &a.user, id).await?;
+    let room = visible_message_room(&st, &a.user, id).await?;
     if room.kind == RoomKind::Dm {
         return Err(ApiError::new(ApiErrorCode::Forbidden, "a DM has no pins"));
     }

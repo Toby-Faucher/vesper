@@ -736,6 +736,16 @@ async fn reaction_validation() {
         let (status, _, v) = put(&server, &path, json!({ "emoji": bad, "on": true }), &alice).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}: {v}");
     }
+    // A missing message is 404 before anything is said about the emoji.
+    let missing = "/api/messages/999999/reaction";
+    let (status, _, v) = put(
+        &server,
+        missing,
+        json!({ "emoji": "ab", "on": true }),
+        &alice,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{v}");
     let (status, _, v) = put(&server, &path, json!({ "emoji": "👍", "on": true }), &alice).await;
     assert_eq!(status, StatusCode::OK, "{v}");
     let (_, _, v) = put(

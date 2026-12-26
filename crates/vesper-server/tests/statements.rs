@@ -63,6 +63,7 @@ async fn message_routes_run_few_statements() {
         .unwrap();
 
     let m = poll.id;
+    let (mut counts, mut wanted) = (Vec::new(), Vec::new());
     // Each count starts with 1 for the session and 2 for the room.
     for (path, body, want) in [
         // The message's room, and the marker.
@@ -71,12 +72,28 @@ async fn message_routes_run_few_statements() {
             json!({ "last_read_id": m }),
             5,
         ),
+        // The message's room, then the change and the message as it is after (10).
+        (
+            format!("/api/messages/{m}/reaction"),
+            json!({ "emoji": "👍", "on": true }),
+            14,
+        ),
+        (
+            format!("/api/messages/{m}/vote"),
+            json!({ "option": 0 }),
+            14,
+        ),
+        (format!("/api/messages/{m}/pin"), json!({ "on": true }), 14),
     ] {
         seen.0.lock().unwrap().clear();
         let req = request(Method::PUT, &path, Some(&body), Some(&alice.cookie));
         let (status, _, v) = t.call(req).await;
         assert!(status.is_success(), "{path}: {status} {v}");
         let ran = seen.0.lock().unwrap().clone();
-        assert_eq!(ran.len(), want, "{path}: {ran:#?}");
+        // Shown when the test fails.
+        println!("{path}: {ran:#?}");
+        counts.push((path.clone(), ran.len()));
+        wanted.push((path, want));
     }
+    assert_eq!(counts, wanted);
 }
