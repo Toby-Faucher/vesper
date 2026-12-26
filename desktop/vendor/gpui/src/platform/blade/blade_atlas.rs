@@ -128,6 +128,18 @@ impl PlatformAtlas for BladeAtlas {
         }
     }
 
+    // vesper patch: the copy goes out with the next frame, after the frames before it are done with the texture (blade
+    // puts a barrier before each pass).
+    fn replace(&self, old: &AtlasKey, new: AtlasKey, bytes: &[u8]) -> bool {
+        let mut lock = self.0.lock();
+        let Some(tile) = lock.tiles_by_key.remove(old) else {
+            return false;
+        };
+        lock.upload_texture(tile.texture_id, tile.bounds, bytes);
+        lock.tiles_by_key.insert(new, tile);
+        true
+    }
+
     fn remove(&self, key: &AtlasKey) {
         let mut lock = self.0.lock();
 

@@ -786,6 +786,26 @@ fn the_share_panel_watches_every_share_and_fits_each_picture(cx: &mut TestAppCon
         );
     });
 
+    // Another picture of the same size goes into the drawn one's place with no draw of the window; one of another size,
+    // or the first of a share, takes a draw.
+    let draws = view.read_with(cx, |v, _| (v.draws, v.share.screens["b"].id));
+    cx.update(|w, _| w.set_presented()); // no screen here, so nothing presents
+    apply(&view, cx, call(VoiceEvent::Frame(red("b", 256, 144))));
+    view.read_with(cx, |v, _| {
+        assert!(
+            v.model.call.frames.is_empty(),
+            "taken, so the decoder sends the next"
+        );
+        assert_ne!(v.share.screens["b"].id, draws.1, "the new picture");
+        assert_eq!(v.draws, draws.0, "no draw");
+    });
+    apply(&view, cx, call(VoiceEvent::Frame(red("b", 128, 72))));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.share.screens["b"].size(0).width.0, 128);
+        assert!(v.draws > draws.0, "another size: a draw");
+    });
+    apply(&view, cx, call(VoiceEvent::Frame(red("b", 256, 144))));
+
     apply(
         &view,
         cx,

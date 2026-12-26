@@ -52,8 +52,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use crate::model::{Model, Phase, Screen};
 use crate::net::{self, Cmd, Event};
 use crate::store::Keyring;
-use crate::voice::Cpal;
 use crate::voice::ptt::{self, KeyMsg, KeyOut};
+use crate::voice::{Cpal, VoiceEvent};
 
 // In a module of their own so the lint can be expected for these alone.
 #[expect(
@@ -805,6 +805,14 @@ impl Vesper {
             self.notify(m);
         }
         log_event(&ev);
+        if let Event::Voice {
+            ev: VoiceEvent::Frame(f),
+            ..
+        } = &ev
+            && self.share_fits(f)
+        {
+            return self.share_picture(ev, window, cx);
+        }
         match &ev {
             Event::Image { id, picture } if main => self.image_loaded(id, picture.clone(), window),
             Event::Avatar {
@@ -1222,14 +1230,15 @@ impl Vesper {
         if self.frame_check.is_some() {
             return;
         }
-        let draws = self.draws;
+        let seen = |v: &Vesper| (v.draws, v.share.swaps);
+        let last = seen(self);
         self.frame_check = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(2))
                 .await;
             let _ = this.update(cx, |v, cx| {
                 v.frame_check = None;
-                if v.draws == draws && !v.model.call.frames.is_empty() {
+                if seen(v) == last && !v.model.call.frames.is_empty() {
                     v.share_hidden(cx);
                 }
             });
