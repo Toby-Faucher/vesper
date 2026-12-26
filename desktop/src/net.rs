@@ -54,10 +54,12 @@ pub enum Cmd {
     Logout,
     /// The server ended the session: close the socket and forget it.
     Forget,
-    LoadLatest(i64),
+    /// A room's newest page. `socket` is `Model::socket` when it was asked for; the answer carries it back.
+    LoadLatest(i64, u32),
     LoadOlder {
         room: i64,
         before: i64,
+        socket: u32,
     },
     /// The newest message id of each DM, to sort them (`hello` has no activity).
     SeedActivity(Vec<i64>),
@@ -226,14 +228,17 @@ pub enum Event {
     Latest {
         room: i64,
         page: MessagePage,
+        socket: u32,
     },
     Older {
         room: i64,
         page: MessagePage,
+        socket: u32,
     },
     LoadFailed {
         room: i64,
         error: String,
+        socket: u32,
     },
     Activity(Vec<(i64, i64)>),
     Sent {
@@ -1539,28 +1544,32 @@ async fn decoded(
 /// One REST call; a 401 ends the session.
 async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
     let (res, ev) = match cmd {
-        Cmd::LoadLatest(room) => match api.messages(room, PAGE, "").await {
-            Ok(page) => (Ok(()), Event::Latest { room, page }),
+        Cmd::LoadLatest(room, socket) => match api.messages(room, PAGE, "").await {
+            Ok(page) => (Ok(()), Event::Latest { room, page, socket }),
             Err(f) => (
                 Err(f),
                 Event::LoadFailed {
                     room,
                     error: f.text().into(),
+                    socket,
                 },
             ),
         },
-        Cmd::LoadOlder { room, before } => {
-            match api.messages(room, PAGE, &format!("&before={before}")).await {
-                Ok(page) => (Ok(()), Event::Older { room, page }),
-                Err(f) => (
-                    Err(f),
-                    Event::LoadFailed {
-                        room,
-                        error: f.text().into(),
-                    },
-                ),
-            }
-        }
+        Cmd::LoadOlder {
+            room,
+            before,
+            socket,
+        } => match api.messages(room, PAGE, &format!("&before={before}")).await {
+            Ok(page) => (Ok(()), Event::Older { room, page, socket }),
+            Err(f) => (
+                Err(f),
+                Event::LoadFailed {
+                    room,
+                    error: f.text().into(),
+                    socket,
+                },
+            ),
+        },
         Cmd::SeedActivity(rooms) => {
             let mut got = Vec::new();
             // A failed fetch leaves that DM unranked.

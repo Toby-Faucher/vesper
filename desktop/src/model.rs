@@ -385,6 +385,9 @@ pub struct Model {
     pub active: Option<i64>,
     /// Between `hello` and the socket dropping.
     pub online: bool,
+    /// The hellos so far. History is asked for with this number and answered with it: after the next hello, a page
+    /// asked for before it may miss events, so it is dropped.
+    pub socket: u32,
     /// The shown room is scrolled to its newest message.
     pub at_bottom: bool,
     /// The window has focus.
@@ -561,6 +564,7 @@ impl Default for Model {
             chat: Chat::default(),
             active: None,
             online: false,
+            socket: 0,
             at_bottom: true,
             focused: true,
             covered: false,
@@ -723,17 +727,24 @@ impl Model {
             },
             Event::MicTest(_) => {} // a late one, after the test stopped
             Event::Server(m) => return self.server_msg(*m),
-            Event::Latest { room, page } => {
+            Event::Latest { socket, .. }
+            | Event::Older { socket, .. }
+            | Event::LoadFailed { socket, .. }
+                if socket != self.socket =>
+            {
+                return vec![];
+            }
+            Event::Latest { room, page, .. } => {
                 let log = merge_latest(self.chat.rooms.get(&room), &page);
                 self.chat.rooms.insert(room, log);
             }
-            Event::Older { room, page } => {
+            Event::Older { room, page, .. } => {
                 self.loading_older = false;
                 if let Some(log) = self.chat.rooms.get_mut(&room) {
                     merge_older(log, &page);
                 }
             }
-            Event::LoadFailed { room, error } => {
+            Event::LoadFailed { room, error, .. } => {
                 self.loading_older = false;
                 // A room that never loaded: the next open tries again.
                 if self
@@ -935,7 +946,9 @@ impl Model {
             // A ring_stop may have been lost while the socket was down (the web's ring store does the same).
             self.rings.clear();
             // Like resync(): events may have been missed while the socket was down, so drop the other rooms and
-            // fetch the shown one's newest page again, merged into what is held.
+            // fetch the shown one's newest page again, merged into what is held. What is still in flight is dropped
+            // when it comes (`socket`), an older page too.
+            (self.socket, self.loading_older) = (self.socket + 1, false);
             let link = self
                 .want_room
                 .take()
@@ -948,7 +961,7 @@ impl Model {
             if let Some(id) = keep {
                 self.chat.rooms.insert(id, kept.unwrap_or_default());
                 self.active = Some(id);
-                cmds.push(Cmd::LoadLatest(id));
+                cmds.push(Cmd::LoadLatest(id, self.socket));
             }
             let dms: Vec<i64> = self.state.dms.iter().map(|r| r.id).collect();
             if !dms.is_empty() {
@@ -1954,7 +1967,7 @@ impl Model {
         // An empty log first, so a message pushed while the page is in flight is held and then merged.
         if let std::collections::hash_map::Entry::Vacant(e) = self.chat.rooms.entry(id) {
             e.insert(RoomLog::default());
-            cmds.push(Cmd::LoadLatest(id));
+            cmds.push(Cmd::LoadLatest(id, self.socket));
         }
         cmds.extend(self.maybe_read());
         cmds
@@ -1975,6 +1988,7 @@ impl Model {
             cmds.push(Cmd::LoadOlder {
                 room,
                 before: first.id,
+                socket: self.socket,
             });
             self.loading_older = true;
         }
@@ -2342,6 +2356,7 @@ impl Model {
         vec![Cmd::LoadOlder {
             room,
             before: first,
+            socket: self.socket,
         }]
     }
 
@@ -2397,7 +2412,7 @@ mod tests {
         assert!(m.online);
         assert_eq!(m.active, Some(1));
         assert_matches!(
-            cmds.as_slice(), [Cmd::LoadLatest(1), Cmd::SeedActivity(d)] if d == &[3, 4]
+            cmds.as_slice(), [Cmd::LoadLatest(1, _), Cmd::SeedActivity(d)] if d == &[3, 4]
         );
     }
 
@@ -2408,6 +2423,7 @@ mod tests {
         let cmds = m.apply(Event::Latest {
             room: 1,
             page: page(&[10, 11, 12], true),
+            socket: 1,
         });
         assert_matches!(cmds.as_slice(), [Cmd::MarkRead { room: 1, id: 12 }]);
         assert!(m.apply(Event::Activity(vec![])).is_empty(), "sent once");
@@ -2428,19 +2444,22 @@ mod tests {
         m.apply(Event::Latest {
             room: 1,
             page: page(&[10, 11], true),
+            socket: 1,
         });
         let cmds = m.scrolled(true, false);
         assert_matches!(
             cmds.as_slice(),
             [Cmd::LoadOlder {
                 room: 1,
-                before: 10
+                before: 10,
+                ..
             }]
         );
         assert!(m.scrolled(true, false).is_empty(), "one at a time");
         m.apply(Event::Older {
             room: 1,
             page: page(&[8, 9], false),
+            socket: 1,
         });
         assert_eq!(m.log().unwrap().messages.len(), 4);
         assert!(m.scrolled(true, false).is_empty(), "nothing more before");
@@ -2453,16 +2472,117 @@ mod tests {
         m.apply(Event::Latest {
             room: 1,
             page: page(&[10], false),
+            socket: 1,
         });
-        assert_matches!(m.open_room(3).as_slice(), [Cmd::LoadLatest(3)]);
+        assert_matches!(m.open_room(3).as_slice(), [Cmd::LoadLatest(3, _)]);
         m.apply(Event::Offline {
             retry_in: std::time::Duration::from_secs(1),
         });
         assert!(!m.online);
         let cmds = m.apply(Event::Server(Box::new(hello())));
         assert_eq!(m.active, Some(3));
-        assert_matches!(cmds.first(), Some(Cmd::LoadLatest(3)));
+        assert_matches!(cmds.first(), Some(Cmd::LoadLatest(3, _)));
         assert_eq!(m.chat.rooms.keys().collect::<Vec<_>>(), [&3]);
+    }
+
+    fn reconnect(m: &mut Model) -> Vec<Cmd> {
+        m.apply(Event::Offline {
+            retry_in: std::time::Duration::from_secs(1),
+        });
+        m.apply(Event::Server(Box::new(hello())))
+    }
+
+    fn shown_ids(m: &Model) -> Vec<i64> {
+        m.log()
+            .map_or(vec![], |l| l.messages.iter().map(|x| x.id).collect())
+    }
+
+    #[test]
+    fn a_late_page_of_a_room_dropped_by_a_reconnect_is_not_kept() {
+        let mut m = signed_in();
+        m.apply(Event::Server(Box::new(hello())));
+        m.open_room(3);
+        m.open_room(1);
+        reconnect(&mut m);
+        m.apply(Event::Latest {
+            room: 3,
+            page: page(&[10], false),
+            socket: 1,
+        });
+        assert!(!m.chat.rooms.contains_key(&3));
+        assert_matches!(m.open_room(3).as_slice(), [Cmd::LoadLatest(3, _)]);
+    }
+
+    #[test]
+    fn an_older_page_from_before_a_reconnect_is_not_put_in_front_of_a_newer_slice() {
+        let mut m = signed_in();
+        m.apply(Event::Server(Box::new(hello())));
+        m.apply(Event::Latest {
+            room: 1,
+            page: page(&[10, 11], true),
+            socket: 1,
+        });
+        m.scrolled(true, false);
+        reconnect(&mut m);
+        m.apply(Event::Latest {
+            room: 1,
+            page: page(&[100, 101], true),
+            socket: 2,
+        });
+        m.apply(Event::Older {
+            room: 1,
+            page: page(&[8, 9], true),
+            socket: 1,
+        });
+        assert_eq!(shown_ids(&m), [100, 101]);
+    }
+
+    #[test]
+    fn a_load_that_failed_before_a_reconnect_leaves_the_reload_alone() {
+        let mut m = signed_in();
+        m.apply(Event::Server(Box::new(hello())));
+        m.open_room(3);
+        reconnect(&mut m);
+        m.apply(Event::LoadFailed {
+            room: 3,
+            error: "Could not reach the server.".into(),
+            socket: 1,
+        });
+        assert!(m.chat.rooms.contains_key(&3), "the reload's placeholder");
+        assert_eq!(m.error, "");
+    }
+
+    #[test]
+    fn a_search_hit_being_looked_for_goes_on_after_a_reconnect() {
+        let mut m = signed_in();
+        m.apply(Event::Server(Box::new(hello())));
+        m.apply(Event::Latest {
+            room: 1,
+            page: page(&[10], true),
+            socket: 1,
+        });
+        assert_matches!(
+            m.seek(1, 5).as_slice(),
+            [.., Cmd::LoadOlder { socket: 1, .. }]
+        );
+        reconnect(&mut m);
+        assert!(!m.loading_older, "the page asked for will not count");
+        let cmds = m.apply(Event::Latest {
+            room: 1,
+            page: page(&[10], true),
+            socket: 2,
+        });
+        assert_matches!(
+            cmds.as_slice(),
+            [
+                Cmd::LoadOlder {
+                    before: 10,
+                    socket: 2,
+                    ..
+                },
+                ..
+            ]
+        );
     }
 
     #[test]
@@ -3856,6 +3976,7 @@ mod tests {
                 more_before: false,
                 more_after: false,
             },
+            socket: 1,
         });
         m
     }
