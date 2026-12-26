@@ -1,6 +1,7 @@
 // What Sharp and Smooth mean: the frame rate, picture size and bitrate each starts at. The desktop app has the same
-// table (desktop/src/voice/share.rs). The numbers follow other apps' screen presets (docs/decisions/0013-share-presets.md):
-// LiveKit sends 1080p at 15 fps in 2.5 Mbps and 1080p at 30 fps in 5 Mbps; Jitsi sends screens at 5 fps in 2.5 Mbps.
+// table (desktop/src/voice/share.rs), but its Smooth starts at 60 fps. The numbers follow other apps' screen presets
+// (docs/decisions/0013-share-presets.md): LiveKit sends 1080p at 15 fps in 2.5 Mbps and 1080p at 30 fps in 5 Mbps; Jitsi
+// sends screens at 5 fps in 2.5 Mbps.
 export type Prefer = 'sharp' | 'smooth';
 export type Fps = 5 | 15 | 30 | 60;
 /** The most a picture is sent at: up to 1080p or 1440p (in pixels, any shape), or the screen's own size. */
@@ -10,10 +11,11 @@ export const FPS: readonly Fps[] = [5, 15, 30, 60];
 export const SIZES: readonly Size[] = ['1080', '1440', 'full'];
 const PIXELS: Record<Size, number> = { '1080': 1920 * 1080, '1440': 2560 * 1440, full: Infinity };
 
-/** Sharp: text, code and slides, at full detail and a low frame rate. Smooth: video and games. */
+/** Sharp: text, code and slides, at full detail and a low frame rate. Smooth: video and games. Smooth started at 60 fps
+ * until 2026-12-25: 30 costs the sharer's computer 18 to 43 % fewer CPU cycles (docs/decisions/0013-share-presets.md). */
 export const PRESETS: Record<Prefer, { fps: Fps; size: Size }> = {
   sharp: { fps: 15, size: '1440' },
-  smooth: { fps: 60, size: '1080' },
+  smooth: { fps: 30, size: '1080' },
 };
 
 /** The bitrate both presets start at, before the upload limits it: about LiveKit's 1080p15 (2.5 Mbps) scaled to 1440p.
