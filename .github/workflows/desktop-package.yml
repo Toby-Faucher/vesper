@@ -128,7 +128,7 @@ jobs:
             install -Dm644 "desktop/package/icons/$s.png" "$app/usr/share/icons/hicolor/${s}x${s}/apps/vesper.png"
           done
           ln -s usr/bin/vesper-desktop "$app/AppRun"
-          curl -fsSLo appimagetool \
+          curl -fsSL --retry 5 --retry-all-errors -o appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
           echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool" | sha256sum -c
           chmod +x appimagetool

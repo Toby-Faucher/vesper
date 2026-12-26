@@ -851,7 +851,10 @@ impl Vesper {
                 }
             }
             Event::Downloaded { path, open: true } if main => chat::open_file(path, cx),
-            Event::Latest { room, .. } => drop(self.tl.loaded.insert(*room)),
+            // Not a page the model will drop: its room would read as empty until the reload answers.
+            Event::Latest { room, socket, .. } if *socket == self.model.socket => {
+                self.tl.loaded.insert(*room);
+            }
             Event::Searched { seq, page } => self.searched(*seq, page.clone(), cx),
             Event::Full { id, picture } => self.full_loaded(id, picture.clone(), window),
             // The new build is in place: the old one starts as its watcher, which starts it; it waits for this one to

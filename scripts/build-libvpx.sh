@@ -71,7 +71,7 @@ EOF
   *)
     if ! command -v nasm > /dev/null && ! command -v yasm > /dev/null; then
       echo "== nasm $NASM_VERSION (no nasm or yasm installed)"
-      curl -fsSLo "$tmp/nasm.tar.xz" "https://www.nasm.us/pub/nasm/releasebuilds/$NASM_VERSION/nasm-$NASM_VERSION.tar.xz"
+      curl -fsSL --retry 5 --retry-all-errors -o "$tmp/nasm.tar.xz" "https://www.nasm.us/pub/nasm/releasebuilds/$NASM_VERSION/nasm-$NASM_VERSION.tar.xz"
       echo "$NASM_SHA256  $tmp/nasm.tar.xz" | sha256sum -c -
       tar -C "$tmp" -xf "$tmp/nasm.tar.xz"
       # gnu17: nasm 2.16.03 predates C23's bool keyword, which GCC 15 and later default to.
@@ -80,7 +80,7 @@ EOF
       export PATH="$out/nasm/bin:$PATH"
     fi
     echo "== libvpx $VERSION"
-    curl -fsSLo "$tmp/libvpx.tar.gz" "https://github.com/webmproject/libvpx/archive/refs/tags/v$VERSION.tar.gz"
+    curl -fsSL --retry 5 --retry-all-errors -o "$tmp/libvpx.tar.gz" "https://github.com/webmproject/libvpx/archive/refs/tags/v$VERSION.tar.gz"
     echo "$SHA256  $tmp/libvpx.tar.gz" | sha256sum -c -
     tar -C "$tmp" -xzf "$tmp/libvpx.tar.gz"
     # VP9 stays in: vpx-rs names both codecs. Runtime CPU detection (the default) picks SIMD on the user's machine.

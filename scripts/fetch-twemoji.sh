@@ -17,7 +17,7 @@ if [ -f "$WEB/.version" ] && [ "$(cat "$WEB/.version")" = "$VERSION" ] && { [ "$
 fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-curl -fsSL -o "$TMP/tw.tgz" "https://github.com/jdecked/twemoji/archive/refs/tags/v$VERSION.tar.gz"
+curl -fsSL --retry 5 --retry-all-errors -o "$TMP/tw.tgz" "https://github.com/jdecked/twemoji/archive/refs/tags/v$VERSION.tar.gz"
 GOT=$(sha256sum "$TMP/tw.tgz" | cut -d' ' -f1)
 echo "sha256 $GOT"
 if [ "$GOT" != "$SHA256" ]; then
