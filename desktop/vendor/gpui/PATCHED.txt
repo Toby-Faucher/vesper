@@ -24,6 +24,9 @@ and the feature is empty. Vesper never turns it on, but Cargo resolves optional 
 pipewire 0.8 links the same system library as the pipewire 0.9 that the desktop's own Wayland screen capture uses, so
 the two could not be in one lockfile. Drop this change when updating, unless the clash is still there.
 
+For tests only (src/platform/test/window.rs and src/app/test_context.rs): VisualTestContext::simulate_appearance plays
+the system switching between light and dark; the test window was always light.
+
 A fourth change (src/platform/blade/blade_atlas.rs, Linux): removing an image whose texture held nothing else destroyed the
 texture at once, while the frame just submitted could still sample it. A screen share swaps a big picture every frame,
 and so does closing a large photo, and the GPU hung (`GPU hung` in the log, the window frozen in wait_for_gpu). Such a
