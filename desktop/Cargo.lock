@@ -10210,6 +10210,7 @@ dependencies = [
  "gpui-component",
  "image",
  "keyring",
+ "ksni",
  "log",
  "minisign",
  "minisign-verify",

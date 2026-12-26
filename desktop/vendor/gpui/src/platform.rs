@@ -488,6 +488,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_title(&mut self, title: &str);
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
     fn minimize(&self);
+    /// vesper patch: takes the window off the screen, taskbar and switchers until it is activated. False when this
+    /// platform cannot (all but Wayland).
+    fn hide(&self) -> bool {
+        false
+    }
     fn zoom(&self);
     fn toggle_fullscreen(&self);
     fn is_fullscreen(&self) -> bool;

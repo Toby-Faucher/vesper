@@ -4193,6 +4193,12 @@ impl Window {
         self.platform_window.minimize();
     }
 
+    /// vesper patch: takes the window off the screen, taskbar and switchers until `activate_window` or
+    /// `activate_window_with_token`. False when the platform cannot (all but Wayland): nothing happened then.
+    pub fn hide_window(&self) -> bool {
+        self.platform_window.hide()
+    }
+
     /// Toggle full screen status on the current window at the platform level.
     pub fn toggle_fullscreen(&self) {
         self.platform_window.toggle_fullscreen();

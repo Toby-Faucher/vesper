@@ -59,3 +59,10 @@ built. Vesper's message list keeps its last picture (AnyView::cached), and the w
 it; a notify during a draw counts for the next frame only. In tests a cached view's debug selectors also keep their
 bounds (VisualTestContext::debug_bounds lost them in a frame that reused the picture). Apply it again when updating,
 unless the new release has its own way.
+
+A tenth change (src/platform.rs, src/window.rs and src/platform/linux/wayland/window.rs): Window::hide_window takes a
+Wayland window off the screen, and activate_window or activate_window_with_token brings it back. It destroys the
+surface's xdg role and attaches no buffer; coming back makes a new role on the same surface. Vesper's close to the tray
+needs it: 0.2.2 can only minimise, which some compositors (mango, sway) ignore. Other platforms return false (the
+test platform true). Apply it
+again when updating, unless the new release can hide a window.

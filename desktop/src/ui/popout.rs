@@ -43,6 +43,7 @@ impl PopOut {
         let weak = main.downgrade();
         let handle = cx
             .open_window(options, |window, cx| {
+                window.set_window_title("Vesper"); // the option alone does nothing on Wayland
                 let back = weak.clone();
                 // Its own close button pops the share back in.
                 window.on_window_should_close(cx, move |_, cx| {

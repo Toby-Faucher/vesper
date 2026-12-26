@@ -138,6 +138,17 @@ pub enum OnClose {
     Call,
 }
 
+impl OnClose {
+    /// Whether the close button takes the window to the tray; else it quits.
+    pub fn to_tray(self, in_call: bool) -> bool {
+        match self {
+            OnClose::Tray => true,
+            OnClose::Quit => false,
+            OnClose::Call => in_call,
+        }
+    }
+}
+
 /// The window's bounds in global screen pixels, the restored size when it is maximized.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SavedWindow {
@@ -504,5 +515,13 @@ mod tests {
         );
         Settings::default().save(&p).unwrap();
         assert!(!p.with_extension("json.tmp").exists());
+    }
+
+    #[test]
+    fn close_goes_to_the_tray_when_the_setting_says() {
+        let to = |c: OnClose| (c.to_tray(false), c.to_tray(true));
+        assert_eq!(to(OnClose::Tray), (true, true));
+        assert_eq!(to(OnClose::Quit), (false, false));
+        assert_eq!(to(OnClose::Call), (false, true));
     }
 }

@@ -58,14 +58,29 @@ impl Vesper {
         )
     }
 
-    /// Close: as the system's close does (`on_window_should_close` in `run`), a call keeps going with the window
-    /// minimised; else the window closes and the app quits.
+    /// Close: as the system's close does (`on_window_should_close` in `run`).
     fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.model.call.phase != crate::model::Phase::Idle {
-            self.minimised_by_close(cx);
-            window.minimize_window();
-        } else {
+        if !self.close_to_tray(window, cx) {
             window.remove_window();
+        }
+    }
+
+    /// Takes the window to the tray when Settings > App says the close button does that; false when it quits.
+    pub(super) fn close_to_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let in_call = self.model.call.phase != crate::model::Phase::Idle;
+        let stay = self.model.settings.on_close.to_tray(in_call);
+        if stay {
+            self.go_to_tray(super::tray::has_host(), window, cx);
+        }
+        stay
+    }
+
+    /// Off the screen, with the app still running. On Wayland the window is hidden while a tray shows our icon to
+    /// bring it back; anywhere else it is minimised (GPUI 0.2.2 cannot hide a window on Windows).
+    pub(super) fn go_to_tray(&mut self, host: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.minimised_by_close(cx);
+        if !(host && window.hide_window()) {
+            window.minimize_window();
         }
     }
 

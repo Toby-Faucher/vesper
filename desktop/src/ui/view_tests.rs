@@ -2039,6 +2039,21 @@ fn a_minimised_window_stops_watching(cx: &mut TestAppContext) {
     assert_off_due(&view, cx);
 }
 
+/// "Keep running in the tray" counts for the app's own close button too, with no call: it quit before.
+#[gpui::test]
+fn the_app_s_close_button_follows_the_setting(cx: &mut TestAppContext) {
+    let (view, cx, _rx) = open(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.model.settings.on_close = crate::settings::OnClose::Quit;
+            assert!(!v.close_to_tray(window, cx));
+            assert!(!v.minimised);
+            v.go_to_tray(true, window, cx);
+            assert!(v.minimised, "hidden: messages notify, shares stop");
+        });
+    });
+}
+
 /// A share tile's controls show while the pointer is on the tile or on the controls themselves, and go once it
 /// leaves both. They occlude the tile (a click on a button never points), so the tile alone counted as left the moment
 /// the pointer reached them, and they faded out under it.
