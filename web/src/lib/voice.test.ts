@@ -565,6 +565,27 @@ describe('in a call', () => {
     expect(voice.error).toBe('');
   });
 
+  it('a call that came up silent is left and joined again, once; a join of your own can do it again', async () => {
+    await joined();
+    const silent = () => joinRoom.mock.calls.at(-1)![1].onSilent as (() => void) | undefined;
+    const again = async (n: number) => {
+      h.capture!.resolve(fakeCapture());
+      await vi.waitFor(() => expect(voice.joined).toBe(true));
+      expect(joinRoom).toHaveBeenCalledTimes(n);
+      expect(joinRoom.mock.calls.at(-1)![1]).toMatchObject({ roomId: 1 });
+    };
+    silent()!();
+    expect(sig.leaves).toBe(1); // the server holds the old call as connected: it refuses a join before a leave
+    expect(voice.joined).toBe(false);
+    flushSync();
+    await again(2);
+    expect(silent()).toBeUndefined(); // the fresh call never asks for another, so a bad network cannot loop
+    v.leave();
+    void v.join(1);
+    await again(3);
+    expect(silent()).toBeTypeOf('function');
+  });
+
   it('a click on Join while still offline keeps the rejoin', async () => {
     await joined();
     lose();

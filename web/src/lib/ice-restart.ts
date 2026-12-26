@@ -17,14 +17,18 @@ const down = (pc: Pc) => pc.iceConnectionState === 'disconnected' || pc.iceConne
  * Watches `pc` and asks for an ICE restart (`ask`) when ICE goes disconnected or failed, or the network comes back (the
  * window's `online` event). Asks again every RESTART_RETRY_MS while the media is down, and calls `lost` once if it is
  * not back within RESTART_GIVE_UP_MS of the first ask. `kick()` asks now if the media is down (a new socket after a
- * resume). `stop()` removes every listener and timer.
+ * resume). `stop()` removes every listener and timer. `silent` is called once if ICE failed before it ever connected and
+ * a restart then connected it.
  */
 export function watchIce(
   pc: Pc,
   ask: () => void,
   lost: () => void,
   net: Net | undefined = globalThis.window,
+  silent?: () => void,
 ): { stop: () => void; kick: () => void } {
+  let connected = up(pc); // ICE has been connected at least once
+  let failedFirst = false; // it was down before that
   let asking = false; // an ask of this outage went out
   let retry: ReturnType<typeof setTimeout> | undefined;
   let giveUp: ReturnType<typeof setTimeout> | undefined;
@@ -50,8 +54,15 @@ export function watchIce(
     }
   };
   const onState = () => {
-    if (up(pc)) clear();
-    else if (down(pc) && !asking) restart();
+    if (up(pc)) {
+      const late = failedFirst && !connected;
+      connected = true;
+      clear();
+      if (late) silent?.();
+    } else if (down(pc)) {
+      failedFirst ||= !connected;
+      if (!asking) restart();
+    }
   };
   // A new network: the old candidates may still look connected for seconds, so do not wait for ICE to notice.
   const onNetwork = () => restart();
