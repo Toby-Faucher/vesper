@@ -447,3 +447,29 @@ describe('upload', () => {
     expect(FakeXhr.last).toBe(before); // nothing was sent
   });
 });
+
+// A vote comes as `message_updated` with the message's new stamp, so the stale-copy rule covers it.
+describe('a vote and what was on its way before it', () => {
+  const poll = (voters: string[]) => ({ question: 'q', options: [{ text: 'o', voters }] });
+  const voted = (updated_at: number, voters: string[], over: Partial<Message> = {}) =>
+    ({ type: 'message_updated' as const, message: msg(2, { poll: poll(voters), updated_at, ...over }) });
+  const before: ChatState = { rooms: { 1: { messages: [msg(1), msg(2, { poll: poll([]) })], moreBefore: false, moreAfter: false } }, typing: {} };
+  const voters = (s: ChatState) => s.rooms[1].messages[1].poll?.options[0].voters;
+
+  it('a page fetched before the vote lands after it', () => {
+    const s = applyChatMsg(before, voted(10, ['a']));
+    const merged = mergeLatest(s.rooms[1], { messages: before.rooms[1].messages, more_before: false, more_after: false });
+    expect(merged.messages[1].poll?.options[0].voters).toEqual(['a']);
+  });
+
+  it('two votes in the wrong order', () => {
+    const s = applyChatMsg(applyChatMsg(before, voted(11, ['a', 'b'])), voted(10, ['a']));
+    expect(voters(s)).toEqual(['a', 'b']);
+  });
+
+  it('a vote arriving after the delete', () => {
+    const gone = applyChatMsg(before, voted(12, [], { deleted: true, poll: undefined }));
+    const s = applyChatMsg(gone, voted(11, ['a']));
+    expect(s.rooms[1].messages[1]).toMatchObject({ deleted: true, poll: undefined });
+  });
+});

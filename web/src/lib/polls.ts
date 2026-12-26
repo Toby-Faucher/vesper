@@ -1,4 +1,4 @@
-// Polls (feature polls): making one and voting. In the chat chunk; `poll_updated` itself is applied in chat.svelte.ts.
+// Polls (feature polls): making one and voting. In the chat chunk; others' votes arrive as `message_updated`.
 import { api } from './api';
 import { applyChatMsg, chat } from './chat.svelte';
 import type { Message } from './gen/Message';

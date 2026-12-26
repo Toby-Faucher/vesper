@@ -1,7 +1,7 @@
 <script lang="ts">
   // A poll in the timeline (feature polls): the question, one row per option with a bar of its share, and the count.
   // Your vote is marked with the accent line and a check (the selection marker). Click an option to vote or change your
-  // vote; click yours again to take it back. Bars move live as `poll_updated` arrives. Names and text are untrusted:
+  // vote; click yours again to take it back. Bars move live as votes arrive. Names and text are untrusted:
   // text nodes only.
   import type { Poll } from '../lib/gen/Poll';
   import * as I from '../lib/ui/icons';

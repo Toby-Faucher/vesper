@@ -274,8 +274,8 @@ pub fn merge_older(log: &mut RoomLog, page: &MessagePage) {
 
 impl Chat {
     pub fn apply(&mut self, m: &ServerMsg) {
-        // A vote (feature `polls`): the held copy gets the new poll. Its `updated_at` stays, so a later copy from the
-        // server still wins.
+        // A vote from a server up to 3.0.1 (feature `polls`), with no stamp: the held copy gets the new poll. Its `updated_at`
+        // stays. A newer server sends `message_updated`.
         if let ServerMsg::PollUpdated {
             room_id,
             message_id,
