@@ -1304,8 +1304,6 @@ fn what_moves_around_the_messages_does_not_draw_them_again(cx: &mut TestAppConte
     signed_in(&view, cx);
     let server = |m: serde_json::Value| Event::Server(Box::new(serde_json::from_value(m).unwrap()));
     let draws = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| (v.draws, v.tl.list_draws));
-    // The motion of the first page is over.
-    std::thread::sleep(std::time::Duration::from_millis(1600));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let texts = cx.read(super::select::Selection::drawn).len();
