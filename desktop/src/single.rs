@@ -20,7 +20,7 @@ pub enum Claim {
 /// Debug builds use their own socket, so a build under work never hands over to the installed app. The parity
 /// harness runs many at once, so its runs (`VESPER_DEV_SERVER` set) skip the check.
 fn name() -> Option<&'static str> {
-    if cfg!(debug_assertions) {
+    if cfg!(any(debug_assertions, feature = "dev-hooks")) {
         if std::env::var_os("VESPER_DEV_SERVER").is_some() {
             return None;
         }

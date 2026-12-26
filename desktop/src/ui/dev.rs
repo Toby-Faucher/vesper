@@ -1,4 +1,4 @@
-//! Debug builds only (the module is `cfg(debug_assertions)`, so a release build has none of it): puts the app in a
+//! Debug builds and `--features dev-hooks` only (a shipped release build has none of it): puts the app in a
 //! state for the parity harness (`web/e2e/parity.mjs`) without typing.
 //!
 //! - `VESPER_DEV_SERVER`, `VESPER_DEV_USER`, `VESPER_DEV_PASSWORD`: sign in with these once the sign in screen shows.
@@ -38,11 +38,13 @@
 //!   once ready; `VESPER_DEV_VOLUME` sets their volume first.
 //! - `VESPER_DEV_SHARE`: with VOICE, `<width>x<height>`: once in, shares moving colour bars of that size in place of
 //!   the screen (`voice::share::Pattern`), through the real encode and send path, at 60 fps and 8 Mbps. Ready once
-//!   the share is announced; the encoder runs when someone watches.
+//!   the share is announced; the encoder runs when someone watches. `screen` in place of the size shares the real
+//!   screen, and `@sharp` or `@smooth` after either one takes that preset (`screen@smooth`), for the cost harness.
 //! - `VESPER_DEV_RING`: a username: a DM call from them rings once ready (not from the server: for motion frames).
 //!
 //! - `VESPER_DEV_FRAMES`: once a second on stderr, `VESPER_DEV_FRAMES` with the draws, the share pictures that came,
-//!   and how late a 10 ms timer on the UI thread ran at most (a stall: the UI thread was busy that long).
+//!   and how late a 10 ms timer on the UI thread ran at most (a stall: the UI thread was busy that long). While I
+//!   share, `VESPER_DEV_SENT` too: the size, frame rate and bitrate sent (the encoder's figures, every 2 s).
 //!
 //! Prints `VESPER_DEV_READY` on stderr once the state is reached; the harness takes its picture after that. Then
 //! `VESPER_DEV_OFFLINE` once the socket drops (the harness stops the server for the offline scenes), and
@@ -95,8 +97,8 @@ pub struct Dev {
     /// The newest message id when the send went: ARRIVED is printed once a newer one is in.
     sent_after: Option<i64>,
     voice: Option<String>,
-    /// The test pattern's size, and whether the share was started.
-    share: Option<(u32, u32)>,
+    /// What to share, and whether the share was started.
+    share: Option<Share>,
     shared: bool,
     links: bool,
     rtt: Option<f32>,
@@ -169,11 +171,41 @@ impl AudioDevices for FakeAudio {
     }
 }
 
-/// `VESPER_DEV_SHARE`'s `<width>x<height>`.
-fn share_size() -> Option<(u32, u32)> {
-    let v = std::env::var("VESPER_DEV_SHARE").ok()?;
-    let (w, h) = v.split_once('x')?;
-    Some((w.parse().ok()?, h.parse().ok()?))
+/// `VESPER_DEV_SHARE`: `<width>x<height>` for the test pattern of that size, or `screen` (none) for the real screen,
+/// then the preset (sharp or not), if one was named.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Share {
+    pattern: Option<(u32, u32)>,
+    sharp: Option<bool>,
+}
+
+impl Share {
+    fn from_env() -> Option<Share> {
+        Share::parse(&std::env::var("VESPER_DEV_SHARE").ok()?)
+    }
+
+    fn parse(v: &str) -> Option<Share> {
+        let (what, preset) = v.split_once('@').map_or((v, None), |(a, b)| (a, Some(b)));
+        let pattern = if what == "screen" {
+            None
+        } else {
+            let (w, h) = what.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        };
+        let sharp = preset.map(|p| p == "sharp");
+        Some(Share { pattern, sharp })
+    }
+
+    /// The frame rate, bitrate, preference and size to share with.
+    fn how(self) -> (u8, u32, (bool, share::Size)) {
+        match self.sharp {
+            Some(sharp) => {
+                let (fps, size) = share::preset(sharp);
+                (fps, share::PRESET_KBPS, (sharp, size))
+            }
+            None => (60, 8_000, (true, share::Size::P1440)),
+        }
+    }
 }
 
 /// The fake devices when a scene joins voice, else none (the real ones).
@@ -183,7 +215,7 @@ pub fn audio() -> Option<Arc<dyn AudioDevices>> {
         .filter(|v| !v.is_empty())?;
     Some(Arc::new(FakeAudio {
         lose: std::env::var_os("VESPER_DEV_MIC_LOST").is_some(),
-        share: share_size(),
+        share: Share::from_env().and_then(|s| s.pattern),
         opened: AtomicBool::new(false),
     }))
 }
@@ -232,7 +264,7 @@ impl Dev {
             tray: var("VESPER_DEV_TRAY"),
             disk: var("VESPER_DEV_DISK"),
             voice: var("VESPER_DEV_VOICE"),
-            share: share_size(),
+            share: Share::from_env(),
             shared: false,
             links: var("VESPER_DEV_LINKS").is_some(),
             rtt: var("VESPER_DEV_RTT").and_then(|v| v.parse().ok()),
@@ -303,7 +335,10 @@ impl Vesper {
                 let t = Instant::now();
                 cx.background_executor().timer(tick).await;
                 // Back on the UI thread: anything past the tick was the thread being busy.
-                let Ok(counts) = this.update(cx, |v, _| (v.draws, v.model.call.pictures)) else {
+                let Ok((counts, sent)) = this.update(cx, |v, _| {
+                    let c = &v.model.call;
+                    ((v.draws, c.pictures), c.mine.and_then(|m| m.figures))
+                }) else {
                     return;
                 };
                 let late = t.elapsed().saturating_sub(tick);
@@ -316,6 +351,9 @@ impl Vesper {
                         worst.as_millis(),
                         sum.as_secs_f64() * 1000. / f64::from(n.max(1)),
                     );
+                    if let Some((w, h, fps, kbps)) = sent {
+                        eprintln!("VESPER_DEV_SENT {w}x{h} {fps:.1} fps {kbps:.0} kbps");
+                    }
                     (since, worst, sum, n, last) =
                         (Instant::now(), Duration::ZERO, Duration::ZERO, 0, counts);
                 }
@@ -575,13 +613,14 @@ impl Vesper {
                 self.dev_finish("room", window, cx);
             }
             Step::Voice
-                if self.dev.share.is_some()
-                    && !self.dev.shared
+                if !self.dev.shared
                     && self.model.call.phase == Phase::Joined
-                    && self.model.call.connected =>
+                    && self.model.call.connected
+                    && let Some(s) = self.dev.share =>
             {
                 self.dev.shared = true;
-                self.act(|m| m.share(60, 8_000, (true, share::Size::P1440), None), cx);
+                let (fps, kbps, how) = s.how();
+                self.act(|m| m.share(fps, kbps, how, None), cx);
             }
             Step::Voice
                 if self.model.call.phase == Phase::Joined
