@@ -178,7 +178,8 @@ Last updated 2026-11-26. Nothing here was run in a headed browser or a real depl
   that passes none leaves a visible window where it is, at most marked as wanting attention. A hidden window opens as a
   new one either way. In a call the icon has a red slash while you are muted or deafened, and its menu says Mute or Unmute.
   Verified in a headless mango 0.12.8 with waybar: close, the icon's click over D-Bus, a second launch, and a close with
-  no tray. Not verified: a real mouse on a real tray, a token from a tray, GNOME and KDE.
+  no tray; and, in a call with a second app, 30 s hidden with audio going both ways, my share going on and the watched
+  one stopping and coming back. The microphone and the shared screen were fakes. Not verified: a real mouse on a real tray, a token from a tray, GNOME and KDE.
 - The app draws its own minimise, maximise and close at the top right on Windows and Linux (macOS keeps its title bar).
   On Linux it asks for client-side decorations; a tiled window goes full screen instead of maximising, and sway and
   Hyprland ignore minimise. The edges of a floating window on Linux do not resize it (the compositor's own keys do).
