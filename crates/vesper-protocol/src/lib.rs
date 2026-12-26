@@ -349,7 +349,7 @@ pub enum ServerMsg {
     SoundsChanged {
         sounds: Vec<Sound>,
     },
-    /// Someone voted, changed or took back a vote on a poll: the whole poll now. Only a 3.0.x server sends it; a newer one
+    /// Someone voted, changed or took back a vote on a poll: the whole poll now. Only a server up to 3.0.1 sends it; a newer one
     /// sends `message_updated`, which carries the message's `updated_at`. Clients read both.
     PollUpdated {
         #[ts(type = "number")]
