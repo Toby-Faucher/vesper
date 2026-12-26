@@ -84,6 +84,13 @@ try {
 
   await alice.page.getByRole('button', { name: 'Share screen' }).click();
   await alice.page.getByRole('dialog', { name: 'Share your screen' }).waitFor();
+  // Smooth starts at 30 fps, and 60 is there to pick. Picking Sharp again puts its own frame rate back.
+  const [what, fps] = ['What are you sharing?', 'Frame rate'].map((l) => alice.page.getByRole('dialog').getByLabel(l));
+  await what.selectOption('smooth');
+  assert.equal(await fps.locator('option:checked').innerText(), '30 fps', 'Smooth does not start at 30 fps');
+  await fps.selectOption('60');
+  await what.selectOption('sharp');
+  assert.equal(await fps.inputValue(), '15', 'Sharp does not start at 15 fps');
   await alice.page.getByRole('button', { name: 'Start sharing' }).click();
 
   // Bob gets video, and bytes keep arriving.

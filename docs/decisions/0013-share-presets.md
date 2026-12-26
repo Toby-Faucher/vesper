@@ -1,6 +1,6 @@
 # 0013. Sharp and Smooth are presets of frame rate, size and bitrate, the same on web and desktop
 
-Status: accepted, 2026-11-28; Smooth's bitrate lowered to 4 Mbps on 2026-11-29 (below). Changes goal 2 of the [screen share spec](../superpowers/specs/2026-11-09-screen-share-design.md)
+Status: accepted, 2026-11-28; Smooth's bitrate lowered to 4 Mbps on 2026-11-29, and its frame rate on the web to 30 fps on 2026-12-25 (both below). Changes goal 2 of the [screen share spec](../superpowers/specs/2026-11-09-screen-share-design.md)
 (a share at the screen's own size) and the quality options of [ADR 0011](0011-desktop-screen-share-send.md).
 
 Context: "Keep text sharp" and "Keep motion smooth" only set the browser's content hint and degradation preference. The web sent
@@ -17,7 +17,7 @@ Decision:
 
 | | Sharp: text, code, slides | Smooth: video, games |
 |---|---|---|
-| Frame rate | 15 fps | 60 fps |
+| Frame rate | 15 fps | 60 fps; on the web 30 fps since 2026-12-25 |
 | Size | up to 1440p (2560x1440 worth of pixels, any shape) | up to 1080p (1920x1080 worth of pixels) |
 | Bitrate | 4 Mbps | 4 Mbps (8 Mbps, and 5 Mbps at 30 fps or less, until 2026-11-29) |
 | Web content hint, degradation | `detail`, `maintain-resolution` | `motion`, `maintain-framerate` |
@@ -64,3 +64,25 @@ Picture quality on a free link is lower: the encoder's QP rose from 38 to 59 at 
 test's hard synthetic picture. The runs and the table are in [latency.md](../testing/latency.md#a-web-sender-on-a-squeezed-upload).
 The desktop app follows its upload's estimate itself (ADR 0016), but takes the same number so the presets stay the same.
 The person can still raise the bitrate in the share dialog.
+
+## 2026-12-25: Smooth starts at 30 fps on the web
+
+Smooth now starts at 30 fps in the web app. Toby chose it from the table below: a share heats up the sharer's laptop, and 30 fps
+costs it less. 60 fps stays in the share dialog.
+
+Firefox sharing 1920x1200 at 4 Mbps with one viewer (`web/e2e/share-cost.mjs`, on bawn, i7-12700). Billions of CPU cycles a second
+for all of the sharer's browser, call included. Two runs each for 60 and 30 fps, one for Sharp:
+
+| Content | Smooth at 60 fps | Smooth at 30 fps | Sharp (15 fps) |
+|---|---|---|---|
+| Scrolling | 9.9; the viewer got 32 fps | 8.1 (18 % less); 30 fps | 5.1 |
+| Video | 10.3; 60 fps, QP 79 | 6.4 (38 % less); 30 fps, QP 64 | 4.2 |
+| Still screen | 8.4 | 4.8 (43 % less) | 3.0 |
+
+- What it costs: video and games move at 30 fps. The viewer did get 60 in the video test, so the difference can be seen. Each frame
+  is sharper, because it gets twice the bits.
+- A saved 60 fps is kept. The browser saves the frame rate with every share, picked by hand or not, so everyone who shared with
+  Smooth before keeps 60 until they pick 30, or pick Sharp and then Smooth again.
+- The desktop app's Smooth still starts at 60 fps.
+
+Not verified: Zen, a laptop, and a viewer with a real screen (it was headless Chromium).
