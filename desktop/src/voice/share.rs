@@ -219,6 +219,9 @@ struct Shared {
     keyframe: AtomicBool,
     stop: AtomicBool,
     slot: Slot,
+    /// Pictures compared with the one before, for the tests.
+    #[cfg(test)]
+    compared: AtomicU32,
 }
 
 /// The engine's end of a running share. Dropping it ends both threads.
@@ -235,6 +238,8 @@ impl Sending {
             keyframe: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             slot: Slot::default(),
+            #[cfg(test)]
+            compared: AtomicU32::new(0),
         });
         let (tx, out) = channel();
         let (s, t) = (shared.clone(), tx.clone());
@@ -325,12 +330,20 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
     let (mut since, mut frames, mut bytes) = (start, 0u32, 0usize);
     let mut wait = start;
     while !shared.stop.load(Ordering::Relaxed) {
-        if let Some(s) = shared.slot.take(wait) {
-            // X11 capture sends a picture every frame, changed or not.
-            changed |= !held.as_ref().is_some_and(|h| h.same_picture(&s));
+        let shot = shared.slot.take(wait);
+        // One read for the comparison and the encoder: a picture not compared is always followed by a new encoder.
+        let setup = *shared.setup.lock().unwrap();
+        if let Some(s) = shot {
+            // X11 capture sends a picture every frame, changed or not. Unwatched, it is not compared: watched
+            // again, the first frame is a keyframe, whatever `changed` says.
+            changed |= setup.active
+                && !held.as_ref().is_some_and(|h| {
+                    #[cfg(test)]
+                    shared.compared.fetch_add(1, Ordering::Relaxed);
+                    h.same_picture(&s)
+                });
             (held, converted) = (Some(s), None);
         }
-        let setup = *shared.setup.lock().unwrap();
         let now = Instant::now();
         if !setup.active {
             // Off until watched; the next start begins with a keyframe.
@@ -1091,6 +1104,8 @@ mod tests {
         assert_eq!(s.out.recv_timeout(Duration::from_secs(5)), Ok(Out::Open));
         std::thread::sleep(Duration::from_millis(200));
         assert!(s.out.try_recv().is_err(), "nothing while nobody watches");
+        let compared = s.shared.compared.load(Ordering::Relaxed);
+        assert_eq!(compared, 0, "no picture compared while nobody watches");
 
         setup.active = true;
         s.set(setup);
@@ -1256,6 +1271,34 @@ mod tests {
             some.contains(&n),
             "a keyframe asked for while still starts them again: {n} frames"
         );
+
+        // Unwatched, the screen changes: the pictures are kept, not compared.
+        s.set(ShareSetup {
+            active: false,
+            ..setup
+        });
+        assert_eq!(frames(), 0, "nothing while nobody watches");
+        let compared = || s.shared.compared.load(Ordering::Relaxed);
+        let before = compared();
+        shade.store(90, Ordering::Relaxed);
+        assert_eq!(frames(), 0);
+        assert_eq!(compared(), before, "compared while nobody watches");
+        // Watched again: a keyframe of the screen as it is now, then it is still.
+        s.set(setup);
+        let first = loop {
+            match s.out.recv_timeout(Duration::from_secs(5)).unwrap() {
+                Out::Frame { data, .. } => break data,
+                _ => continue,
+            }
+        };
+        assert_eq!(first[0] & 1, 0, "a keyframe");
+        let mut dec = vp8_decoder::Decoder::new();
+        let pic = dec.decode(&first).unwrap().unwrap();
+        let grey = super::super::video::bgra(&pic, pic.width, pic.height)[0];
+        assert!(grey.abs_diff(90) < 8, "the picture of now: {grey}");
+        let n = 1 + frames();
+        assert!(some.contains(&n), "watched again: {n} frames, then still");
+        assert!(compared() > before, "watched, pictures are compared again");
     }
 
     /// A second of a screen that changes `changes` times, in frames encoded: each takes `took` and `bytes`.
