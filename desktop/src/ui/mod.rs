@@ -608,6 +608,16 @@ impl Vesper {
                     this.composer_changed(window, cx);
                 }
             }),
+            // The system switched between light and dark. Later, not here: the platform is still busy telling us.
+            cx.observe_window_appearance(window, |_, window, cx| {
+                cx.spawn_in(window, async move |this, cx| {
+                    let _ = this.update_in(cx, |v, window, cx| {
+                        v.sync_look(window, cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
                 if active {

@@ -2108,6 +2108,24 @@ fn the_app_s_close_button_follows_the_setting(cx: &mut TestAppContext) {
     });
 }
 
+/// The "System" theme changes with the system at once, not at the next message; the others stay.
+#[gpui::test]
+fn the_system_theme_follows_the_system(cx: &mut TestAppContext) {
+    use gpui::WindowAppearance;
+
+    use super::theme::Scheme;
+    let (view, cx, _rx) = open(cx);
+    let look = |scheme: &str, to: WindowAppearance, cx: &mut VisualTestContext| {
+        view.update(cx, |v, _| v.model.settings.scheme = scheme.into());
+        cx.simulate_appearance(to);
+        cx.run_until_parked();
+        cx.update(|_, cx| super::theme::tokens(cx).scheme)
+    };
+    assert_eq!(look("system", WindowAppearance::Dark, cx), Scheme::Dark);
+    assert_eq!(look("system", WindowAppearance::Light, cx), Scheme::Light);
+    assert_eq!(look("dark", WindowAppearance::Light, cx), Scheme::Dark);
+}
+
 /// A share tile's controls show while the pointer is on the tile or on the controls themselves, and go once it
 /// leaves both. They occlude the tile (a click on a button never points), so the tile alone counted as left the moment
 /// the pointer reached them, and they faded out under it.

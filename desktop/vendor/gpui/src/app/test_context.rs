@@ -805,6 +805,11 @@ impl VisualTestContext {
         self.simulate_window_resize(self.window, size)
     }
 
+    /// vesper patch: simulate the system switching between light and dark.
+    pub fn simulate_appearance(&self, appearance: crate::WindowAppearance) {
+        self.test_window(self.window).simulate_appearance(appearance)
+    }
+
     /// debug_bounds returns the bounds of the element with the given selector.
     pub fn debug_bounds(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
         self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())
