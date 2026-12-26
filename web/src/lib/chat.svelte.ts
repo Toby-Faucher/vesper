@@ -78,7 +78,7 @@ export function applyChatMsg(s: ChatState, m: ServerMsg): ChatState {
       // Not loaded, or showing an older slice: the message is fetched when the newest page loads.
       if (!log || (m.type === 'message_new' && log.moreAfter)) return { ...s, typing };
       const messages = upsert(log.messages, msg, m.type === 'message_new');
-      return { typing, rooms: messages === log.messages ? s.rooms : { ...s.rooms, [msg.room_id]: { ...log, messages } } };
+      return { ...s, typing, rooms: messages === log.messages ? s.rooms : { ...s.rooms, [msg.room_id]: { ...log, messages } } };
     }
     case 'poll_updated': {
       // A vote: the held copy with the new poll. Its updated_at stays, so a later copy from the server still wins.

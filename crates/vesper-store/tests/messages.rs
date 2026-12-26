@@ -387,11 +387,11 @@ async fn unread_counts_and_mentions() {
         (u[0].unread, u[0].mentions, u[0].last_read_id),
         (3, 1, posted[1])
     );
-    s.mark_read(&b, room, posted[0]).await.unwrap();
+    let marker = s.mark_read(&b, room, posted[0]).await.unwrap();
+    assert_eq!(marker, posted[1], "never backwards, and it says so");
     assert_eq!(
         s.unread(&b, &[room]).await.unwrap()[0].last_read_id,
-        posted[1],
-        "never backwards"
+        posted[1]
     );
     // A deleted message no longer counts, nor does its mention.
     s.delete_message(posted[3], 9, &a).await.unwrap();
@@ -403,6 +403,13 @@ async fn unread_counts_and_mentions() {
     let u = s.unread(&b, &[other, room]).await.unwrap();
     assert_eq!((u[0].room_id, u[1].room_id), (other, room));
     assert_matches!(s.mark_read(&b, 9999, 1).await, Err(StoreError::NotFound));
+    assert_matches!(
+        s.mark_read("nobody", room, 1).await,
+        Err(StoreError::NotFound)
+    );
+    // A deleted message still has its room.
+    assert_eq!(s.message_room(posted[3]).await.unwrap(), room);
+    assert_matches!(s.message_room(9999).await, Err(StoreError::NotFound));
 }
 
 #[tokio::test]

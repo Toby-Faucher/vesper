@@ -101,6 +101,21 @@ describe('applyChatMsg', () => {
     vi.advanceTimersByTime(4900);
     expect(typers(s, 1)).toEqual(['b']);
   });
+
+  it('a message or an edit keeps who is mid-typing, so their next event is not a first one', () => {
+    vi.useFakeTimers();
+    for (const m of [
+      { type: 'message_new' as const, message: msg(2) },
+      { type: 'message_updated' as const, message: msg(1, { body: 'new', updated_at: 10 }) },
+    ]) {
+      const typing = { type: 'typing' as const, room_id: 1, user_id: 'b' };
+      let s = applyChatMsg(loaded([1]), typing);
+      vi.advanceTimersByTime(250);
+      s = applyChatMsg(applyChatMsg(s, m), typing);
+      vi.advanceTimersByTime(1500);
+      expect(typers(s, 1)).toEqual([]); // the quiet line, not the 5 s one of a first event
+    }
+  });
 });
 
 describe('mergeLatest (refetch after a reconnect)', () => {

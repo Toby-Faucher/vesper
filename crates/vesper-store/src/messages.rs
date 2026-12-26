@@ -96,7 +96,7 @@ fn json_strs(s: &[String]) -> String {
     serde_json::to_string(s).expect("strings serialise")
 }
 
-/// Fills reactions, mentions and attachments with one query each.
+/// Fills reactions, mentions, attachments, poll options and votes with one query each.
 pub(crate) async fn load(c: &mut SqliteConnection, rows: Vec<MsgRow>) -> Result<Vec<Message>> {
     if rows.is_empty() {
         return Ok(Vec::new());
@@ -579,6 +579,16 @@ impl Store {
         by_id(&mut c, id).await
     }
 
+    /// The room of message `id` (a deleted one too), or `NotFound`. For callers that need
+    /// nothing else of it.
+    pub async fn message_room(&self, id: i64) -> Result<i64> {
+        sqlx::query_scalar("SELECT room_id FROM messages WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(StoreError::NotFound)
+    }
+
     /// One page, oldest first, `limit` clamped to 1..=100. `Around(id)` gives `limit / 2` on each
     /// side plus the target, and `NotFound` when the target is not in the room. Deleted messages
     /// stay in as tombstones.
@@ -638,20 +648,24 @@ impl Store {
         load(&mut c, rows).await
     }
 
-    /// Moves the read marker forward; an older id is ignored. Unknown user or room is `NotFound`.
-    pub async fn mark_read(&self, user_id: &str, room_id: i64, last_read_id: i64) -> Result<()> {
-        sqlx::query(
+    /// Moves the read marker forward; an older id is ignored. Returns where the marker now is.
+    /// Unknown user or room is `NotFound`.
+    pub async fn mark_read(&self, user_id: &str, room_id: i64, last_read_id: i64) -> Result<i64> {
+        // `fetch_all` runs the statement to its end: it commits outside a transaction, and
+        // `fetch_one` would reset it after the row and drop an error from that commit.
+        let marker: Vec<i64> = sqlx::query_scalar(
             "INSERT INTO reads (account_id, room_id, last_read_id) VALUES (?1, ?2, ?3)
              ON CONFLICT (account_id, room_id)
-             DO UPDATE SET last_read_id = max(last_read_id, excluded.last_read_id)",
+             DO UPDATE SET last_read_id = max(last_read_id, excluded.last_read_id)
+             RETURNING last_read_id",
         )
         .bind(user_id)
         .bind(room_id)
         .bind(last_read_id)
-        .execute(&self.pool)
+        .fetch_all(&self.pool)
         .await
         .map_err(|e| constraint(e, Conflict::ReadMarker))?;
-        Ok(())
+        marker.first().copied().ok_or(StoreError::NotFound)
     }
 
     /// Per room, in the order given: live messages from others past the read marker, and how many

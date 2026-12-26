@@ -584,6 +584,21 @@ async fn mentions_count_in_unread() {
     }
     sent(&server, general, "later", &alice).await;
     assert_eq!(Sock::open(&server, &bob).await.unread(general).unread, 1);
+    // A deleted message is still a marker.
+    let gone = sent(&server, general, "gone", &alice).await;
+    assert_eq!(
+        delete(&server, gone.id, &alice).await,
+        StatusCode::NO_CONTENT
+    );
+    let (status, _, v) = put(&server, &read, json!({ "last_read_id": gone.id }), &bob).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{v}");
+    b2.until("read a deleted one", |x| {
+        *x == ServerMsg::Read {
+            room_id: general,
+            last_read_id: gone.id,
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -721,6 +736,16 @@ async fn reaction_validation() {
         let (status, _, v) = put(&server, &path, json!({ "emoji": bad, "on": true }), &alice).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}: {v}");
     }
+    // A missing message is 404 before anything is said about the emoji.
+    let missing = "/api/messages/999999/reaction";
+    let (status, _, v) = put(
+        &server,
+        missing,
+        json!({ "emoji": "ab", "on": true }),
+        &alice,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{v}");
     let (status, _, v) = put(&server, &path, json!({ "emoji": "👍", "on": true }), &alice).await;
     assert_eq!(status, StatusCode::OK, "{v}");
     let (_, _, v) = put(
