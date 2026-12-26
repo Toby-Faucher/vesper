@@ -129,6 +129,16 @@ async fn visible_message(
     Ok((msg, room))
 }
 
+/// [`visible_message`] for a change that needs nothing of the message: only its room.
+async fn visible_message_room(
+    st: &AppState,
+    user: &UserInfo,
+    id: i64,
+) -> Result<RoomInfo, ApiError> {
+    let room = st.store.message_room(id).await?;
+    Ok(visible_room(st, user, room).await?)
+}
+
 /// `@everyone` mentions every member who can see the room; `@here` only those with a socket open.
 /// Neither can be a username (signup refuses them).
 pub const EVERYONE: &str = "everyone";
@@ -339,7 +349,7 @@ async fn react(
 ) -> Result<Json<Message>, ApiError> {
     let id = path(id)?;
     let req = body(req)?;
-    let (_, room) = visible_message(&st, &a.user, id).await?;
+    let room = visible_message_room(&st, &a.user, id).await?;
     if !valid_reaction(&req.emoji) {
         return Err(bad(
             "reaction: 1 to 32 bytes, no letters, digits or spaces, or a custom emoji's :name:",
@@ -371,7 +381,7 @@ async fn vote(
 ) -> Result<Json<Message>, ApiError> {
     let id = path(id)?;
     let req = body(req)?;
-    let (_, room) = visible_message(&st, &a.user, id).await?;
+    let room = visible_message_room(&st, &a.user, id).await?;
     limit(&st, Kind::Change, &a.user.user_id)?;
     let msg = st
         .store
@@ -399,7 +409,7 @@ async fn pin(
 ) -> Result<Json<Message>, ApiError> {
     let id = path(id)?;
     let req = body(req)?;
-    let (_, room) = visible_message(&st, &a.user, id).await?;
+    let room = visible_message_room(&st, &a.user, id).await?;
     if room.kind == RoomKind::Dm {
         return Err(ApiError::new(ApiErrorCode::Forbidden, "a DM has no pins"));
     }
@@ -423,8 +433,8 @@ async fn read(
     let req = body(req)?;
     let room = visible_room(&st, &a.user, id).await?;
     let ok = req.last_read_id == 0
-        || match st.store.message(req.last_read_id).await {
-            Ok(m) => m.room_id == room.id,
+        || match st.store.message_room(req.last_read_id).await {
+            Ok(r) => r == room.id,
             Err(StoreError::NotFound) => false,
             // A database error is a logged 500, not the client's fault.
             Err(e) => return Err(e.into()),
@@ -433,18 +443,15 @@ async fn read(
         return Err(bad("last_read_id: not a message of this room"));
     }
     let me = &a.user.user_id;
-    st.store.mark_read(me, room.id, req.last_read_id).await?;
     // The marker never moves back, so tell the other tabs where it really is.
-    let now = st.store.unread(me, &[room.id]).await?;
-    if let Some(u) = now.first() {
-        st.hub.send_user(
-            me,
-            ServerMsg::Read {
-                room_id: room.id,
-                last_read_id: u.last_read_id,
-            },
-        );
-    }
+    let last_read_id = st.store.mark_read(me, room.id, req.last_read_id).await?;
+    st.hub.send_user(
+        me,
+        ServerMsg::Read {
+            room_id: room.id,
+            last_read_id,
+        },
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 

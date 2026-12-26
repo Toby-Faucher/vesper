@@ -9,7 +9,7 @@ mkdir -p "$DIR"
 TMP=$(mktemp "$DIR/.download.XXXXXX")
 trap 'rm -f "$TMP"' EXIT
 rm -f "$OUT"
-curl -fsSL -o "$TMP" "https://github.com/Rikorose/DeepFilterNet/raw/$REV/models/DeepFilterNet3_onnx.tar.gz"
+curl -fsSL --retry 5 --retry-all-errors -o "$TMP" "https://github.com/Rikorose/DeepFilterNet/raw/$REV/models/DeepFilterNet3_onnx.tar.gz"
 GOT=$(sha256sum "$TMP" | cut -d' ' -f1)
 echo "sha256 $GOT"
 if [ "$GOT" != "$SHA256" ]; then
