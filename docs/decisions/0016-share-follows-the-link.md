@@ -11,7 +11,8 @@ viewers saw a frozen picture.
 Decision (the desktop sender's bitrate):
 
 - **str0m's BWE is on** for the desktop's peer. It estimates the upload from the SFU's transport-wide feedback (TWCC), with
-  str0m's delay- and loss-based controllers (a port of libwebrtc's). The estimate is str0m's mean of the last 3 s (its default).
+  str0m's delay- and loss-based controllers (a port of libwebrtc's). The estimate was str0m's mean of the last 3 s (its
+  default) until 2026-12-25 (below).
 - **The encoder follows the estimate** (`Follow` in `desktop/src/voice/share.rs`): 95 % of the estimate less 80 kbps of voice,
   never above the share's own bitrate (the preset's or the share dialog's) and never under 300 kbps. Down as soon as the estimate
   drops by more than 5 %, up at most once a second. Without an estimate (no feedback) the share sends its own bitrate, as before.
@@ -96,3 +97,33 @@ Consequences:
   tests fell behind and its delays looked like a queue.
 - The relay (`vesper_sfu::testing::link::Relay`) is test support: a UDP relay between the clients and the SFU, advertised as the
   SFU's address, that can squeeze each direction.
+
+## 2026-12-25: the desktop sends as fast as the estimate allows, and hears of a slower link at once
+
+str0m's pacer gives one packet, then wants the time again at once. The engine's loop waited on its socket in between, for a
+millisecond at least and longer in practice, so a share got no faster than about 3.5 Mbps on any link. A long scroll takes 5 to
+11 Mbps (libvpx's coarsest quantizer still makes that), and the rest waited in str0m's queue. The queue also held the estimate
+down, which is the "stayed near 0.6 to 1.3 Mbps" above. The loop now handles the timeouts that are due before it reads the
+socket again (`poll` in `desktop/src/voice/engine.rs`).
+
+Two real desktop apps on one machine (bawn, release build, 17 s of a dense page scrolling, 1920x1200), the time from a frame's
+encoding to its arrival at the viewer:
+
+| | Smooth, before | Smooth, after | Sharp, before | Sharp, after |
+|---|---|---|---|---|
+| At the end of the scroll | 12.5 s | 11 ms | 6.4 s | 25 ms |
+| Median | 6.3 s | 16 ms | 3.7 s | 15 ms |
+
+The first 1 to 5 s are still up to 1.4 s late, while the estimate climbs.
+
+With that, a share is well over 1 Mbps when its link drops to that, and two more things showed:
+
+- **The estimate is not averaged any more** (`set_bwe_smoothing(false)`). With str0m's mean of 3 s the encoder heard of the
+  slower link that much later. `a_desktop_share_follows_a_squeezed_upload`, squeezed to 1 Mbps, 8 runs each: the first 8 s lost
+  0 to 1093 packets with the mean, 0 to 44 without; the next 6 s up to 579, then 0. On the free link before it both reached the
+  same bitrate.
+- **The call's socket asks for a receive buffer of 1 MiB.** The packets of a burst now come as fast as the link is, and a viewer's
+  default buffer (about 100 KB of packets on Linux, 64 KB on Windows) lost 110 and 264 of them in the two scrolls above; none
+  with the bigger one. Linux grants at most `net.core.rmem_max`, about 208 KiB unless raised.
+
+Not verified: a real network, Windows.

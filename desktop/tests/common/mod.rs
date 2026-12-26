@@ -3,7 +3,7 @@
 //! server turns `Secure` and the `__Host-` name on only for an https origin (`docs/env.md`).
 #![allow(dead_code)] // each test binary uses a different part
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -173,8 +173,9 @@ pub struct FakeAudio {
     pub tone: Arc<Mutex<Option<f32>>>,
     /// Everything played, 48 kHz mono.
     pub played: Arc<Mutex<Vec<f32>>>,
-    /// Share noise (320x180, a new picture each frame, which takes every bit it is given) in place of the bars.
-    pub noise: Arc<AtomicBool>,
+    /// Share noise this wide (16:9, a new picture each frame, which takes every bit it is given) in place of the bars.
+    /// 0: the bars.
+    pub noise: Arc<AtomicU32>,
 }
 
 /// A screen of noise: libvpx spends its whole bitrate on it, so what is sent is what the encoder was set to. The
@@ -259,10 +260,11 @@ impl AudioDevices for FakeAudio {
 
     /// A shared screen is the moving colour bars, 320x180, or `noise`.
     fn screen(&self, _: Option<vesper_desktop::voice::capture::Source>) -> OpenScreen {
-        if self.noise.load(Ordering::Relaxed) {
-            return Box::new(|fps| {
+        let width = self.noise.load(Ordering::Relaxed);
+        if width > 0 {
+            return Box::new(move |fps| {
                 Ok(Box::new(Noise {
-                    paced: Pattern::new(320, 180, fps),
+                    paced: Pattern::new(width, width * 9 / 16, fps),
                     seed: 0x9e37_79b9_7f4a_7c15,
                 }) as Box<dyn share::Screen>)
             });
