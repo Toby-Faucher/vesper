@@ -16,6 +16,28 @@ export function whatsNew(seen: string | null, current: string, notes: readonly N
 
 export const RELEASE_NOTES: readonly Note[] = [
   {
+    version: '3.1.0',
+    items: [
+      'A poll vote no longer flips back after a reconnect or on a slow connection.',
+      'Old messages load right after a reconnect, and "Load older" keeps your place.',
+      'Smooth screen share now starts at 30 fps in the browser. You can still pick 60.',
+      'Your screen share uses less of your computer while nobody watches.',
+      'Firefox: a call that connects on the second try now has sound and video.',
+      'The typing line shows for the right time after someone sends a message.',
+      'Desktop: a screen you share no longer freezes. Update the app you share from.',
+      'Desktop: screen sharing uses your upload better, so scrolling no longer lags.',
+      'Desktop: sharing, watching and chatting use less of your computer.',
+      'Desktop: small text in a shared screen is easier to read.',
+      'Desktop: switching a share from Sharp to Smooth now makes it smooth.',
+      'Desktop: the System theme changes as soon as your computer does.',
+      'Linux desktop: close to tray now hides the window, and the icon shows mute.',
+      'Linux desktop: a notification click can open Vesper, and read ones go away.',
+      'Linux desktop: set a key in your system to mute or deafen from any window.',
+      'Windows desktop: if Vesper cannot start, it now says why.',
+      'Windows desktop: Vesper no longer needs Microsoft\'s C++ runtime installed.',
+    ],
+  },
+  {
     version: '3.0.1',
     items: [
       'The call bar fits a narrow window without cutting its text.',
