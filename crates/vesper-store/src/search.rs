@@ -47,7 +47,8 @@ const MIN_PREFIX_CHARS: usize = 2;
 
 /// Newest first, so FTS5 walks its doclist from the top and stops after one page (bm25 order
 /// would score every match first: 57 to 80 ms at 100k messages). With no sort, the snippet is
-/// only built for the rows returned. `?7` is the id cursor.
+/// only built for the rows returned. `?7` is the id cursor, `i64::MAX` on the first page: FTS5 takes
+/// the bound only as a bare comparison, not behind `?7 IS NULL OR`.
 #[doc(hidden)]
 pub const HITS: &str = "SELECT m.id, snippet(messages_fts, 0, char(2), char(3), '...', 12)
     FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
@@ -58,7 +59,7 @@ pub const HITS: &str = "SELECT m.id, snippet(messages_fts, 0, char(2), char(3), 
       AND (?4 IS NULL OR m.author_id = ?4)
       AND (?5 IS NULL OR m.created_at >= ?5)
       AND (?6 IS NULL OR m.created_at <= ?6)
-      AND (?7 IS NULL OR messages_fts.rowid < ?7)
+      AND messages_fts.rowid < ?7
     ORDER BY messages_fts.rowid DESC
     LIMIT ?8";
 
@@ -91,7 +92,7 @@ impl Store {
             .bind(q.author_id.as_deref())
             .bind(q.from)
             .bind(q.to)
-            .bind(q.before)
+            .bind(q.before.unwrap_or(i64::MAX))
             .bind(limit + 1)
             .fetch_all(&mut *tx)
             .await?;
