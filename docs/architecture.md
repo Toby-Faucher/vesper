@@ -290,6 +290,9 @@ unit tests in `hub.rs` and `voice.rs`.
   browser, `ontrack` gives `MediaStream.id` equal to that `user_id`, and the client keys remote streams on it and the track kind (`join.ts`):
   audio goes to playback, a screen share's video to `shares.streams` (`share/state.svelte.ts`). The join offer always has a send-only video
   transceiver with no track. Starting a share is `replaceTrack`, so the sharer never renegotiates.
+- While nobody watches, the web sharer captures at half the preset's rate (`share/capture-rate.ts`, called from `voice.svelte.ts`):
+  Firefox otherwise captures and converts at the full rate for no one. The first watcher brings the full rate back. Lower than half made
+  a new watcher lose frames for seconds. Preset, size, bitrate and wire format stay as they are.
 - A second voice join by the same account (another tab) takes the call over. The first tab's socket stays open and gets
   `peer_left` for itself; it may join again, which takes the call back. Each join gets a fresh `session` number
   (`next_session`, `voice.rs`). `answer`, `set_voice_state` and `leave` carry the socket's session and are
