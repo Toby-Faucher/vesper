@@ -155,6 +155,9 @@ What libvpx is told changed with it:
 - A changed picture counts for 66 ms of the bitrate at most (or one tick, if that is longer), however long ago the last frame was,
   and a frame that sharpens a picture gets 150 ms of it. With the real time, one letter after a pause went out as a burst of 150
   to 370 KB.
+- libvpx is told that a frame that sharpens a picture lasts 25 ms, at every frame rate. With a tick of 30 fps in its place it kept
+  to coarse quantizers while someone typed, so the picture was encoded 25 times a second, not 12, and was no sharper (`BENCH=pace`
+  with `BENCH_FPS=30`, five typing speeds). Why it does that is not known.
 - Blocks that barely differ from the last frame are copied (`static-thresh` 1). It takes about 30 % off a mostly still frame.
 
 Measured on bawn (i7-12700) with `BENCH=pace` (`share_bench`, [dev.md](../dev.md)): 38 s of someone's screen, a screenshot of a

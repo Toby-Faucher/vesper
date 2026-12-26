@@ -128,7 +128,7 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
 - When a share's frames are encoded, against one every tick: `share_bench` with `BENCH=pace` before the
   command above (about 3 minutes). It plays 38 s of someone's screen (pages, typing, a flick, a long scroll, a 24 fps video) over three links and prints
   for each part how sharp the viewer's picture is, the frames, the bitrate and the encoder's time a second.
-  `BENCH_PICTURE=file.png` uses a screenshot in place of the made-up text.
+  `BENCH_PICTURE=file.png` uses a screenshot in place of the made-up text, and `BENCH_FPS=30` (or 15) another frame rate than 60.
 - Fuzz the share decoder (`desktop/vp8/fuzz`, its own workspace; needs a nightly toolchain, `cargo-fuzz` and clang). Build an
   instrumented libvpx once, from the same tarball as `scripts/build-libvpx.sh`: `CC=clang CXX=clang++
   LDFLAGS="-fsanitize=address,fuzzer-no-link" ./configure --prefix=<dir> --enable-static --disable-shared --enable-pic

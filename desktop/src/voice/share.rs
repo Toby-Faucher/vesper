@@ -429,9 +429,10 @@ const COARSE_QUANTIZER: i32 = 30;
 /// What such a frame may take, in time of the share's bitrate: there are few of them, and each waits until the link is
 /// nearly done with the last.
 const AGAIN_BUDGET: Duration = Duration::from_millis(150);
-/// The most time a frame counts for in libvpx's budget, however long ago the last one was, but never less than a tick of
-/// the frame rate: a changed picture, and the same one again. With the real time, a letter typed after a pause went out
-/// as one burst of 200 KB, and what a burst loses on its way costs the viewer pictures.
+/// The most time a frame counts for in libvpx's budget, however long ago the last one was: a changed picture (or a tick
+/// of the frame rate, if that is longer), and the same one again. With the real time, a letter typed after a pause went
+/// out as one burst of 200 KB, and what a burst loses on its way costs the viewer pictures. The same one again has one
+/// time at every frame rate: with a tick of 30 fps libvpx kept to its coarse quantizers while someone typed.
 const CHANGED_TIME: Duration = Duration::from_millis(66);
 const AGAIN_TIME: Duration = Duration::from_millis(25);
 /// str0m sends at the estimate times this over 10 (its `PACING_FACTOR`); what is more waits in its queue.
@@ -462,11 +463,10 @@ enum Why {
 impl Why {
     /// The most time such a frame counts for at `fps`.
     fn time(self, fps: u32) -> Duration {
-        let time = match self {
+        match self {
             Why::Again => AGAIN_TIME,
-            _ => CHANGED_TIME,
-        };
-        time.max(Duration::from_secs(1) / fps.max(1))
+            _ => CHANGED_TIME.max(Duration::from_secs(1) / fps.max(1)),
+        }
     }
 
     /// libvpx's bitrate for such a frame of a share at `kbps`.
@@ -1600,6 +1600,7 @@ mod tests {
     /// moment (dB, the mean over every tick), then frames, bitrate and the encoder's time a second.
     /// `BENCH_PICTURE=file.png`: a screenshot in place of the made-up text.
     fn pace_bench() {
+        let fps: u32 = std::env::var("BENCH_FPS").map_or(60, |f| f.parse().unwrap());
         let src = match std::env::var("BENCH_PICTURE") {
             Ok(p) => image::imageops::resize(
                 &image::open(p).unwrap().to_rgba8(),
@@ -1688,14 +1689,14 @@ mod tests {
                     };
                     let slack = Duration::from_millis(2);
                     let go = match paced {
-                        true => pace.due(why, 60).is_some_and(|d| d <= now + slack),
-                        false => same < 180,
+                        true => pace.due(why, fps).is_some_and(|d| d <= now + slack),
+                        false => same < 180 && tick % (60 / fps) == 0,
                     };
                     if go {
-                        if paced && enc.kbps != why.kbps(kbps, 60) {
-                            enc.set_kbps(why.kbps(kbps, 60)).unwrap();
+                        if paced && enc.kbps != why.kbps(kbps, fps) {
+                            enc.set_kbps(why.kbps(kbps, fps)).unwrap();
                         }
-                        let most = if paced { why.time(60) } else { ANY_TIME };
+                        let most = if paced { why.time(fps) } else { ANY_TIME };
                         let begun = Instant::now();
                         let (f, _) = enc
                             .encode(&i420, u64::from(tick) * 1500, most, tick == 0)
@@ -1704,7 +1705,7 @@ mod tests {
                         let quantizer = enc.quantizer();
                         pace.sent(
                             now,
-                            60,
+                            fps,
                             Done {
                                 why,
                                 bytes: f.len(),
