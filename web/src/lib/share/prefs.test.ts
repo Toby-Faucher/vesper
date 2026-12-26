@@ -44,6 +44,10 @@ describe('share settings', () => {
   });
   it('fills a bad field of a new setting from its preset', async () => {
     const p = await load(fakeStorage({ 'vesper.share': JSON.stringify({ v: 2, fps: 45, kbps: 99, prefer: 'smooth', size: '4k' }) }));
+    expect(p.loadShareSettings()).toEqual({ fps: 30, kbps: null, prefer: 'smooth', size: '1080' });
+  });
+  it('keeps a saved 60 fps for Smooth, which now starts at 30', async () => {
+    const p = await load(fakeStorage({ 'vesper.share': JSON.stringify({ v: 2, fps: 60, kbps: null, prefer: 'smooth', size: '1080' }) }));
     expect(p.loadShareSettings()).toEqual({ fps: 60, kbps: null, prefer: 'smooth', size: '1080' });
   });
   it('round-trips', async () => {
