@@ -68,7 +68,7 @@ It moves to `vesper.log.1` past 1 MB, so about 2 MB stay on disk. Capture, sound
 
 ## Status
 
-Last updated 2026-11-13. This is a personal project. The latest release is v1.7.1. [docs/versions.md](docs/versions.md) lists each release and what was verified in it.
+This is a personal project. The latest release is v3.1.0. [docs/versions.md](docs/versions.md) lists each release and what was verified in it.
 
 - Built and covered by tests: the SFU, the server, the web client, text chat, accounts and passkeys, screen share, the load test (12 speakers for 30 s, no loss on a local run) and a benchmark report for each minor release ([docs/benchmarks/](docs/benchmarks/README.md)), the deploy files. The end-to-end suite runs headless Chromium, with a canvas in place of a real screen.
 - **Deployed:** v1.0 on 2026-11-01. A test build of v1.7.1 has run on the live server since 2026-11-11.
