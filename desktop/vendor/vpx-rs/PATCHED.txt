@@ -7,12 +7,14 @@ vpx_codec_control_'s C varargs, where every other control passes the value. libv
 cpu-used and clamped them to 16 or -16, so the speed asked for was never used (share_bench gave the same output for
 every cpu-used). Now it passes the value.
 
-Two additions (src/enc.rs):
+Three additions (src/enc.rs):
 
 - Encoder::set_bitrate changes a running encoder's target bitrate through vpx_codec_enc_config_set, as libwebrtc's VP8
   SetRates does: no new encoder, no keyframe. The encoder keeps the config it was made with for it, without the two-pass
   stats pointers. 0.2.1 had no way to change the bitrate, so the share made a new encoder (and a keyframe) for each one.
 - TemporalLayer::new, since its fields are private and a temporal layer could not be configured.
+- Encoder::last_quantizer, the quantizer of the frame encoded last: the share stops encoding a still picture once it is
+  as sharp as it gets.
 
 Three fixes to the decoder side (src/dec.rs, src/image.rs), so desktop/vp8 can decode other people's shares with it
 (docs/decisions/0019-libvpx-decodes-shares.md):

@@ -52,7 +52,8 @@ Why:
   55.3 (at 4 KB); 4K at 1080p 50.9, 50.9; 4K at 720p 45.5, 45.8. So at a tight bitrate a 1080p screen sent at 1080p is
   1.6 dB softer, with fewer bytes; the others are equal or better.
 - cpu-used -8 and faster were no quicker on a scroll, sent about twice the bytes and lost 3 to 11 dB; -6 is also WebRTC's choice.
-  WebRTC's small rate buffer (0.5 s to 1 s) capped the keyframe at half the size and lost up to 8 dB here, so it is not used.
+  WebRTC's small rate buffer (0.5 s to 1 s) capped the keyframe at half the size and lost up to 8 dB here, so it is not used
+  (changed on 2026-12-25, below).
 
 Consequences:
 
@@ -100,6 +101,8 @@ sends fewer frames rather than falling behind (the encode loop takes the newest 
 
 ## 2026-11-29: a still screen is not encoded again once it is sharp
 
+The fixed count of frames here (`SETTLE`) is replaced by the section of 2026-12-25.
+
 X11 capture sends a picture every frame, changed or not, and each was converted and encoded. libvpx sharpens a still picture
 with each frame it encodes: `share_bench`'s page of text right after a scroll went from 26 dB to 50 dB of luma PSNR in about
 180 frames at 1080p60 (3 s), and from 31 to 50 dB in about 120 frames at 1440p15 (8 s). Encoding it at a lower frame rate does
@@ -122,3 +125,69 @@ Measured with the real send path and a fake damage-driven screen that scrolls a 
 | Sharp, 1440p15 | 25.3 to 29.3 dB | 51.5 to 53.0 dB | 177 to 178, about 12 s | 4.5 to 4.7 s |
 
 Not measured on a real Windows or Wayland share.
+
+## 2026-12-25: a frame is encoded when it shows something new or makes the picture sharper
+
+A share heats up the sharer's computer, and most of its frames showed nothing new. The encoder made one every tick of the
+frame rate for 3 s after any change, so someone typing cost 60 encodes a second, and a 24 fps video cost 60 too.
+
+`Pace` in `desktop/src/voice/share.rs` now decides when a frame is encoded:
+
+- A changed picture is encoded at once, at most at the share's frame rate, unless the link still needs more than 1 s for the
+  frames before. A long scroll takes more than the bitrate at any quantizer; its frames then come slower instead of ever later.
+- The same picture is encoded again to make it sharper: every 33 ms while it is coarse (quantizer 30 or more), else every
+  100 ms, and only when the link is nearly done with the frames before. It stops after 4 fine frames in a row (quantizer 6 or
+  less), or 60 frames.
+- When encoding a changed picture takes longer than a tick on average, the rate is halved, evenly, down to a quarter. The full
+  rate is tried again after 2 s, then after longer waits (32 s at most) while it keeps failing.
+
+What libvpx is told changed with it:
+
+- Its rate buffer is 2 s, not 5. With 5 s a long scroll ran seconds of bitrate ahead, and the page it stopped at stayed blurred
+  that much longer. The keyframe is smaller and the frames right after it fill in the rest.
+- The cost is on a link that suddenly shrinks to 1 Mbps (`a_desktop_share_follows_a_squeezed_upload`): the picture froze once, for
+  0.7 to 1.2 s, in 8 of 48 runs, and in none of 24 with a frame every tick. A 1 s rate buffer was worse (8 of 24). Likely cause:
+  single frames are bigger, so more is on its way when the link shrinks.
+- That freeze is one lost packet that is not sent again for up to 1 s. str0m stops all resends while they are over 15 % of what a
+  stream sent in the last second. At 50 or 90 % one of 48 runs froze that long at 1 Mbps (30 % changed nothing), but at 600 kbps
+  and 50 % the link dropped 4 times as many packets in the first 8 s (378, not 94, 32 runs each), and voice is on that link too.
+  So 15 % stays.
+- A changed picture counts for 66 ms of the bitrate at most (or one tick, if that is longer), however long ago the last frame was,
+  and a frame that sharpens a picture gets 150 ms of it. With the real time, one letter after a pause went out as a burst of 150
+  to 370 KB.
+- Blocks that barely differ from the last frame are copied (`static-thresh` 1). It takes about 30 % off a mostly still frame.
+
+Measured on bawn (i7-12700) with `BENCH=pace` (`share_bench`, [dev.md](../dev.md)): 38 s of someone's screen, a screenshot of a
+terminal at 1920x1200 sent Smooth. "Before" is a frame every tick, with the new libvpx settings. Luma PSNR of what the viewer sees
+at each moment against the screen, and the encoder's time a second:
+
+| Link | | Page changes | Typing | 24 fps video | After a scroll | Encoder, all of it |
+|---|---|---|---|---|---|---|
+| 5 Mbps | before | 30.0 dB, 312 ms | 41.8 dB, 344 ms | 17.6 dB, 525 ms | 30.3 dB, 331 ms | 386 ms |
+| | after | 30.7 dB, 77 ms | 44.0 dB, 119 ms | 17.8 dB, 260 ms | 34.6 dB, 137 ms | 180 ms |
+| 4 Mbps | before | 28.4 dB, 305 ms | 35.8 dB, 346 ms | 17.5 dB, 534 ms | 23.0 dB, 323 ms | 386 ms |
+| | after | 29.5 dB, 73 ms | 40.9 dB, 100 ms | 17.7 dB, 247 ms | 31.3 dB, 141 ms | 164 ms |
+| 1.25 Mbps, share at 1 Mbps | before | 24.1 dB, 340 ms | 25.7 dB, 297 ms | 17.4 dB, 462 ms | 19.0 dB, 216 ms | 347 ms |
+| | after | 22.7 dB, 73 ms | 30.2 dB, 111 ms | 17.7 dB, 175 ms | 23.5 dB, 102 ms | 112 ms |
+
+The latest a frame arrived, in that order of links: 1.5, 3.0 and 10.1 s before, 1.4, 1.8 and 1.7 s after.
+
+Small changes to the timing move a cell by 1 to 2 dB either way, so only typing and the page after a scroll differ in quality. A
+long scroll costs the same here, where every tick has a new picture.
+
+A real share between two desktop apps (headless sway, wlroots portal, 1920x1200, one run each, the app before this change against
+this), CPU of the sharer's app, compositor, portal and PipeWire together as a share of one core, call included:
+
+| | Smooth before | Smooth after | Sharp before | Sharp after |
+|---|---|---|---|---|
+| Typing | 62 % | 51 % | 46 % | 32 % |
+| 24 fps video | 90 % | 75 % | | |
+| Scrolling | 116 % | 87 % | 74 % | 70 % |
+| Still | 29 % | 28 % | | |
+
+The clock was about half as fast in the "Smooth after" typing run, so its saving is larger than it looks: the encoder's thread
+went from 45 % to 21 %. In the long Smooth scroll a frame reached the viewer 417 ms after it was encoded before and 9 ms after
+(median).
+
+That portal gave about 24 pictures a second, so "before" mostly encoded repeats. Not measured: Windows, X11, a laptop, and a
+portal that gives 60 pictures a second.

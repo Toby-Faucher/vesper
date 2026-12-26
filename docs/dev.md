@@ -125,6 +125,10 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   the command above. At 720p, 1080p and 1440p (the same picture, scrolling, at the
   preset's bitrate) it prints each decoder's CPU time per frame for the decode alone and with BGRA, and fails if the two decoders
   give different pictures.
+- When a share's frames are encoded, against one every tick: `share_bench` with `BENCH=pace` before the
+  command above (about 3 minutes). It plays 38 s of someone's screen (pages, typing, a flick, a long scroll, a 24 fps video) over three links and prints
+  for each part how sharp the viewer's picture is, the frames, the bitrate and the encoder's time a second.
+  `BENCH_PICTURE=file.png` uses a screenshot in place of the made-up text.
 - Fuzz the share decoder (`desktop/vp8/fuzz`, its own workspace; needs a nightly toolchain, `cargo-fuzz` and clang). Build an
   instrumented libvpx once, from the same tarball as `scripts/build-libvpx.sh`: `CC=clang CXX=clang++
   LDFLAGS="-fsanitize=address,fuzzer-no-link" ./configure --prefix=<dir> --enable-static --disable-shared --enable-pic

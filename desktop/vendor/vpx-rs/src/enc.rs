@@ -267,6 +267,20 @@ impl<T: YUVPixelType> Encoder<T> {
             Error::EncoderConfigInitFailed,
         )
     }
+    /// vesper patch: the quantizer of the frame encoded last, 0 (finest) to 63,
+    /// through `VP8E_GET_LAST_QUANTIZER_64`.
+    pub fn last_quantizer(&mut self) -> Result<i32> {
+        let mut q: std::os::raw::c_int = 0;
+        call_vpx!(
+            vpx_sys::vpx_codec_control_(
+                &mut self.ctx.0,
+                vpx_sys::vp8e_enc_control_id::VP8E_GET_LAST_QUANTIZER_64 as i32,
+                &mut q as *mut std::os::raw::c_int,
+            ),
+            Error::CodecControlFailed,
+        )?;
+        Ok(q)
+    }
     /// Provides fine-grained codec control after initialization.
     pub fn codec_control_set(
         &mut self,
