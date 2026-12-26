@@ -738,9 +738,15 @@ impl Model {
                 let log = merge_latest(self.chat.rooms.get(&room), &page);
                 self.chat.rooms.insert(room, log);
             }
-            Event::Older { room, page, .. } => {
+            Event::Older {
+                room, page, before, ..
+            } => {
                 self.loading_older = false;
-                if let Some(log) = self.chat.rooms.get_mut(&room) {
+                // Dropped when the slice no longer starts where this was asked from (a reload replaced it after a
+                // gap): put in front of another one, it leaves a hole.
+                if let Some(log) = self.chat.rooms.get_mut(&room)
+                    && log.messages.first().is_some_and(|m| m.id == before)
+                {
                     merge_older(log, &page);
                 }
             }
@@ -2459,6 +2465,7 @@ mod tests {
         m.apply(Event::Older {
             room: 1,
             page: page(&[8, 9], false),
+            before: 10,
             socket: 1,
         });
         assert_eq!(m.log().unwrap().messages.len(), 4);
@@ -2532,6 +2539,7 @@ mod tests {
         m.apply(Event::Older {
             room: 1,
             page: page(&[8, 9], true),
+            before: 10,
             socket: 1,
         });
         assert_eq!(shown_ids(&m), [100, 101]);
@@ -2583,6 +2591,71 @@ mod tests {
                 ..
             ]
         );
+    }
+
+    #[test]
+    fn an_older_page_asked_after_the_hello_is_dropped_when_the_reload_replaces_the_slice() {
+        let mut m = signed_in();
+        m.apply(Event::Server(Box::new(hello())));
+        m.apply(Event::Latest {
+            room: 1,
+            page: page(&[10, 11], true),
+            socket: 1,
+        });
+        reconnect(&mut m);
+        // Scrolled to the top (or "Load older") before the reload answers.
+        assert_matches!(
+            m.scrolled(true, false).as_slice(),
+            [.., Cmd::LoadOlder { before: 10, .. }]
+        );
+        m.apply(Event::Latest {
+            room: 1,
+            page: page(&[100, 101], true),
+            socket: 2,
+        });
+        m.apply(Event::Older {
+            room: 1,
+            page: page(&[8, 9], true),
+            before: 10,
+            socket: 2,
+        });
+        assert_eq!(shown_ids(&m), [100, 101]);
+        assert_matches!(
+            m.scrolled(true, false).as_slice(),
+            [.., Cmd::LoadOlder { before: 100, .. }],
+            "the dropped page does not stay in flight"
+        );
+    }
+
+    #[test]
+    fn a_search_hit_asked_for_before_the_reload_is_looked_for_in_the_new_slice() {
+        let mut m = signed_in();
+        m.apply(Event::Server(Box::new(hello())));
+        m.apply(Event::Latest {
+            room: 1,
+            page: page(&[10], true),
+            socket: 1,
+        });
+        m.seek(1, 5);
+        reconnect(&mut m);
+        // Any event before the reload looks again, from the old slice.
+        assert_matches!(
+            m.apply(Event::Activity(vec![])).as_slice(),
+            [Cmd::LoadOlder { before: 10, .. }, ..]
+        );
+        m.apply(Event::Latest {
+            room: 1,
+            page: page(&[100, 101], true),
+            socket: 2,
+        });
+        let cmds = m.apply(Event::Older {
+            room: 1,
+            page: page(&[8, 9], true),
+            before: 10,
+            socket: 2,
+        });
+        assert_eq!(shown_ids(&m), [100, 101]);
+        assert_matches!(cmds.as_slice(), [Cmd::LoadOlder { before: 100, .. }, ..]);
     }
 
     #[test]

@@ -1453,6 +1453,7 @@ fn new_messages_rise_a_jump_flashes_and_a_reaction_bumps(cx: &mut TestAppContext
         Event::Older {
             room: 1,
             page,
+            before: 10,
             socket: 1,
         },
     );
@@ -2610,6 +2611,7 @@ fn search_asks_after_a_pause_and_jumps(cx: &mut TestAppContext) {
             Event::Older {
                 room: 2,
                 page,
+                before: 20,
                 socket: 1,
             },
             window,

@@ -233,6 +233,7 @@ pub enum Event {
     Older {
         room: i64,
         page: MessagePage,
+        before: i64,
         socket: u32,
     },
     LoadFailed {
@@ -1560,7 +1561,15 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
             before,
             socket,
         } => match api.messages(room, PAGE, &format!("&before={before}")).await {
-            Ok(page) => (Ok(()), Event::Older { room, page, socket }),
+            Ok(page) => (
+                Ok(()),
+                Event::Older {
+                    room,
+                    page,
+                    before,
+                    socket,
+                },
+            ),
             Err(f) => (
                 Err(f),
                 Event::LoadFailed {
