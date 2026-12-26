@@ -219,6 +219,11 @@ impl PlatformWindow for TestWindow {
         unimplemented!()
     }
 
+    // vesper patch
+    fn hide(&self) -> bool {
+        true
+    }
+
     fn zoom(&self) {
         unimplemented!()
     }

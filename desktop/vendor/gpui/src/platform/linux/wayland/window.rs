@@ -114,6 +114,13 @@ pub struct WaylandWindowState {
     // vesper patch: the frame loop parks when a frame draws nothing (see PATCHED.txt).
     frame_armed: bool,
     drew: bool,
+    // vesper patch: hidden: the surface has no role (`hide`). `present_next`: the next frame draws even when nothing
+    // changed (the first one after `show`). `token_on_map`: activates the window once it is on the screen again.
+    hidden: bool,
+    present_next: bool,
+    token_on_map: Option<String>,
+    title: Option<String>,
+    min_size: Option<Size<Pixels>>,
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
@@ -186,6 +193,11 @@ impl WaylandWindowState {
             resize_throttle: false,
             frame_armed: false,
             drew: false,
+            hidden: false,
+            present_next: false,
+            token_on_map: None,
+            title: None,
+            min_size: options.window_min_size,
             client,
             appearance,
             handle,
@@ -277,6 +289,41 @@ impl WaylandWindow {
         self.0.state.borrow_mut()
     }
 
+    /// vesper patch: maps a hidden window again, with a new role on the same surface. The first configure draws it.
+    fn show(&self, token: Option<String>) {
+        let mut state = self.borrow_mut();
+        let state = &mut *state;
+        let (qh, id) = (&state.globals.qh, state.surface.id());
+        state.xdg_surface = state
+            .globals
+            .wm_base
+            .get_xdg_surface(&state.surface, qh, id.clone());
+        state.toplevel = state.xdg_surface.get_toplevel(qh, id.clone());
+        if let Some(title) = &state.title {
+            state.toplevel.set_title(title.clone());
+        }
+        if let Some(app_id) = &state.app_id {
+            state.toplevel.set_app_id(app_id.clone());
+        }
+        if let Some(size) = state.min_size {
+            state
+                .toplevel
+                .set_min_size(size.width.0 as i32, size.height.0 as i32);
+        }
+        if state.maximized {
+            state.toplevel.set_maximized();
+        }
+        state.decoration = state.globals.decoration_manager.as_ref().map(|manager| {
+            let decoration = manager.get_toplevel_decoration(&state.toplevel, qh, id);
+            decoration.set_mode(state.decorations.to_xdg());
+            decoration
+        });
+        state.hidden = false;
+        state.present_next = true;
+        state.token_on_map = token;
+        state.surface.commit();
+    }
+
     pub fn new(
         handle: AnyWindowHandle,
         globals: Globals,
@@ -360,6 +407,11 @@ impl WaylandWindowStatePtr {
 
     pub fn frame(&self) {
         let mut state = self.state.borrow_mut();
+        // vesper patch: a frame callback from before `hide` can still come; a surface with no role must not draw.
+        if state.hidden || !state.acknowledged_first_configure {
+            return;
+        }
+        let present = std::mem::take(&mut state.present_next);
         // vesper patch: ask for the next frame callback only while the last frame drew (an animation or a change).
         // A frame that draws nothing parks the loop; `wake_if_parked` restarts it.
         state.frame_armed = state.drew;
@@ -372,7 +424,10 @@ impl WaylandWindowStatePtr {
 
         let mut cb = self.callbacks.borrow_mut();
         if let Some(fun) = cb.request_frame.as_mut() {
-            fun(Default::default());
+            fun(RequestFrameOptions {
+                require_presentation: present,
+                force_render: present,
+            });
         }
     }
 
@@ -934,6 +989,11 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn activate(&self) {
+        // vesper patch: a hidden window is mapped again; the compositor treats it as a new one, so no token is needed.
+        if self.borrow().hidden {
+            self.show(None);
+            return;
+        }
         // Try to request an activation token. Even though the activation is likely going to be rejected,
         // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
         let state = self.borrow();
@@ -952,6 +1012,10 @@ impl PlatformWindow for WaylandWindow {
 
     // vesper patch: the launcher's token of a second launch; the compositor checks it, not us.
     fn activate_with_token(&self, token: String) {
+        if self.borrow().hidden {
+            self.show(Some(token));
+            return;
+        }
         let state = self.borrow();
         match &state.globals.activation {
             Some(activation) => activation.activate(token, &state.surface),
@@ -971,7 +1035,9 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn set_title(&mut self, title: &str) {
-        self.borrow().toplevel.set_title(title.to_string());
+        let mut state = self.borrow_mut();
+        state.title = Some(title.to_string());
+        state.toplevel.set_title(title.to_string());
     }
 
     fn set_app_id(&mut self, app_id: &str) {
@@ -988,6 +1054,30 @@ impl PlatformWindow for WaylandWindow {
 
     fn minimize(&self) {
         self.borrow().toplevel.set_minimized();
+    }
+
+    // vesper patch: gives up the surface's role and takes its picture away, so the compositor drops the window. The
+    // surface, its renderer and everything in the window stay; `show` gives it a new role.
+    fn hide(&self) -> bool {
+        let mut state = self.borrow_mut();
+        if state.hidden {
+            return true;
+        }
+        if let Some(decoration) = state.decoration.take() {
+            decoration.destroy();
+        }
+        state.toplevel.destroy();
+        state.xdg_surface.destroy();
+        state.surface.attach(None, 0, 0);
+        state.surface.commit();
+        state.hidden = true;
+        state.acknowledged_first_configure = false;
+        state.in_progress_configure = None;
+        state.resize_throttle = false;
+        state.frame_armed = false;
+        state.drew = false;
+        state.token_on_map = None;
+        true
     }
 
     fn zoom(&self) {
@@ -1066,6 +1156,11 @@ impl PlatformWindow for WaylandWindow {
         // vesper patch: commit only for a frame that drew or asked for a callback; a parked window sends nothing.
         if state.frame_armed {
             state.surface.commit();
+            if let (Some(token), Some(activation)) =
+                (state.token_on_map.take(), &state.globals.activation)
+            {
+                activation.activate(token, &state.surface);
+            }
         }
     }
 

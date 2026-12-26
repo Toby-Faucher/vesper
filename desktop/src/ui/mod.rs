@@ -246,6 +246,8 @@ pub fn run() {
         };
         let opened = cx
             .open_window(options, |window, cx| {
+                // GPUI 0.2.2 leaves the title option out on Wayland: bars and switchers had no name for the window.
+                window.set_window_title(&crate::notify::title(0));
                 let view = cx.new(|cx| {
                     let mut v = Vesper::new(cmds, window, cx);
                     v.listen(events, window, cx);
@@ -268,26 +270,31 @@ pub fn run() {
                     v
                 });
                 if in_tray {
-                    view.update(cx, |v, cx| v.minimised_by_close(cx));
-                    window.minimize_window();
+                    // At sign in the bar may start after us: hide now, and look for a tray later.
+                    view.update(cx, |v, cx| v.go_to_tray(true, window, cx));
+                    if tray::NEEDS_HOST {
+                        let weak = view.downgrade();
+                        window
+                            .spawn(cx, async move |cx| {
+                                cx.background_executor().timer(tray::HOST_WAIT).await;
+                                let host = cx.background_spawn(async { tray::has_host() }).await;
+                                let _ = weak.update_in(cx, |v, window, _| {
+                                    if v.minimised && !host {
+                                        log::warn!("no tray shows Vesper: its window opens");
+                                        window.activate_window();
+                                    }
+                                });
+                            })
+                            .detach();
+                    }
                 }
-                // The close button goes to the tray (minimised: GPUI 0.2.2 cannot hide a window on Windows) or quits,
-                // as Settings > App says. By default it quits unless a call runs, which keeps going in the tray.
+                // The close button goes to the tray or quits, as Settings > App says. By default it quits unless a
+                // call runs, which keeps going in the tray.
                 let weak = view.downgrade();
                 window.on_window_should_close(cx, move |window, cx| {
-                    let view = weak.upgrade().filter(|v| {
-                        let m = &v.read(cx).model;
-                        match m.settings.on_close {
-                            crate::settings::OnClose::Tray => true,
-                            crate::settings::OnClose::Quit => false,
-                            crate::settings::OnClose::Call => m.call.phase != Phase::Idle,
-                        }
-                    });
-                    if let Some(v) = &view {
-                        v.update(cx, |v, cx| v.minimised_by_close(cx));
-                        window.minimize_window();
-                    }
-                    view.is_none()
+                    !weak
+                        .update(cx, |v, cx| v.close_to_tray(window, cx))
+                        .unwrap_or(false)
                 });
                 cx.new(|cx| Root::new(view, window, cx))
             })
@@ -309,7 +316,10 @@ pub fn run() {
             .and_then(|r| r.view().clone().downcast::<Vesper>().ok())
         {
             let tray = tray::start(cx, view.downgrade(), handle.into());
-            view.update(cx, |v, _| (v._tray, v.audio) = (tray, Some(audio)));
+            view.update(cx, |v, _| {
+                (v.tray, v.audio) = (tray, Some(audio));
+                v.sync_tray();
+            });
             // A release build asks for a newer version at start, every few hours, and sooner after a failure
             // (update.rs). The schedule is in the model; this only ticks it.
             if !cfg!(any(debug_assertions, feature = "dev-hooks")) {
@@ -492,7 +502,7 @@ pub struct Vesper {
     share: share::ShareView,
     /// Sends the next `watch off` when it is due.
     watch_timer: Option<(Instant, Task<()>)>,
-    _tray: Option<tray_icon::TrayIcon>,
+    tray: Option<tray::Tray>,
     /// The sound devices, for the ring (none in tests).
     audio: Option<Arc<dyn crate::voice::AudioDevices>>,
     /// Lowers the other apps during a call (`duck`). Real app only: tests never touch the system's mixer.
@@ -501,6 +511,8 @@ pub struct Vesper {
     ring_sound: Option<(i64, Task<()>)>,
     /// The window was minimised by its close button, so nothing of it is on screen until it is active again.
     minimised: bool,
+    /// Hidden by a close to the tray (Wayland). A hidden window draws nothing, so the next draw says it is back.
+    hidden: bool,
     /// Frames drawn, and the check that a picture waiting untaken means the window is not drawn.
     draws: u64,
     frame_check: Option<Task<()>>,
@@ -694,11 +706,12 @@ impl Vesper {
             ptt_note: None,
             share: Default::default(),
             watch_timer: None,
-            _tray: None,
+            tray: None,
             audio: None,
             duck: None,
             ring_sound: None,
             minimised: false,
+            hidden: false,
             draws: 0,
             frame_check: None,
             dialog_focus: cx.focus_handle(),
@@ -936,6 +949,20 @@ impl Vesper {
         }
     }
 
+    /// The tray's dot, slash, tooltip and menu follow the unread count, the call and who rings.
+    fn sync_tray(&self) {
+        let Some(tray) = &self.tray else { return };
+        let m = &self.model;
+        let c = &m.call;
+        tray.show(tray::Look {
+            unread: self.badge > 0,
+            call: c.phase != Phase::Idle,
+            muted: c.muted || c.force_muted,
+            deafened: c.deafened,
+            caller: m.rings.first().map(|r| m.state.name_of(&r.1)),
+        });
+    }
+
     /// The unread count on the window title, the tray icon and the Windows taskbar button (a dot), and the Linux
     /// launcher, when it changed.
     fn sync_badge(&mut self, window: &mut Window) {
@@ -949,10 +976,8 @@ impl Vesper {
         }
         let was = std::mem::replace(&mut self.badge, n);
         window.set_window_title(&crate::notify::title(n));
+        self.sync_tray();
         if (was > 0) != (n > 0) {
-            if let Some(t) = &self._tray {
-                tray::set_unread(t, n > 0);
-            }
             let dot = tray::badge(32);
             window.set_overlay_icon((n > 0).then_some((dot.as_slice(), 32)), "Unread messages");
         }
@@ -1004,6 +1029,7 @@ impl Vesper {
         if let Some(os) = &self.os {
             os.settle(&self.model.state, &self.model.rings);
         }
+        self.sync_tray();
         // Who speaks, mute, deafen, the settings or the call changed: the other apps follow. Sent only on a change.
         if let Some(d) = &self.duck {
             d.want(self.model.duck());
@@ -1216,13 +1242,7 @@ impl Vesper {
         if ring == self.ring_sound.as_ref().map(|r| r.0) {
             return;
         }
-        let tip = match self.model.rings.first() {
-            Some((_, caller)) => format!("Vesper: {} is calling", self.model.state.name_of(caller)),
-            None => "Vesper".into(),
-        };
-        if let Some(t) = &self._tray {
-            let _ = t.set_tooltip(Some(tip));
-        }
+        self.sync_tray();
         let (audio, speakers, volume) = (
             self.audio.clone().filter(|_| self.model.settings.ring),
             self.model.settings.output_device.clone(),

@@ -169,10 +169,17 @@ Last updated 2026-11-26. Nothing here was run in a headed browser or a real depl
 - Push to talk needs X11 for a global key on Linux; on Wayland it works only while the window has focus. On macOS it needs
   Accessibility access. A game running as administrator on Windows may hide its keys from the app (not tried).
 - Settings > App says what the close button does: quit but keep a call going (the default), always go to the tray, or always
-  quit. Going to the tray minimises the window instead of hiding it (GPUI 0.2.2 cannot hide a window on Windows), so it
-  stays in the taskbar; "Start in the tray" does the same at a start with the computer. On a Linux desktop without a tray host there is no tray icon. On Wayland an app cannot raise its own
-  window: Show Vesper in the tray asks the compositor to activate it (by its app id, `vesper`), and the compositor may only
-  mark it as wanting attention. Not verified on GNOME or KDE; sway does not minimise windows at all.
+  quit. On Wayland, going to the tray hides the window (a patch in the vendored gpui) while something shows tray icons;
+  Show Vesper, a click on the icon or a second launch brings it back. With no tray it is minimised, and mango and sway
+  ignore that: the window stays up while the app counts it as out of sight. "Start in the tray" opens the window after
+  20 s when no tray came up. On Windows, macOS and X11 going to the tray minimises (GPUI 0.2.2 cannot hide a window),
+  so it stays in the taskbar. On a Linux desktop without a tray host there is no tray icon.
+  On Wayland an app cannot raise its own window. A tray host may pass a token with its click that lets Vesper do it; one
+  that passes none leaves a visible window where it is, at most marked as wanting attention. A hidden window opens as a
+  new one either way. In a call the icon has a red slash while you are muted or deafened, and its menu says Mute or Unmute.
+  Verified in a headless mango 0.12.8 with waybar: close, the icon's click over D-Bus, a second launch, and a close with
+  no tray; and, in a call with a second app, 30 s hidden with audio going both ways, my share going on and the watched
+  one stopping and coming back. The microphone and the shared screen were fakes. Not verified: a real mouse on a real tray, a token from a tray, GNOME and KDE.
 - The app draws its own minimise, maximise and close at the top right on Windows and Linux (macOS keeps its title bar).
   On Linux it asks for client-side decorations; a tiled window goes full screen instead of maximising, and sway and
   Hyprland ignore minimise. The edges of a floating window on Linux do not resize it (the compositor's own keys do).
