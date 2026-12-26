@@ -75,11 +75,15 @@ async fn perf_100k_messages() {
 
     let reader = &authors[0];
     let room = rooms[0];
-    // Half the rooms read up to the middle, half never read.
     let mid: i64 = 50_000;
-    for r in &rooms[..5] {
-        s.mark_read(reader, *r, mid).await.unwrap();
-    }
+    // One message in 19 mentions the reader.
+    sqlx::query(
+        "INSERT INTO mentions (account_id, message_id) SELECT ?1, id FROM messages WHERE id % 19 = 0",
+    )
+    .bind(reader)
+    .execute(s.pool())
+    .await
+    .unwrap();
     sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
         .execute(s.pool())
         .await
@@ -96,27 +100,58 @@ async fn perf_100k_messages() {
     }
     let latest = time(|| s.history(room, Cursor::Latest, 50)).await;
     let before = time(|| s.history(room, Cursor::Before(mid), 50)).await;
-    let unread = time(|| s.unread(reader, &rooms)).await;
     let page = s.history(room, Cursor::Latest, 50).await.unwrap();
     assert_eq!(page.messages.len(), 50);
-    let u = s.unread(reader, &rooms).await.unwrap();
 
     println!("insert 100000 messages in one transaction: {insert:?}");
     println!("history Latest 50: {latest:?}");
     println!("history Before(mid) 50: {before:?}");
-    println!(
-        "unread for 10 rooms: {unread:?} (counts {:?})",
-        u.iter().map(|x| x.unread).collect::<Vec<_>>()
-    );
+    // The unread query over all 10 rooms, by where their read markers are (None: never opened).
+    let end = Some(100_000);
+    let shapes: [(&str, [Option<i64>; 10]); 4] = [
+        ("caught up", [end; 10]),
+        ("a little behind", [Some(99_800); 10]),
+        ("all unread", [None; 10]),
+        (
+            "one room never opened, the rest caught up",
+            std::array::from_fn(|i| end.filter(|_| i > 0)),
+        ),
+    ];
+    let mut unreads = Vec::new();
+    for (what, markers) in shapes {
+        sqlx::query("DELETE FROM reads")
+            .execute(s.pool())
+            .await
+            .unwrap();
+        for (r, marker) in rooms.iter().zip(markers) {
+            if let Some(m) = marker {
+                s.mark_read(reader, *r, m).await.unwrap();
+            }
+        }
+        let d = time(|| s.unread(reader, &rooms)).await;
+        let u = s.unread(reader, &rooms).await.unwrap();
+        println!(
+            "unread for 10 rooms, {what}: {d:?} ({} unread, {} mentions)",
+            u.iter().map(|x| x.unread).sum::<u32>(),
+            u.iter().map(|x| x.mentions).sum::<u32>()
+        );
+        // A new account counts everything at each connect until it opens the rooms: that has its own limit.
+        if markers == [None; 10] {
+            assert!(d < Duration::from_millis(500), "unread, {what}: {d:?}");
+        } else {
+            unreads.push((what, d));
+        }
+    }
     // p50 and p95 of 50 runs per query, over all 10 rooms, page of 20.
     let mut searches = Vec::new();
-    // The last one is the worst case: only the oldest matches pass the filter, so the whole
-    // doclist is walked.
-    for (what, text, to) in [
-        ("1 word", "hello", None),
-        ("3 words", "voice game tonight", None),
-        ("prefix", "mu", None),
-        ("1 word, oldest 1000 only", "hello", Some(1000)),
+    // "oldest 1000 only" is the worst case: only the oldest matches pass the filter, so the whole
+    // doclist is walked. The last one is a late page: its cursor is below most matches.
+    for (what, text, to, cursor) in [
+        ("1 word", "hello", None, None),
+        ("3 words", "voice game tonight", None, None),
+        ("prefix", "mu", None, None),
+        ("1 word, oldest 1000 only", "hello", Some(1000), None),
+        ("1 word, page before id 5000", "hello", None, Some(5000)),
     ] {
         let sq = SearchQuery {
             q: text.into(),
@@ -124,7 +159,7 @@ async fn perf_100k_messages() {
             author_id: None,
             from: None,
             to,
-            before: None,
+            before: cursor,
         };
         let hits = s.search(&sq, &rooms, 20).await.unwrap().hits.len();
         assert_eq!(hits, 20, "{what}");
@@ -143,8 +178,9 @@ async fn perf_100k_messages() {
         "db size after checkpoint: {:.1} MiB",
         size as f64 / 1_048_576.0
     );
-    for (what, d) in [("latest", latest), ("before", before), ("unread", unread)]
+    for (what, d) in [("latest", latest), ("before", before)]
         .into_iter()
+        .chain(unreads)
         .chain(searches)
     {
         assert!(d < Duration::from_millis(50), "{what} took {d:?}");

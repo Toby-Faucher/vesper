@@ -318,15 +318,17 @@ async fn search_plan_uses_fts_and_primary_key() {
     .bind(None::<String>)
     .bind(None::<i64>)
     .bind(None::<i64>)
-    .bind(None::<i64>)
+    .bind(i64::MAX)
     .bind(10)
     .fetch_all(s.pool())
     .await
     .unwrap();
     let plan: Vec<&str> = rows.iter().map(|r| r.3.as_str()).collect();
+    // `<` in FTS5's index string: it got the cursor, so a later page starts there instead of
+    // walking every newer match.
     assert!(
         plan.iter()
-            .any(|l| l.starts_with("SCAN messages_fts VIRTUAL TABLE INDEX")),
+            .any(|l| l.starts_with("SCAN messages_fts VIRTUAL TABLE INDEX") && l.contains('<')),
         "{plan:?}"
     );
     assert!(
