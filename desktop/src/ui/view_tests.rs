@@ -89,7 +89,48 @@ fn signed_in(view: &Entity<Vesper>, cx: &mut VisualTestContext) {
         deleted], "more_before": false, "more_after": false }),
     )
     .unwrap();
-    apply(view, cx, Event::Latest { room: 1, page });
+    apply(
+        view,
+        cx,
+        Event::Latest {
+            room: 1,
+            page,
+            socket: 1,
+        },
+    );
+}
+
+/// The model drops a page asked for before a reconnect, so the view must not take the room for loaded from it: it would
+/// read "No messages yet." until the reload answers.
+#[gpui::test]
+fn a_dropped_page_does_not_make_a_room_read_as_loaded(cx: &mut TestAppContext) {
+    let (view, cx, _rx) = open(cx);
+    apply(
+        &view,
+        cx,
+        Event::SignedIn {
+            me: Box::new(me()),
+            server: "https://v.example".into(),
+        },
+    );
+    for _ in 0..2 {
+        let hello = Box::new(crate::state::tests::hello());
+        apply(&view, cx, Event::Server(hello));
+    }
+    let page = || -> MessagePage {
+        serde_json::from_value(json!({ "messages": [], "more_before": false, "more_after": false }))
+            .unwrap()
+    };
+    let shown = view.read_with(cx, |v, _| v.model.active.unwrap());
+    let latest = |socket| Event::Latest {
+        room: shown,
+        page: page(),
+        socket,
+    };
+    apply(&view, cx, latest(1));
+    view.read_with(cx, |v, _| assert!(!v.tl.loaded.contains(&shown)));
+    apply(&view, cx, latest(2));
+    view.read_with(cx, |v, _| assert!(v.tl.loaded.contains(&shown)));
 }
 
 #[gpui::test]
@@ -234,7 +275,7 @@ fn the_room_view_shows_rooms_and_messages_and_sends(cx: &mut TestAppContext) {
     signed_in(&view, cx);
     let cmds = drain(&mut rx);
     assert!(
-        cmds.iter().any(|c| matches!(c, Cmd::LoadLatest(1))),
+        cmds.iter().any(|c| matches!(c, Cmd::LoadLatest(1, _))),
         "{cmds:?}"
     );
     assert!(
@@ -308,7 +349,7 @@ fn the_room_view_shows_rooms_and_messages_and_sends(cx: &mut TestAppContext) {
     assert!(
         drain(&mut rx)
             .iter()
-            .any(|c| matches!(c, Cmd::LoadLatest(2)))
+            .any(|c| matches!(c, Cmd::LoadLatest(2, _)))
     );
     view.read_with(cx, |v, _| {
         assert_eq!(v.model.active, Some(2));
@@ -1164,7 +1205,15 @@ fn chat_room(view: &Entity<Vesper>, cx: &mut VisualTestContext) {
         msg(11, "a", "mine"), md, msg(21, "b", "https://a.test/x"), file, pic],
         "more_before": false, "more_after": false }))
     .unwrap();
-    apply(view, cx, Event::Latest { room: 1, page });
+    apply(
+        view,
+        cx,
+        Event::Latest {
+            room: 1,
+            page,
+            socket: 1,
+        },
+    );
 }
 
 const IMAGE_ID: &str = "fedcba9876543210fedcba9876543210";
@@ -1398,7 +1447,16 @@ fn new_messages_rise_a_jump_flashes_and_a_reaction_bumps(cx: &mut TestAppContext
     let page: MessagePage = serde_json::from_value(json!({ "messages": [msg(5, "b", "old")],
         "more_before": false, "more_after": false }))
     .unwrap();
-    apply(&view, cx, Event::Older { room: 1, page });
+    apply(
+        &view,
+        cx,
+        Event::Older {
+            room: 1,
+            page,
+            before: 10,
+            socket: 1,
+        },
+    );
     view.read_with(cx, |v, _| assert!(!v.tl.rising().contains(&5)));
     // A reply's quote jumps to the message and flashes it.
     view.update(cx, |v, _| assert!(v.model.jump_to(10)));
@@ -1444,7 +1502,15 @@ fn the_new_row_shows_until_read_then_goes(cx: &mut TestAppContext) {
     view.update(cx, |v, _| {
         v.model.state.unread.get_mut(&2).unwrap().last_read_id = 1;
     });
-    apply(&view, cx, Event::Latest { room: 2, page });
+    apply(
+        &view,
+        cx,
+        Event::Latest {
+            room: 2,
+            page,
+            socket: 1,
+        },
+    );
     assert!(cx.debug_bounds("new-row").is_some());
     view.read_with(cx, |v, _| {
         assert!(v.heads[1].new && !v.heads[2].new, "before the first unread");
@@ -2511,7 +2577,7 @@ fn search_asks_after_a_pause_and_jumps(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.find.layer, None));
     let cmds = drain(&mut rx);
     assert!(
-        cmds.iter().any(|c| matches!(c, Cmd::LoadLatest(2))),
+        cmds.iter().any(|c| matches!(c, Cmd::LoadLatest(2, _))),
         "{cmds:?}"
     );
     let older: MessagePage = serde_json::from_value(json!({ "messages": [msg(20, "b", "x")],
@@ -2523,13 +2589,15 @@ fn search_asks_after_a_pause_and_jumps(cx: &mut TestAppContext) {
         Event::Latest {
             room: 2,
             page: older,
+            socket: 1,
         },
     );
     assert!(drain(&mut rx).iter().any(|c| matches!(
         c,
         Cmd::LoadOlder {
             room: 2,
-            before: 20
+            before: 20,
+            ..
         }
     )));
     let mut found = msg(5, "b", "the good cable");
@@ -2539,7 +2607,16 @@ fn search_asks_after_a_pause_and_jumps(cx: &mut TestAppContext) {
         "more_after": false }))
         .unwrap();
     view.update_in(cx, |v, window, cx| {
-        v.apply(Event::Older { room: 2, page }, window, cx);
+        v.apply(
+            Event::Older {
+                room: 2,
+                page,
+                before: 20,
+                socket: 1,
+            },
+            window,
+            cx,
+        );
         assert_eq!(v.model.jump, Some(5));
     });
 }
@@ -2560,7 +2637,15 @@ fn a_picture_with_a_size_keeps_its_box_while_it_loads(cx: &mut TestAppContext) {
         json!({ "messages": [a, b], "more_before": false, "more_after": false }),
     )
     .unwrap();
-    apply(&view, cx, Event::Latest { room: 1, page });
+    apply(
+        &view,
+        cx,
+        Event::Latest {
+            room: 1,
+            page,
+            socket: 1,
+        },
+    );
     // The tagged row is as wide as the list; its height is the box's plus the 4 px above it.
     let mut height = |id: &str| {
         let b = cx.debug_bounds(tagged(format!("image-{id}"))).unwrap();
@@ -3124,7 +3209,15 @@ fn ctrl_a_in_the_list_selects_every_message(cx: &mut TestAppContext) {
         json!({ "messages": list, "more_before": false, "more_after": false }),
     )
     .unwrap();
-    apply(&view, cx, Event::Latest { room: 1, page });
+    apply(
+        &view,
+        cx,
+        Event::Latest {
+            room: 1,
+            page,
+            socket: 1,
+        },
+    );
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let drawn = cx.read(super::select::Selection::drawn);
@@ -3471,7 +3564,15 @@ fn custom_emoji_show_in_messages_reactions_and_the_picker(cx: &mut TestAppContex
         json!({ "messages": [m], "more_before": false, "more_after": false }),
     )
     .unwrap();
-    apply(&view, cx, Event::Latest { room: 1, page });
+    apply(
+        &view,
+        cx,
+        Event::Latest {
+            room: 1,
+            page,
+            socket: 2,
+        },
+    );
     let drawn = |cx: &mut VisualTestContext| {
         (0..6).any(|n| {
             cx.debug_bounds(tagged(format!("md-emoji-30-{n}")))
@@ -3807,7 +3908,15 @@ fn a_poll_card_votes_and_new_poll_posts(cx: &mut TestAppContext) {
         json!({ "messages": [p], "more_before": false, "more_after": false }),
     )
     .unwrap();
-    apply(&view, cx, Event::Latest { room: 1, page });
+    apply(
+        &view,
+        cx,
+        Event::Latest {
+            room: 1,
+            page,
+            socket: 2,
+        },
+    );
     drain(&mut rx);
     for s in ["poll-30", "poll-30-0", "poll-30-1"] {
         assert!(cx.debug_bounds(s).is_some(), "{s} is drawn");
@@ -3915,7 +4024,15 @@ fn twemoji_draws_standard_emoji_and_keeps_the_text(cx: &mut TestAppContext) {
         json!({ "messages": [m], "more_before": false, "more_after": false }),
     )
     .unwrap();
-    apply(&view, cx, Event::Latest { room: 1, page });
+    apply(
+        &view,
+        cx,
+        Event::Latest {
+            room: 1,
+            page,
+            socket: 1,
+        },
+    );
     let bundled = crate::twemoji::count() > 0;
     let drawn = (0..6).any(|n| {
         cx.debug_bounds(tagged(format!("md-emoji-40-{n}")))
@@ -3975,6 +4092,7 @@ fn an_empty_room_shows_the_face_and_switches_spring(cx: &mut TestAppContext) {
         Event::Latest {
             room: 2,
             page: empty,
+            socket: 1,
         },
     );
     let face = cx.debug_bounds("face-open").expect("the face, eyes open");

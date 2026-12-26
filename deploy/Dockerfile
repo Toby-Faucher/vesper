@@ -6,12 +6,15 @@
 # --- 1. denoiser wasm (scripts/build-dsp.sh) ---------------------------------------------------
 FROM rust:1-bookworm@sha256:9181b56c2a21ab1d5e73cffe04fc762426d30aa7fac3c91141dd033f49a7fc8b AS dsp
 WORKDIR /src
-COPY . .
+# The tools come before the source, each after the one file that pins it, so a rebuild after another change keeps them.
+COPY rust-toolchain.toml ./
 # rust-toolchain.toml (the pinned version + the wasm32 target) governs inside /src; install it here.
 RUN rustup toolchain install
+COPY Cargo.lock ./
 # The wasm-bindgen CLI must equal the crate version in Cargo.lock exactly (build-dsp.sh checks too).
 RUN cargo install wasm-bindgen-cli --locked \
       --version "$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/[^0-9.]/, "", $3); print $3; exit}' Cargo.lock)"
+COPY . .
 # Fetches the DeepFilterNet3 model (sha256-checked) if missing, then builds into web/public/dsp/.
 RUN scripts/build-dsp.sh
 # Twemoji pictures (sha256-checked) into web/public/twemoji/.
@@ -30,11 +33,12 @@ RUN npm run build
 # --- 3. server ----------------------------------------------------------------------------------
 FROM rust:1-bookworm@sha256:9181b56c2a21ab1d5e73cffe04fc762426d30aa7fac3c91141dd033f49a7fc8b AS server
 WORKDIR /src
-COPY . .
-# Install the pinned toolchain explicitly; do not rely on rustup auto-installing it.
+COPY rust-toolchain.toml ./
+# Install the pinned toolchain explicitly; do not rely on rustup auto-installing it. The same layers as in stage 1.
 RUN rustup toolchain install
 # cmake builds the bundled libopus (opusic-sys) for the soundboard's transcoding (crates/vesper-clip).
 RUN apt-get update && apt-get install -y --no-install-recommends cmake && rm -rf /var/lib/apt/lists/*
+COPY . .
 # The build id in `hello` and /health (crates/vesper-server/build.rs). .git is not in the context, so
 # without this arg it comes from build-id.txt as `git archive` filled it in, else it is the version.
 ARG VESPER_BUILD_ID=

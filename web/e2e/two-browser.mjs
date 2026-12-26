@@ -781,6 +781,35 @@ try {
   assert.ok(await list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 8), 'Esc did not go to the newest message');
   console.log('escape_to_latest: ok');
 
+  // older_keeps_place: a page put in front leaves the row being read where it was, also when messages arrive below it
+  // while the page is on its way (live, or missed ones after a reconnect). Pages of 25, so there is an older one.
+  {
+    let answer;
+    const answered = new Promise((r) => (answer = r));
+    await bob.page.route('**/api/rooms/*/messages?*', async (route) => {
+      const url = route.request().url().replace('limit=50', 'limit=25');
+      if (url.includes('before=')) await answered;
+      await route.continue({ url });
+    });
+    await bob.page.reload();
+    await bob.page.locator('article', { hasText: 'after the jump' }).waitFor({ timeout: 5000 });
+    const rows = bob.page.locator('[data-timeline] > article');
+    const row = await rows.first().elementHandle();
+    const asked = bob.page.waitForRequest(/before=/);
+    await list.evaluate((el) => (el.scrollTop = 20)); // near the top, which asks for the older page
+    await asked;
+    const top = () => row.evaluate((el) => el.getBoundingClientRect().top);
+    const was = await top();
+    for (const n of [1, 2, 3]) await post(alice.page, room, `below ${n}`);
+    await bob.page.locator('article', { hasText: 'below 3' }).waitFor({ timeout: 5000 });
+    answer();
+    await until('the older page', 5000, async () => (await rows.count()) > 28);
+    await sleep(300);
+    assert.ok(Math.abs((await top()) - was) <= 1, `the row being read moved from ${was} to ${await top()}`);
+    await bob.page.unroute('**/api/rooms/*/messages?*');
+    console.log('older_keeps_place: ok');
+  }
+
   for (const p of [alice.page, bob.page]) assert.deepEqual(await cspViolations(p), [], 'CSP violations');
   console.log('no CSP violations: ok');
   assert.deepEqual([...alice.errors, ...bob.errors], [], 'page errors');

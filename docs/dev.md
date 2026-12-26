@@ -457,8 +457,9 @@ speech 6 and 12 dB over full scale and compares it with a hard clip.
 | `web` | `web`, then `npm audit --audit-level=high` |
 | `dsp-wasm` | `wasm`, uploaded as the `dsp` artifact, then `dsp-tests` |
 | `e2e` | the release server and `npm run e2e`, with the `dsp` artifact in `web/dist/dsp` and the Twemoji pictures (`scripts/fetch-twemoji.sh`, cached) |
-| `docker` | `docker build -f deploy/Dockerfile` (no push), then starts the image once and waits for `/health`. Skipped on a pull request that touches none of `deploy/`, `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/`, `scripts/build-dsp.sh`, `scripts/fetch-twemoji.sh` and `ci.yml` |
-| `changes` | decides whether `e2e` and `dsp-wasm` run (below) |
+| `docker` | `docker build -f deploy/Dockerfile` (no push), then starts the image once and waits for `/health`. Skipped on a pull request that touches nothing the image builds from (below) |
+| `desktop`, `desktop-windows` | `scripts/check-desktop.sh` on Linux; clippy and the tests on Windows. Skipped on a pull request that touches nothing the desktop app builds from (below) |
+| `changes` | decides whether `e2e`, `dsp-wasm`, `docker` and the desktop jobs run (below) |
 | `prune-caches` | on pushes to main, after the others: deletes all but the newest Actions cache of each kind (`scripts/prune-caches.py`) |
 
 - `dsp-wasm` caches the built `web/public/dsp`, keyed on a hash of `crates/vesper-dsp/**`, `Cargo.toml`, `Cargo.lock` (which holds the
@@ -475,6 +476,8 @@ speech 6 and 12 dB over full scale and compares it with a hard clip.
   gate guards against mistakes, not against a PR that rewrites the workflow.
   A job skipped by `if:` reports "skipped", which a required status check counts as passing. Whether `main` has branch protection could
   not be checked: the protection API answers 403 for this repo.
+- What `docker` and the desktop jobs build from is two path lists in the `changes` job. The desktop app compiles in a few files of the web
+  app (icons, emoji, tokens, logo). `scripts/test-ci-paths.sh` fails when a file it compiles in, or a script the image runs, is on no list.
 - Rust caches (Swatinem/rust-cache) are saved by `main` runs only; pull requests restore them. The repo's caches are close to the 10 GB limit.
 - A newer push to the same pull request cancels the running one.
 

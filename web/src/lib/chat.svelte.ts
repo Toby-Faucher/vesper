@@ -9,8 +9,11 @@ import type { ServerMsg } from './gen/ServerMsg';
 import type { UploadDone } from './gen/UploadDone';
 import { PROTOCOL, PROTOCOL_HEADER } from './protocol';
 
-/** The loaded slice of one room's history, oldest first. `moreAfter` is set after a jump into the past. */
-export type RoomLog = { messages: Message[]; moreBefore: boolean; moreAfter: boolean };
+/**
+ * The loaded slice of one room's history, oldest first. `moreAfter` is set after a jump into the past. `unloaded` marks
+ * the empty log that stands in while a room's first page is in flight.
+ */
+export type RoomLog = { messages: Message[]; moreBefore: boolean; moreAfter: boolean; unloaded?: boolean };
 export type ChatState = {
   rooms: Record<number, RoomLog>;
   /** Room id, then user id, then when the "is typing" line ends (ms). */
@@ -101,9 +104,6 @@ export function applyChatMsg(s: ChatState, m: ServerMsg): ChatState {
 export const typers = (s: ChatState, roomId: number, now = Date.now()) =>
   Object.entries(s.typing[roomId] ?? {}).filter(([, until]) => until > now).map(([id]) => id);
 
-/** The scrollTop that keeps the same content in view after rows were added above it. */
-export const anchorTop = (oldTop: number, oldHeight: number, newHeight: number) => oldTop + (newHeight - oldHeight);
-
 /** Messages kept per room while it is read at the bottom; older ones are dropped and fetched again on scroll up. */
 export const CAP = 500;
 
@@ -151,7 +151,18 @@ export function trimRooms(shown: number | null, atBottom: boolean): void {
 }
 
 const setLog = (roomId: number, log: RoomLog) => (chat.state = { ...chat.state, rooms: { ...chat.state.rooms, [roomId]: log } });
-const history = (roomId: number, q = '') => api<MessagePage>('GET', `/api/rooms/${roomId}/messages?limit=${PAGE}${q}`);
+
+// One per connection: resync() ends it, and with it every history request still in flight.
+let generation = new AbortController();
+
+/** A page of history, or null when a reconnect came first: that page may miss events, so nothing is made of it. */
+async function history(roomId: number, q = ''): Promise<MessagePage | null> {
+  const { signal } = generation;
+  const page = await api<MessagePage>('GET', `/api/rooms/${roomId}/messages?limit=${PAGE}${q}`, undefined, signal).catch((e) => {
+    if (!signal.aborted) throw e;
+  });
+  return signal.aborted ? null : page!;
+}
 
 // The newest-page load in flight per room, so an open during a prefetch waits for it instead of showing the empty placeholder.
 const inflight = new Map<number, Promise<void>>();
@@ -166,8 +177,8 @@ export function loadLatest(roomId: number): Promise<void> {
 async function fetchLatest(roomId: number): Promise<void> {
   // An empty log first, so a message pushed while the page is in flight is held and then merged.
   const placeholder = !chat.state.rooms[roomId];
-  if (placeholder) setLog(roomId, { messages: [], moreBefore: false, moreAfter: false });
-  let page: MessagePage;
+  if (placeholder) setLog(roomId, { messages: [], moreBefore: false, moreAfter: false, unloaded: true });
+  let page: MessagePage | null;
   try {
     page = await history(roomId);
   } catch (e) {
@@ -177,31 +188,46 @@ async function fetchLatest(roomId: number): Promise<void> {
     }
     throw e;
   }
-  setLog(roomId, mergeLatest(chat.state.rooms[roomId], page));
+  if (page) setLog(roomId, mergeLatest(chat.state.rooms[roomId], page));
+  // Cut off by a reconnect. Who waits for the shown room waits for its reload; any other room was dropped.
+  else if (chat.active === roomId) return inflight.get(roomId);
 }
 
 /** After a reconnect events may have been missed: drop other rooms and refetch the shown one. */
 export function resync(): Promise<void> {
+  generation.abort();
+  generation = new AbortController();
+  inflight.clear();
   const keep = chat.active;
   const kept = keep === null ? undefined : chat.state.rooms[keep];
-  chat.state = { rooms: kept ? { [keep!]: kept } : {}, typing: {} };
+  // A placeholder is not kept: the reload makes its own, and removes it again if it fails.
+  chat.state = { rooms: kept && !kept.unloaded ? { [keep!]: kept } : {}, typing: {} };
   return keep === null ? Promise.resolve() : loadLatest(keep).catch(() => {});
 }
 
-export async function loadOlder(roomId: number): Promise<void> {
+/** Puts the page before the loaded slice in front of it. False when it added nothing. */
+export async function loadOlder(roomId: number): Promise<boolean> {
   const log = chat.state.rooms[roomId];
-  if (!log?.moreBefore || !log.messages.length) return;
-  const page = await history(roomId, `&before=${log.messages[0].id}`);
-  const now = chat.state.rooms[roomId] ?? log;
-  const first = now.messages[0]?.id ?? Infinity;
-  setLog(roomId, { ...now, messages: [...page.messages.filter((m) => m.id < first), ...now.messages], moreBefore: page.more_before });
+  if (!log?.moreBefore || !log.messages.length) return false;
+  const before = log.messages[0].id;
+  const page = await history(roomId, `&before=${before}`);
+  if (!page) await inflight.get(roomId)?.catch(() => {}); // cut off by a reconnect: let its reload land first
+  const now = chat.state.rooms[roomId];
+  // The slice this page belongs to is gone (a gap after a reconnect, or a jump): put in front of another, it leaves a hole.
+  if (now?.messages[0]?.id !== before) return false;
+  if (!page) return loadOlder(roomId);
+  setLog(roomId, { ...now, messages: [...page.messages.filter((m) => m.id < before), ...now.messages], moreBefore: page.more_before });
+  return true;
 }
 
 export async function loadNewer(roomId: number): Promise<void> {
   const log = chat.state.rooms[roomId];
   if (!log?.moreAfter) return;
-  const page = await history(roomId, `&after=${log.messages.at(-1)?.id ?? 0}`);
-  const now = chat.state.rooms[roomId] ?? log;
+  const after = log.messages.at(-1)?.id;
+  const page = await history(roomId, `&after=${after ?? 0}`);
+  if (!page) return; // cut off by a reconnect, whose reload shows the newest page
+  const now = chat.state.rooms[roomId];
+  if (!now || now.messages.at(-1)?.id !== after) return; // the slice was replaced meanwhile, as in loadOlder
   let messages = now.messages;
   for (const m of page.messages) messages = upsert(messages, m);
   setLog(roomId, { ...now, messages, moreAfter: page.more_after });
@@ -225,6 +251,7 @@ export function prefetchRoom(roomId: number): void {
 export async function jumpTo(roomId: number, id: number): Promise<void> {
   await inflight.get(roomId)?.catch(() => {}); // a prefetch landing after the jump would replace its slice
   const page = await history(roomId, `&around=${id}`);
+  if (!page) return jumpTo(roomId, id); // cut off by a reconnect: the reader still wants to go there
   setLog(roomId, { messages: page.messages, moreBefore: page.more_before, moreAfter: page.more_after });
 }
 
