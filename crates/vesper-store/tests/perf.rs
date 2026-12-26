@@ -135,8 +135,10 @@ async fn perf_100k_messages() {
             u.iter().map(|x| x.unread).sum::<u32>(),
             u.iter().map(|x| x.mentions).sum::<u32>()
         );
-        // Everything unread is a one-off and takes longer than the limit below: printed only.
-        if markers != [None; 10] {
+        // A new account counts everything at each connect until it opens the rooms: that has its own limit.
+        if markers == [None; 10] {
+            assert!(d < Duration::from_millis(500), "unread, {what}: {d:?}");
+        } else {
             unreads.push((what, d));
         }
     }
