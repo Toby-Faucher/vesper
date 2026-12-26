@@ -529,6 +529,10 @@ mod x11 {
                 data: img.data,
             }))
         }
+
+        fn set_fps(&mut self, fps: u32) {
+            self.every = Duration::from_secs(1) / fps.max(1);
+        }
     }
 }
 
@@ -588,6 +592,7 @@ mod windows {
     pub struct Windows {
         shots: Receiver<Shot>,
         control: Option<CaptureControl<Handler, Error>>,
+        source: Option<Source>,
     }
 
     pub fn sources() -> Vec<Choice> {
@@ -620,24 +625,29 @@ mod windows {
     }
 
     pub fn open(fps: u32, source: Option<Source>) -> Result<Box<dyn Screen>, String> {
+        Ok(Box::new(capture(fps, source)?))
+    }
+
+    fn capture(fps: u32, source: Option<Source>) -> Result<Windows, String> {
         match source {
             Some(Source::Window(id)) => {
                 let w = Window::from_raw_hwnd(id as usize as *mut std::ffi::c_void);
                 if !w.is_valid() {
                     return Err(failed("the window", "closed"));
                 }
-                start(w, fps)
+                start(w, fps, source)
             }
             Some(Source::Monitor(i)) => {
                 let m = Monitor::enumerate()
                     .ok()
                     .and_then(|l| l.get(i as usize).copied())
                     .ok_or_else(|| failed("the monitor", "gone"))?;
-                start(m, fps)
+                start(m, fps, source)
             }
             None => start(
                 Monitor::primary().map_err(|e| failed("the primary monitor", e))?,
                 fps,
+                source,
             ),
         }
     }
@@ -645,7 +655,8 @@ mod windows {
     fn start<T: TryIntoCaptureItemWithType + Send + 'static>(
         item: T,
         fps: u32,
-    ) -> Result<Box<dyn Screen>, String> {
+        source: Option<Source>,
+    ) -> Result<Windows, String> {
         let (tx, shots) = channel();
         let settings = Settings::new(
             item,
@@ -659,10 +670,11 @@ mod windows {
         );
         let control = Handler::start_free_threaded(settings)
             .map_err(|e| failed("Windows Graphics Capture", e))?;
-        Ok(Box::new(Windows {
+        Ok(Windows {
             shots,
             control: Some(control),
-        }))
+            source,
+        })
     }
 
     impl Screen for Windows {
@@ -674,6 +686,14 @@ mod windows {
                     _ => Ok(None),
                 },
                 Err(RecvTimeoutError::Disconnected) => Err(LOST.into()),
+            }
+        }
+
+        // The rate is set when a capture starts, so another one takes over.
+        fn set_fps(&mut self, fps: u32) {
+            match capture(fps, self.source) {
+                Ok(new) => *self = new,
+                Err(e) => log::warn!("screen capture: the frame rate stays: {e}"),
             }
         }
     }
@@ -691,6 +711,7 @@ mod windows {
 mod tests {
     use super::*;
     use std::assert_matches;
+    use std::time::Instant;
 
     /// Needs a real X server (`DISPLAY`, no `WAYLAND_DISPLAY`), run by hand. Xwayland lists its screens, but its root
     /// window has no picture (`GetImage` fails with BadMatch), so the capture fails there.
@@ -704,6 +725,19 @@ mod tests {
         let mut screen = open(30, Some(first)).unwrap();
         let shot = screen.next().unwrap().expect("a picture");
         assert!(shot.width > 0 && shot.data.len() >= shot.stride * shot.height as usize);
+        // The rate changes while it runs. (At 60 a debug build may take longer to copy a picture than a tick.)
+        let mut fifteen = |fps| {
+            screen.set_fps(fps);
+            screen.next().unwrap();
+            let at = Instant::now();
+            for _ in 0..15 {
+                screen.next().unwrap();
+            }
+            at.elapsed().as_secs_f32()
+        };
+        let (slow, fast) = (fifteen(15), fifteen(60));
+        eprintln!("15 pictures: {slow:.2} s at 15 fps, {fast:.2} s at 60");
+        assert!(slow > 0.9 && fast < slow / 2., "{slow} s, then {fast} s");
         for c in list
             .iter()
             .filter(|c| matches!(c.source, Source::Window(_)))

@@ -43,6 +43,9 @@ pub trait Screen: Send {
     /// Waits a moment for the next picture: none if the screen stayed still, so a stop is not missed. An error ends
     /// the share; its text is for the user.
     fn next(&mut self) -> Result<Option<Shot>, String>;
+
+    /// The share's frame rate changed: the most pictures a second wanted from now on.
+    fn set_fps(&mut self, _fps: u32) {}
 }
 
 /// Opens a screen, on the capture thread: on Wayland this waits for the system's screen picker.
@@ -281,7 +284,7 @@ fn capture(open: OpenScreen, shared: &Shared, out: &Sender<Out>) {
 }
 
 fn run_capture(open: OpenScreen, shared: &Shared, out: &Sender<Out>) {
-    let fps = shared.setup.lock().unwrap().fps;
+    let mut fps = shared.setup.lock().unwrap().fps;
     let mut screen = match open(fps) {
         Ok(s) => s,
         Err(e) => return drop(out.send(Out::Ended(e))),
@@ -291,6 +294,11 @@ fn run_capture(open: OpenScreen, shared: &Shared, out: &Sender<Out>) {
     }
     let _ = out.send(Out::Open);
     while !shared.stop.load(Ordering::Relaxed) {
+        let want = shared.setup.lock().unwrap().fps;
+        if want != fps {
+            fps = want;
+            screen.set_fps(fps);
+        }
         match screen.next() {
             Ok(Some(s)) => shared.slot.put(s),
             Ok(None) => {}
@@ -1126,6 +1134,44 @@ mod tests {
                 data: vec![shade; 64 * 32 * 4],
             }))
         }
+    }
+
+    /// A still screen that tells the frame rates it is asked for.
+    struct Asked(Pattern, Sender<u32>);
+
+    impl Screen for Asked {
+        fn next(&mut self) -> Result<Option<Shot>, String> {
+            self.0.next()?;
+            Ok(None)
+        }
+
+        fn set_fps(&mut self, fps: u32) {
+            self.1.send(fps).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_new_frame_rate_reaches_the_screen_while_it_is_shared() {
+        let (tx, asked) = channel();
+        let opened = tx.clone();
+        let open: OpenScreen = Box::new(move |fps| {
+            opened.send(fps).unwrap();
+            Ok(Box::new(Asked(Pattern::new(1, 1, 60), tx)) as Box<dyn Screen>)
+        });
+        let sharp = ShareSetup {
+            fps: 15,
+            kbps: 500,
+            size: Size::P1440,
+            active: true,
+            source: None,
+        };
+        let s = Sending::start(open, sharp);
+        let next = || asked.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(next(), 15);
+        s.set(ShareSetup { fps: 60, ..sharp });
+        assert_eq!(next(), 60);
+        s.set(ShareSetup { fps: 15, ..sharp });
+        assert_eq!(next(), 15);
     }
 
     /// A screen that sends one picture, then none while it stays still, as damage-driven capture (Windows, Wayland) does.
