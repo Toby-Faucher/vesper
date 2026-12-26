@@ -47,3 +47,9 @@ A seventh change (src/platform.rs, src/window.rs and src/platform/linux/wayland/
 activate_window_with_token activates with an xdg-activation token that another process got from its launcher (a
 second Vesper launch passes its XDG_ACTIVATION_TOKEN). Compositors refuse the app's own fresh token as focus stealing.
 Every other platform activates as before. Apply it again when updating, unless the new release takes a token.
+
+An eighth change (src/platform.rs, src/window.rs and the atlases of blade, DirectX and the test platform):
+Window::replace_image shows another picture of the same size where the last one was drawn: it writes the texture again
+and presents the last scene again, with no layout and no paint. A watched share's picture changes up to 60 times a second,
+and each change laid out and painted the whole window. Window::waits_to_present says whether the last one is still to be
+shown. Apply it again when updating, unless the new release can change an image's pixels in place.

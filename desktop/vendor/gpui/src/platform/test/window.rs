@@ -355,6 +355,15 @@ impl PlatformAtlas for TestAtlas {
         Ok(Some(state.tiles[key].clone()))
     }
 
+    fn replace(&self, old: &AtlasKey, new: AtlasKey, _bytes: &[u8]) -> bool {
+        let mut state = self.0.lock();
+        let Some(tile) = state.tiles.remove(old) else {
+            return false;
+        };
+        state.tiles.insert(new, tile);
+        true
+    }
+
     fn remove(&self, key: &AtlasKey) {
         let mut state = self.0.lock();
         state.tiles.remove(key);
