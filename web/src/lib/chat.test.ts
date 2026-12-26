@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CAP, anchorTop, applyChatMsg, cap, chat, lastOwn, loadLatest, mergeLatest, openRoom, prefetchRoom, trimRooms, typers, upload, type ChatState } from './chat.svelte';
+import { CAP, anchorTop, applyChatMsg, cap, chat, jumpTo, lastOwn, loadLatest, loadNewer, loadOlder, mergeLatest, openRoom, prefetchRoom, resync, trimRooms, typers, upload, type ChatState } from './chat.svelte';
 import type { Message } from './gen/Message';
 
 const msg = (id: number, over: Partial<Message> = {}): Message => ({
@@ -172,6 +172,157 @@ describe('mergeLatest (refetch after a reconnect)', () => {
     expect(r.messages.map((m) => m.id)).toEqual([60, 61]);
     expect(mergeLatest(loaded([1, 70], true).rooms[1], page([msg(60)])).messages.map((m) => m.id)).toEqual([60]);
     expect(mergeLatest(undefined, page([], false))).toEqual({ messages: [], moreBefore: false, moreAfter: false });
+  });
+});
+
+describe('history across a reconnect', () => {
+  type Asked = { url: string; answer: (ms: Message[], more_after?: boolean) => void; fail: () => void };
+  let asked: Asked[] = [];
+  /** Every request waits to be answered by hand. `abortable`: it also ends when its signal aborts, as a real one does. */
+  function server(abortable = false) {
+    chat.active = null; // no room is shown, unless the test says so
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => new Promise<Response>((ok, no) => {
+      if (abortable) init.signal?.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError')));
+      asked.push({
+        url,
+        answer: (ms, more_after = false) => ok(Response.json({ messages: ms, more_before: true, more_after })),
+        fail: () => no(new TypeError('network')),
+      });
+    }));
+  }
+  const tick = () => new Promise((r) => setTimeout(r));
+  const held = (room = 1) => chat.state.rooms[room]?.messages.map((m) => m.id);
+  const two = (id: number) => msg(id, { room_id: 2 });
+  /** A shown room with `ids` loaded. */
+  const show = (ids: number[], moreAfter = false) => {
+    chat.state = loaded(ids, moreAfter);
+    chat.active = 1;
+  };
+  afterEach(async () => {
+    chat.active = null;
+    for (let i = 0; i < asked.length; i++) {
+      asked[i].fail(); // nothing stays in flight for the next test
+      await tick();
+    }
+    asked = [];
+  });
+
+  it('a late page of a room that was dropped is not kept, and opening the room asks again', async () => {
+    server();
+    prefetchRoom(2);
+    void resync();
+    asked[0].answer([two(1)]);
+    await tick();
+    expect(chat.state.rooms[2]).toBeUndefined();
+    prefetchRoom(2);
+    void resync();
+    openRoom(2).catch(() => {}); // before the old request has answered
+    expect(asked).toHaveLength(3);
+  });
+
+  it('an old load that fails late does not remove what a newer one loaded', async () => {
+    server();
+    prefetchRoom(2);
+    void resync();
+    const done = loadLatest(2);
+    asked.at(-1)!.answer([two(5)]);
+    await done;
+    asked[0].fail();
+    await tick();
+    expect(held(2)).toEqual([5]);
+  });
+
+  it('a jump that crosses a reconnect is asked again after the reload and lands', async () => {
+    server();
+    show([50, 51]);
+    const done = jumpTo(1, 10);
+    await tick();
+    const reload = resync();
+    asked[0].answer([msg(10)], true);
+    await tick();
+    expect(held()).toEqual([50, 51]); // the old answer writes nothing
+    asked[1].answer([msg(60)]);
+    await reload;
+    await tick();
+    expect(asked[2].url).toContain('around=10');
+    asked[2].answer([msg(9), msg(10), msg(11)], true);
+    await done;
+    expect(held()).toEqual([9, 10, 11]);
+  });
+
+  it('a jump does not wait for a request the reconnect cut off', async () => {
+    server(true);
+    const done = jumpTo(2, 10); // another room, from a search hit
+    await tick();
+    void resync();
+    await tick();
+    expect(asked).toHaveLength(2);
+    asked[1].answer([two(10)]);
+    await done;
+    expect(held(2)).toEqual([10]);
+  });
+
+  it('an older page from before a reconnect is not put in front of a slice that replaced a gap', async () => {
+    server();
+    show([50, 51]);
+    const older = loadOlder(1);
+    const reload = resync();
+    asked[1].answer([msg(200), msg(201)]);
+    await reload;
+    asked[0].answer([msg(48), msg(49)]);
+    const added = await older;
+    expect(held()).toEqual([200, 201]);
+    expect(added).toBe(false); // the timeline keeps its scroll position as it is
+    expect(asked).toHaveLength(2);
+  });
+
+  it('an older page from before a reconnect without a gap is asked again', async () => {
+    server();
+    show([50, 51]);
+    const older = loadOlder(1);
+    const reload = resync();
+    asked[0].answer([msg(48), msg(49)]);
+    await tick();
+    expect(held()).toEqual([50, 51]);
+    asked[1].answer([msg(51), msg(52)]);
+    await reload;
+    await tick();
+    expect(asked[2].url).toContain('before=50');
+    asked[2].answer([msg(48), msg(49)]);
+    expect(await older).toBe(true);
+    expect(held()).toEqual([48, 49, 50, 51, 52]);
+  });
+
+  it('a newer page from before a reconnect writes nothing', async () => {
+    server();
+    show([3], true);
+    const newer = loadNewer(1);
+    const reload = resync();
+    asked[1].answer([msg(90)]);
+    await reload;
+    asked[0].answer([msg(4)], true);
+    await newer;
+    expect(held()).toEqual([90]);
+  });
+
+  it('a first open that the first hello overtakes ends with the reload, loaded or failed', async () => {
+    for (const fails of [false, true]) {
+      server();
+      chat.state = { rooms: {}, typing: {} };
+      let got = 'waiting';
+      openRoom(1).then(() => (got = 'loaded'), () => (got = 'failed'));
+      void resync();
+      expect(asked).toHaveLength(2);
+      asked[0].answer([msg(1)]);
+      await tick();
+      expect(got).toBe('waiting');
+      if (fails) asked[1].fail();
+      else asked[1].answer([msg(1), msg(2)]);
+      await tick();
+      expect(got).toBe(fails ? 'failed' : 'loaded');
+      expect(held()).toEqual(fails ? undefined : [1, 2]); // never an empty room that reads "No messages yet"
+      asked = [];
+    }
   });
 });
 

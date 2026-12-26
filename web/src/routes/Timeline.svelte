@@ -278,7 +278,9 @@
     if (loadingOlder || !list) return;
     loadingOlder = true;
     const [top, height] = [list.scrollTop, list.scrollHeight];
-    if (await act(() => loadOlder(roomId))) {
+    let added = false;
+    await act(async () => (added = await loadOlder(roomId)));
+    if (added) {
       await tick();
       list.scrollTop = anchorTop(top, height, list.scrollHeight);
     }
