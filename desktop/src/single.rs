@@ -202,9 +202,9 @@ pub fn link(s: &str) -> Option<Link> {
 }
 
 #[cfg(unix)]
-pub use unix::{Listener, claim};
-#[cfg(unix)]
 use unix::tell;
+#[cfg(unix)]
+pub use unix::{Listener, claim};
 
 #[cfg(unix)]
 mod unix {
@@ -270,9 +270,9 @@ mod unix {
 }
 
 #[cfg(windows)]
-pub use windows::{Listener, claim};
-#[cfg(windows)]
 use windows::tell;
+#[cfg(windows)]
+pub use windows::{Listener, claim};
 
 #[cfg(windows)]
 mod windows {
@@ -402,7 +402,10 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         l.serve(move |asked| tx.send(asked).unwrap());
         for (act, name) in Act::ALL {
-            assert!(HELP.contains(&format!("  --{name} ")), "{name} is in the help");
+            assert!(
+                HELP.contains(&format!("  --{name} ")),
+                "{name} is in the help"
+            );
             assert_eq!(act.message(), format!("do {name}\n").into_bytes());
             assert!(unix::tell_at(&path, &act.message()));
             let got = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();

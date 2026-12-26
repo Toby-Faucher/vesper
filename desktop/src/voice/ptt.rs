@@ -14,8 +14,7 @@ use device_query::{DeviceQuery, DeviceState, Keycode};
 pub const RELEASE_DELAY: Duration = Duration::from_millis(200);
 const POLL: Duration = Duration::from_millis(10);
 
-pub const WAYLAND: &str =
-    "Global keys need X11. On Wayland they work only while the Vesper window has focus. To mute from anywhere, bind a key in your desktop to: vesper-desktop --toggle-mute";
+pub const WAYLAND: &str = "Global keys need X11. On Wayland they work only while the Vesper window has focus. To mute from anywhere, bind a key in your desktop to: vesper-desktop --toggle-mute";
 pub const NO_DISPLAY: &str = "Global keys are not available here, so push to talk works only while the Vesper window has focus.";
 #[cfg(target_os = "macos")]
 pub const NO_ACCESS: &str = "Give Vesper Accessibility access in System Settings to use push to talk while another app has focus.";
