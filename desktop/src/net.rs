@@ -59,7 +59,7 @@ pub enum Cmd {
         room: i64,
         before: i64,
     },
-    /// The newest message id of each DM, to sort them (`hello` has no activity).
+    /// The newest message id of each DM, to sort them, when an older server's `hello` does not say.
     SeedActivity(Vec<i64>),
     /// `attachments` are (tray key, upload id); the keys come back with `Sent`.
     Send {

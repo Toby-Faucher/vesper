@@ -60,7 +60,8 @@ export function applyServerMsg(s: AppState, m: ServerMsg): AppState {
         ...splitRooms(m.rooms, users, m.me.user.user_id),
         voice: m.voice,
         unread: Object.fromEntries(m.unread.map((u) => [u.room_id, u])),
-        activity: {},
+        // DMs only; none from an older server, then session.svelte.ts asks.
+        activity: Object.fromEntries(m.unread.flatMap((u) => (u.newest_id === undefined ? [] : [[u.room_id, u.newest_id]]))),
       };
     }
     case 'message_new': {

@@ -472,6 +472,72 @@ mod tests {
         assert_eq!((me.server.protocol, me.server.min_protocol), (2, 2));
     }
 
+    /// `Unread.newest_id` is a field older clients may ignore (ADR 0017), so it needs no feature and protocol 2 sockets
+    /// get it too.
+    #[test]
+    fn a_dms_newest_id_is_a_field_older_clients_ignore() {
+        #[derive(serde::Deserialize)]
+        struct OldUnread {
+            room_id: i64,
+            last_read_id: i64,
+            unread: u32,
+            mentions: u32,
+        }
+        let entry = |newest_id| crate::Unread {
+            room_id: 3,
+            last_read_id: 1,
+            unread: 2,
+            mentions: 0,
+            newest_id,
+        };
+        let json = serde_json::to_string(&entry(Some(9))).unwrap();
+        let o: OldUnread = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            (o.room_id, o.last_read_id, o.unread, o.mentions),
+            (3, 1, 2, 0)
+        );
+        // Absent on the wire when not known, and an older server's entry reads as that.
+        let json = serde_json::to_string(&entry(None)).unwrap();
+        assert!(!json.contains("newest_id"), "{json}");
+        let old = r#"{"room_id":3,"last_read_id":1,"unread":2,"mentions":0}"#;
+        assert_eq!(
+            serde_json::from_str::<crate::Unread>(old).unwrap(),
+            entry(None)
+        );
+        // 0, "no messages", is sent: it is not the same as absent.
+        assert!(
+            serde_json::to_string(&entry(Some(0)))
+                .unwrap()
+                .contains(r#""newest_id":0"#)
+        );
+        let hello = ServerMsg::Hello {
+            me: Me {
+                user: UserInfo {
+                    user_id: "a".repeat(32),
+                    username: "a".into(),
+                    display_name: "a".into(),
+                    accent: String::new(),
+                    role: Role::Member,
+                    banned: false,
+                    bio: String::new(),
+                    avatar: None,
+                    ui_accent: None,
+                },
+                session_id: 1,
+                server: build(),
+                upload_max: 1,
+            },
+            users: vec![],
+            rooms: vec![],
+            voice: vec![],
+            unread: vec![entry(Some(9))],
+            protocol: 2,
+            features: vec![],
+        };
+        let w2 = Wire::negotiate(None, None).unwrap();
+        assert_eq!(w2.adapt(hello.clone()), Some(hello));
+    }
+
     /// The contract's guard: a message protocol 2 does not know must need a feature, so no protocol 2 socket gets it.
     /// A new message that should reach protocol 2 too is a change to a frozen list: that is a MAJOR break.
     #[test]

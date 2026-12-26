@@ -429,6 +429,18 @@ async fn unread_uses_the_room_index() {
             .any(|d| d.contains("COVERING INDEX messages_room")),
         "{detail:?}"
     );
+    // A DM's newest id is one seek too.
+    let plan: Vec<(i64, i64, i64, String)> =
+        sqlx::query_as("EXPLAIN QUERY PLAN SELECT max(id) FROM messages WHERE room_id = 1")
+            .fetch_all(s.pool())
+            .await
+            .unwrap();
+    assert!(
+        plan.iter().any(|p| p
+            .3
+            .contains("SEARCH messages USING COVERING INDEX messages_room")),
+        "{plan:?}"
+    );
 }
 
 #[tokio::test]

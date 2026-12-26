@@ -669,9 +669,10 @@ impl Store {
     }
 
     /// Per room, in the order given: live messages from others past the read marker, and how many
-    /// of them mention the user. Both counts are range scans on an index.
+    /// of them mention the user. Both counts are range scans on an index. A DM also gets its newest
+    /// message id, tombstones too as in `history`, by one seek to the end of its range.
     pub async fn unread(&self, user_id: &str, room_ids: &[i64]) -> Result<Vec<Unread>> {
-        let rows: Vec<(i64, i64, u32, u32)> = sqlx::query_as(
+        let rows: Vec<(i64, i64, u32, u32, Option<i64>)> = sqlx::query_as(
             "WITH r AS (
                  SELECT j.value AS room_id, coalesce(rd.last_read_id, 0) AS last_read_id, j.key AS k
                  FROM json_each(?2) j
@@ -683,7 +684,10 @@ impl Store {
                     AND m.deleted_at IS NULL AND m.author_id <> ?1),
                  (SELECT count(*) FROM mentions n JOIN messages m ON m.id = n.message_id
                   WHERE n.account_id = ?1 AND n.message_id > r.last_read_id
-                    AND m.room_id = r.room_id AND m.deleted_at IS NULL AND m.author_id <> ?1)
+                    AND m.room_id = r.room_id AND m.deleted_at IS NULL AND m.author_id <> ?1),
+                 CASE WHEN (SELECT kind FROM rooms WHERE id = r.room_id) = 'dm' THEN
+                     coalesce((SELECT max(id) FROM messages WHERE room_id = r.room_id), 0)
+                 END
              FROM r ORDER BY r.k",
         )
         .bind(user_id)
@@ -692,12 +696,15 @@ impl Store {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(room_id, last_read_id, unread, mentions)| Unread {
-                room_id,
-                last_read_id,
-                unread,
-                mentions,
-            })
+            .map(
+                |(room_id, last_read_id, unread, mentions, newest_id)| Unread {
+                    room_id,
+                    last_read_id,
+                    unread,
+                    mentions,
+                    newest_id,
+                },
+            )
             .collect())
     }
 
