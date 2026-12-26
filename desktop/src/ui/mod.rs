@@ -195,8 +195,8 @@ pub fn run() {
     // Started by the computer with "Start in the tray" on.
     let in_tray = std::env::args().any(|a| a == crate::settings::IN_TRAY) && saved.start_in_tray;
     let (click_tx, mut clicks) = tokio::sync::mpsc::unbounded_channel();
-    let os = crate::notify::Os::start(move |room| {
-        let _ = click_tx.send(room);
+    let os = crate::notify::Os::start(move |click| {
+        let _ = click_tx.send(click);
     });
     // Its thread also puts back what a crash left lowered, so it starts whether the setting is on or not.
     let duck = crate::duck::Ducker::start_system();
@@ -344,15 +344,21 @@ pub fn run() {
         // A clicked notification opens its room in the window, brought to the front.
         let window: gpui::AnyWindowHandle = handle.into();
         cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-            while let Some(room) = clicks.recv().await {
+            while let Some(click) = clicks.recv().await {
                 let _ = cx.update_window(window, |root, window, cx| {
-                    window.activate_window();
+                    // The notification server's token lets the compositor raise us (Wayland).
+                    match click.token {
+                        Some(t) => window.activate_window_with_token(t),
+                        None => window.activate_window(),
+                    }
                     cx.activate(true);
                     if let Ok(view) = root.downcast::<Root>()
                         && let Ok(v) = view.read(cx).view().clone().downcast::<Vesper>()
                     {
                         v.update(cx, |v, cx| {
-                            if v.model.state.find_room(room).is_some() {
+                            if let Some(room) = click.room
+                                && v.model.state.find_room(room).is_some()
+                            {
                                 v.open_room(room, window, cx);
                             }
                         });
@@ -995,6 +1001,9 @@ impl Vesper {
             let _ = self.cmds.send(c);
         }
         self.watch_key(); // a call started or ended
+        if let Some(os) = &self.os {
+            os.settle(&self.model.state, &self.model.rings);
+        }
         // Who speaks, mute, deafen, the settings or the call changed: the other apps follow. Sent only on a change.
         if let Some(d) = &self.duck {
             d.want(self.model.duck());
