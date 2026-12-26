@@ -185,7 +185,7 @@ impl Os {
 }
 
 /// Text for a server that reads the body as markup: a message that says `<b>` shows those three characters.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
