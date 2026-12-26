@@ -7,7 +7,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import MessageItem from './MessageItem.svelte';
   import { errorText } from '../lib/api';
-  import { anchorTop, chat, jumpTo, loadLatest, loadNewer, loadOlder, markRead, openRoom, prefetchRoom, trimRooms } from '../lib/chat.svelte';
+  import { chat, jumpTo, loadLatest, loadNewer, loadOlder, markRead, openRoom, prefetchRoom, trimRooms } from '../lib/chat.svelte';
   import type { Message } from '../lib/gen/Message';
   import { parse } from '../lib/markdown';
   import { session } from '../lib/session.svelte';
@@ -277,12 +277,14 @@
   async function older() {
     if (loadingOlder || !list) return;
     loadingOlder = true;
-    const [top, height] = [list.scrollTop, list.scrollHeight];
+    // The view holds on to the row that was first: the list's height also grows below, by messages that arrive meanwhile.
+    const row = list.querySelector<HTMLElement>(':scope > article');
+    const [top, was] = [list.scrollTop, row?.offsetTop ?? 0];
     let added = false;
     await act(async () => (added = await loadOlder(roomId)));
     if (added) {
       await tick();
-      list.scrollTop = anchorTop(top, height, list.scrollHeight);
+      if (row?.isConnected) list.scrollTop = top + row.offsetTop - was;
     }
     loadingOlder = false;
   }

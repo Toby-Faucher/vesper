@@ -104,9 +104,6 @@ export function applyChatMsg(s: ChatState, m: ServerMsg): ChatState {
 export const typers = (s: ChatState, roomId: number, now = Date.now()) =>
   Object.entries(s.typing[roomId] ?? {}).filter(([, until]) => until > now).map(([id]) => id);
 
-/** The scrollTop that keeps the same content in view after rows were added above it. */
-export const anchorTop = (oldTop: number, oldHeight: number, newHeight: number) => oldTop + (newHeight - oldHeight);
-
 /** Messages kept per room while it is read at the bottom; older ones are dropped and fetched again on scroll up. */
 export const CAP = 500;
 
@@ -214,23 +211,23 @@ export async function loadOlder(roomId: number): Promise<boolean> {
   if (!log?.moreBefore || !log.messages.length) return false;
   const before = log.messages[0].id;
   const page = await history(roomId, `&before=${before}`);
-  if (!page) {
-    // Cut off by a reconnect. Ask again after the reload, unless that replaced the slice because of a gap.
-    await inflight.get(roomId)?.catch(() => {});
-    return chat.state.rooms[roomId]?.messages[0]?.id === before && loadOlder(roomId);
-  }
-  const now = chat.state.rooms[roomId] ?? log;
-  const first = now.messages[0]?.id ?? Infinity;
-  setLog(roomId, { ...now, messages: [...page.messages.filter((m) => m.id < first), ...now.messages], moreBefore: page.more_before });
+  if (!page) await inflight.get(roomId)?.catch(() => {}); // cut off by a reconnect: let its reload land first
+  const now = chat.state.rooms[roomId];
+  // The slice this page belongs to is gone (a gap after a reconnect, or a jump): put in front of another, it leaves a hole.
+  if (now?.messages[0]?.id !== before) return false;
+  if (!page) return loadOlder(roomId);
+  setLog(roomId, { ...now, messages: [...page.messages.filter((m) => m.id < before), ...now.messages], moreBefore: page.more_before });
   return true;
 }
 
 export async function loadNewer(roomId: number): Promise<void> {
   const log = chat.state.rooms[roomId];
   if (!log?.moreAfter) return;
-  const page = await history(roomId, `&after=${log.messages.at(-1)?.id ?? 0}`);
+  const after = log.messages.at(-1)?.id;
+  const page = await history(roomId, `&after=${after ?? 0}`);
   if (!page) return; // cut off by a reconnect, whose reload shows the newest page
-  const now = chat.state.rooms[roomId] ?? log;
+  const now = chat.state.rooms[roomId];
+  if (!now || now.messages.at(-1)?.id !== after) return; // the slice was replaced meanwhile, as in loadOlder
   let messages = now.messages;
   for (const m of page.messages) messages = upsert(messages, m);
   setLog(roomId, { ...now, messages, moreAfter: page.more_after });

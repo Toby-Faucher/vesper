@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CAP, anchorTop, applyChatMsg, cap, chat, jumpTo, lastOwn, loadLatest, loadNewer, loadOlder, mergeLatest, openRoom, prefetchRoom, resync, trimRooms, typers, upload, type ChatState } from './chat.svelte';
+import { CAP, applyChatMsg, cap, chat, jumpTo, lastOwn, loadLatest, loadNewer, loadOlder, mergeLatest, openRoom, prefetchRoom, resync, trimRooms, typers, upload, type ChatState } from './chat.svelte';
 import type { Message } from './gen/Message';
 
 const msg = (id: number, over: Partial<Message> = {}): Message => ({
@@ -278,13 +278,14 @@ describe('history across a reconnect', () => {
   });
 
   it('an older page from before a reconnect is not put in front of a slice that replaced a gap', async () => {
-    server();
+    server(true);
     show([50, 51]);
     const older = loadOlder(1);
     const reload = resync();
+    await tick();
+    expect(asked).toHaveLength(2); // nothing is asked again before the reload has answered
     asked[1].answer([msg(200), msg(201)]);
     await reload;
-    asked[0].answer([msg(48), msg(49)]);
     const added = await older;
     expect(held()).toEqual([200, 201]);
     expect(added).toBe(false); // the timeline keeps its scroll position as it is
@@ -306,6 +307,32 @@ describe('history across a reconnect', () => {
     asked[2].answer([msg(48), msg(49)]);
     expect(await older).toBe(true);
     expect(held()).toEqual([48, 49, 50, 51, 52]);
+  });
+
+  it('an older page asked after the hello is dropped when the reload then replaces the slice', async () => {
+    server();
+    show([50, 51]);
+    const reload = resync();
+    const older = loadOlder(1); // the button, before the reload has answered
+    asked[0].answer([msg(200), msg(201)]);
+    await reload;
+    asked[1].answer([msg(48), msg(49)]);
+    const added = await older;
+    expect(held()).toEqual([200, 201]);
+    expect(added).toBe(false);
+  });
+
+  it('a newer page asked after the hello is dropped when the reload then replaces the slice', async () => {
+    server();
+    show([3], true);
+    const reload = resync();
+    const newer = loadNewer(1);
+    asked[0].answer([msg(200)]);
+    await reload;
+    asked[1].answer([msg(4)], true);
+    await newer;
+    expect(held()).toEqual([200]);
+    expect(chat.state.rooms[1].moreAfter).toBe(false);
   });
 
   it('a newer page from before a reconnect writes nothing', async () => {
@@ -338,14 +365,6 @@ describe('history across a reconnect', () => {
       expect(held()).toEqual(fails ? undefined : [1, 2]); // never an empty room that reads "No messages yet"
       asked = [];
     }
-  });
-});
-
-describe('helpers', () => {
-  it('anchorTop keeps the viewport stable when older rows are prepended', () => {
-    // 300 px of older messages arrived above; the reader stays on the same row.
-    expect(anchorTop(40, 1000, 1300)).toBe(340);
-    expect(anchorTop(0, 500, 500)).toBe(0);
   });
 });
 
