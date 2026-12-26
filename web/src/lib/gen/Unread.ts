@@ -3,4 +3,9 @@
 /**
  * Unread state of one room for the signed-in user, sent in `Hello`.
  */
-export type Unread = { room_id: number, last_read_id: number, unread: number, mentions: number, };
+export type Unread = { room_id: number, last_read_id: number, unread: number, mentions: number, 
+/**
+ * For a DM, the id of its newest message (a deleted one too), 0 when it has none. The apps order DMs by it.
+ * Absent for other rooms, and from an older server: then a client asks for the DM's newest page.
+ */
+newest_id?: number, };

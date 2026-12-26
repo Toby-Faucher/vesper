@@ -537,6 +537,46 @@ async fn restricted_room_is_404_and_silent() {
     assert!(!unread.iter().any(|u| u.room_id == secret));
 }
 
+/// `hello` gives each DM's newest message id, so the apps need no history request to order DMs.
+#[tokio::test]
+async fn hello_says_each_dms_newest_message() {
+    let server = TestServer::new().await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let carol = server.account("carol", Role::Member).await;
+    let dm = async |from: &Session, to: &Session| {
+        let body = json!({ "user_id": to.user.user_id });
+        let (status, _, v) = server.call(post("/api/dms", body, from)).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        v["id"].as_i64().unwrap()
+    };
+    let newest = async |id: i64| Sock::open(&server, &alice).await.unread(id).newest_id;
+    let with_bob = dm(&alice, &bob).await;
+    let with_carol = dm(&carol, &alice).await;
+    let not_hers = dm(&bob, &carol).await;
+    sent(&server, not_hers, "not for alice", &bob).await;
+    let general = room(&server, "general").await;
+    sent(&server, general, "a room", &bob).await;
+    assert_eq!(newest(with_bob).await, Some(0), "a DM with no messages");
+    assert_eq!(newest(general).await, None, "only DMs carry it");
+
+    sent(&server, with_bob, "one", &bob).await;
+    // Alice's own counts too.
+    let two = sent(&server, with_bob, "two", &alice).await;
+    sent(&server, with_carol, "elsewhere", &carol).await;
+    assert_eq!(newest(with_bob).await, Some(two.id));
+    // A deleted one still counts: the newest history page ends in its tombstone.
+    assert_eq!(
+        delete(&server, two.id, &alice).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(newest(with_bob).await, Some(two.id));
+    let ServerMsg::Hello { unread, .. } = Sock::open(&server, &alice).await.hello else {
+        unreachable!()
+    };
+    assert!(!unread.iter().any(|u| u.room_id == not_hers), "{unread:?}");
+}
+
 #[tokio::test]
 async fn mentions_count_in_unread() {
     let server = TestServer::new().await;
