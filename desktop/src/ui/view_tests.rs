@@ -1431,6 +1431,57 @@ fn new_messages_rise_a_jump_flashes_and_a_reaction_bumps(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_vote_on_a_poll_half_scrolled_off_keeps_the_place(cx: &mut TestAppContext) {
+    let (view, cx, _rx) = open(cx);
+    chat_room(&view, cx);
+    let mut poll = msg(30, "b", "Which game?");
+    poll["poll"] = json!({ "question": "Which game?", "options": [
+        { "text": "Co-op", "voters": [] }, { "text": "Racing", "voters": [] }] });
+    // The poll, then enough after it that it can be at the top of a scrolled list.
+    for m in std::iter::once(poll.clone()).chain((31..80).map(|id| msg(id, "b", "later"))) {
+        let message = serde_json::from_value(m).unwrap();
+        apply(
+            &view,
+            cx,
+            Event::Server(Box::new(ServerMsg::MessageNew { message })),
+        );
+    }
+    settle(cx);
+    let top = |v: &Vesper| {
+        let at = v.list.logical_scroll_top();
+        let id = v
+            .model
+            .log()
+            .unwrap()
+            .messages
+            .get(at.item_ix)
+            .map(|m| m.id);
+        (id, at.offset_in_item)
+    };
+    view.update(cx, |v, cx| {
+        let messages = &v.model.log().unwrap().messages;
+        v.list.scroll_to(gpui::ListOffset {
+            item_ix: messages.iter().position(|m| m.id == 30).unwrap(),
+            offset_in_item: gpui::px(30.),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let held = (Some(30), gpui::px(30.));
+    assert_eq!(view.read_with(cx, |v, _| top(v)), held);
+    // Someone else votes: the message comes again with a newer stamp, and the row is measured again.
+    poll["updated_at"] = json!(500);
+    poll["poll"]["options"][1]["voters"] = json!(["b"]);
+    let m = serde_json::from_value(poll).unwrap();
+    apply(
+        &view,
+        cx,
+        Event::Server(Box::new(ServerMsg::MessageUpdated { message: m })),
+    );
+    assert_eq!(view.read_with(cx, |v, _| top(v)), held);
+}
+
+#[gpui::test]
 fn the_new_row_shows_until_read_then_goes(cx: &mut TestAppContext) {
     let (view, cx, mut rx) = open(cx);
     signed_in(&view, cx);

@@ -78,7 +78,7 @@ export function applyChatMsg(s: ChatState, m: ServerMsg): ChatState {
       return { ...s, typing, rooms: messages === log.messages ? s.rooms : { ...s.rooms, [msg.room_id]: { ...log, messages } } };
     }
     case 'poll_updated': {
-      // A vote: the held copy with the new poll. Its updated_at stays, so a later copy from the server still wins.
+      // A vote from a 3.0.x server, with no stamp: the held copy with the new poll. Its updated_at stays.
       const old = s.rooms[m.room_id]?.messages.find((x) => x.id === m.message_id);
       return old ? applyChatMsg(s, { type: 'message_updated', message: { ...old, poll: m.poll } }) : s;
     }

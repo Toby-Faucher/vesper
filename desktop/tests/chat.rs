@@ -11,7 +11,8 @@ use common::{Client, two};
 use vesper_desktop::files::Picture;
 use vesper_desktop::model::EMOJIS;
 use vesper_desktop::net::{Cmd, Event};
-use vesper_protocol::{AttachmentKind, Message};
+use vesper_desktop::state::merge_latest;
+use vesper_protocol::{AttachmentKind, Message, MessagePage, ServerMsg};
 
 fn find<'a>(c: &'a Client, room: i64, body: &str) -> Option<&'a Message> {
     c.model
@@ -415,7 +416,7 @@ async fn a_custom_emoji_is_added_seen_and_used_as_a_reaction() {
 }
 
 /// Polls (feature `polls`) against a real server: Ann posts one, Bob votes, changes his vote and takes it back, and
-/// Ann's copy follows each through `poll_updated`.
+/// Ann's copy follows each.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_poll_is_made_voted_changed_and_taken_back() {
     let (_s, mut a, mut b) = two().await;
@@ -500,4 +501,93 @@ async fn a_poll_is_made_voted_changed_and_taken_back() {
     })
     .await;
     assert!(voters(&a, 1).is_empty());
+}
+
+/// A vote must not be undone by what was on its way before it: a history page fetched before the vote, an earlier
+/// vote's event arriving late, or one arriving after the poll is deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_page_or_vote_event_does_not_undo_a_newer_one() {
+    let (_s, mut a, mut b) = two().await;
+    let g = a.room("general");
+    a.model.show_new_poll(true);
+    let options = ["Co-op".to_string(), "Racing".to_string()];
+    let cmds = a.model.post_poll("Which game tonight?", &options);
+    a.run(cmds);
+    a.until("the poll is posted", |m| m.new_poll.is_none())
+        .await;
+    let id = find(&a, g, "Which game tonight?").expect("the poll").id;
+    b.until("Bob sees the poll", |m| {
+        m.chat
+            .rooms
+            .get(&g)
+            .is_some_and(|l| l.messages.iter().any(|x| x.id == id))
+    })
+    .await;
+    let votes = |c: &Client| {
+        let poll = by_id(c, g, id).poll.expect("a poll");
+        poll.options
+            .iter()
+            .map(|o| o.voters.len())
+            .collect::<Vec<_>>()
+    };
+
+    // Ann's history page as the server would have sent it before the votes.
+    let page = MessagePage {
+        messages: a.model.chat.rooms[&g].messages.clone(),
+        more_before: false,
+        more_after: false,
+    };
+    let mut events = vec![];
+    for option in [0, 1] {
+        let cmds = b.model.vote(id, option);
+        b.run(cmds);
+        let (_, event) = a
+            .event("the vote", |ev| match ev {
+                Event::Server(m)
+                    if matches!(
+                        **m,
+                        ServerMsg::PollUpdated { .. } | ServerMsg::MessageUpdated { .. }
+                    ) =>
+                {
+                    Some(m.clone())
+                }
+                _ => None,
+            })
+            .await;
+        events.push(event);
+        b.until("his own answer", |m| {
+            m.chat.rooms[&g].messages.iter().any(|x| {
+                x.id == id
+                    && x.poll
+                        .as_ref()
+                        .is_some_and(|p| !p.options[option].voters.is_empty())
+            })
+        })
+        .await;
+    }
+    assert_eq!(votes(&a), [0, 1]);
+
+    // It lands now, merged as `Model` merges any newest page.
+    let log = merge_latest(a.model.chat.rooms.get(&g), &page);
+    a.model.chat.rooms.insert(g, log);
+    assert_eq!(votes(&a), [0, 1], "a page from before the votes");
+    a.model.apply(Event::Server(events[0].clone()));
+    assert_eq!(
+        votes(&a),
+        [0, 1],
+        "the first vote's event, after the second"
+    );
+
+    let cmds = a.model.delete(id, true);
+    a.run(cmds);
+    a.until("deleted", |m| {
+        m.chat.rooms[&g]
+            .messages
+            .iter()
+            .any(|x| x.id == id && x.deleted)
+    })
+    .await;
+    a.model.apply(Event::Server(events[1].clone()));
+    let held = by_id(&a, g, id);
+    assert!(held.deleted && held.poll.is_none(), "{held:?}");
 }

@@ -1,5 +1,5 @@
 //! Polls over HTTP and on sockets: making one, voting, changing and taking back a vote, what is refused, and that an
-//! app without the feature (a 2.x app) reads the poll as text and gets no vote messages.
+//! app without the feature (a 2.x app) reads the poll as text and gets no vote.
 
 mod common;
 
@@ -274,8 +274,9 @@ impl Raw {
     }
 }
 
-/// N-1: a 2.x app (no protocol in the URL) beside a 3.0 app. The 3.0 app gets the poll and each vote as
-/// `poll_updated`. The 2.x app gets the poll as a text message, never a vote message, and chat still works both ways.
+/// N-1: a 2.x app (no protocol in the URL) beside a 3.0 app. Each vote is a `message_updated` with the stamp of the HTTP
+/// answer, so an older copy of the message never replaces it. A socket without `polls` reads the poll as text, with no
+/// votes, and chat still works both ways.
 #[tokio::test]
 async fn a_2x_app_in_the_same_room_reads_a_poll_as_text_and_still_works() {
     let t = TestServer::new().await;
@@ -290,10 +291,15 @@ async fn a_2x_app_in_the_same_room_reads_a_poll_as_text_and_still_works() {
     )
     .await;
 
+    // A 3.x socket that did not ask for polls reads them as the 2.x app does.
+    let mut bare = Raw::open(&t, &alice, "/ws?protocol=3&features=custom_emoji").await;
+
     let (_, m) = new_poll(&t, room, "Which game tonight?", &["Co-op", "Racing"], &bob).await;
     let id = m["id"].as_i64().unwrap();
-    vote(&t, id, Some(0), &bob).await;
-    vote(&t, id, Some(1), &bob).await;
+    let (_, first) = vote(&t, id, Some(0), &bob).await;
+    let (_, second) = vote(&t, id, Some(1), &bob).await;
+    let stamps = [&m, &first, &second].map(|v| v["updated_at"].as_i64().unwrap());
+    assert!(stamps[0] < stamps[1] && stamps[1] < stamps[2], "{stamps:?}");
     say(&t, room, "done", &bob).await;
 
     let got = new.until_said("done").await;
@@ -305,10 +311,29 @@ async fn a_2x_app_in_the_same_room_reads_a_poll_as_text_and_still_works() {
         poll_new["message"]["poll"]["question"],
         "Which game tonight?"
     );
-    let updates: Vec<_> = got.iter().filter(|v| v["type"] == "poll_updated").collect();
+    let updates: Vec<_> = got
+        .iter()
+        .filter(|v| v["type"] == "message_updated")
+        .map(|v| &v["message"])
+        .collect();
+    assert_eq!(updates, [&first, &second], "{got:?}");
+    assert_eq!(counts(&second["poll"]), [0, 1]);
+    assert!(got.iter().all(|v| v["type"] != "poll_updated"), "{got:?}");
+
+    // Without `polls`: the same two messages and stamps, the poll as text, nothing marked edited.
+    let got = bare.until_said("done").await;
+    let updates: Vec<_> = got
+        .iter()
+        .filter(|v| v["type"] == "message_updated")
+        .map(|v| &v["message"])
+        .collect();
     assert_eq!(updates.len(), 2, "{got:?}");
-    assert_eq!(counts(&updates[1]["poll"]), [0, 1]);
-    assert_eq!(updates[1]["message_id"], id);
+    for (v, stamp) in updates.iter().zip(&stamps[1..]) {
+        assert_eq!(v["updated_at"], *stamp);
+        assert_eq!(v["edited_at"], Value::Null);
+        assert_eq!(v["body"], "Poll: Which game tonight?\n- Co-op\n- Racing");
+        assert!(v.get("poll").is_none(), "{v}");
+    }
 
     // The old app: the same conversation, with the poll as text and no votes.
     say(&t, room, "from the old app too?", &alice).await;

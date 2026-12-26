@@ -370,8 +370,8 @@ async fn react(
     Ok(Json(rest_wire(&h).message(updated(&st, &room, msg))))
 }
 
-/// Your vote on a poll: an option's index, or null to take it back. Sends `poll_updated` to the room (sockets without
-/// the feature get nothing).
+/// Your vote on a poll: an option's index, or null to take it back. Sends `message_updated`, so the vote carries the
+/// message's new stamp (sockets without `polls` read the poll as text, `Wire::message`).
 async fn vote(
     State(st): State<AppState>,
     a: Authed,
@@ -387,17 +387,7 @@ async fn vote(
         .store
         .set_vote(id, &a.user.user_id, req.option, now_ms())
         .await?;
-    if let Some(poll) = msg.poll.clone() {
-        st.hub.broadcast_room(
-            &room,
-            ServerMsg::PollUpdated {
-                room_id: room.id,
-                message_id: msg.id,
-                poll,
-            },
-        );
-    }
-    Ok(Json(rest_wire(&h).message(msg)))
+    Ok(Json(rest_wire(&h).message(updated(&st, &room, msg))))
 }
 
 async fn pin(

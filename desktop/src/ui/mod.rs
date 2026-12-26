@@ -1374,7 +1374,18 @@ impl Vesper {
         } else {
             for (range, count) in splices(&self.shown.1, &rows) {
                 self.tl.changed = true;
+                // A vote stamps a poll's row again, and a splice would move a half scrolled one back to its top.
+                let at = self.list.logical_scroll_top();
+                let keep = at.offset_in_item > px(0.)
+                    && range == (at.item_ix..at.item_ix + 1)
+                    && count == 1
+                    && (self.model.log())
+                        .and_then(|l| l.messages.get(at.item_ix))
+                        .is_some_and(|x| x.poll.is_some());
                 self.list.splice(range, count);
+                if keep {
+                    self.list.scroll_to(at);
+                }
             }
         }
         self.shown = (room, rows);
