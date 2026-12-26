@@ -423,8 +423,8 @@ async fn read(
     let req = body(req)?;
     let room = visible_room(&st, &a.user, id).await?;
     let ok = req.last_read_id == 0
-        || match st.store.message(req.last_read_id).await {
-            Ok(m) => m.room_id == room.id,
+        || match st.store.message_room(req.last_read_id).await {
+            Ok(r) => r == room.id,
             Err(StoreError::NotFound) => false,
             // A database error is a logged 500, not the client's fault.
             Err(e) => return Err(e.into()),
@@ -433,18 +433,15 @@ async fn read(
         return Err(bad("last_read_id: not a message of this room"));
     }
     let me = &a.user.user_id;
-    st.store.mark_read(me, room.id, req.last_read_id).await?;
     // The marker never moves back, so tell the other tabs where it really is.
-    let now = st.store.unread(me, &[room.id]).await?;
-    if let Some(u) = now.first() {
-        st.hub.send_user(
-            me,
-            ServerMsg::Read {
-                room_id: room.id,
-                last_read_id: u.last_read_id,
-            },
-        );
-    }
+    let last_read_id = st.store.mark_read(me, room.id, req.last_read_id).await?;
+    st.hub.send_user(
+        me,
+        ServerMsg::Read {
+            room_id: room.id,
+            last_read_id,
+        },
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 

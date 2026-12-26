@@ -584,6 +584,21 @@ async fn mentions_count_in_unread() {
     }
     sent(&server, general, "later", &alice).await;
     assert_eq!(Sock::open(&server, &bob).await.unread(general).unread, 1);
+    // A deleted message is still a marker.
+    let gone = sent(&server, general, "gone", &alice).await;
+    assert_eq!(
+        delete(&server, gone.id, &alice).await,
+        StatusCode::NO_CONTENT
+    );
+    let (status, _, v) = put(&server, &read, json!({ "last_read_id": gone.id }), &bob).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{v}");
+    b2.until("read a deleted one", |x| {
+        *x == ServerMsg::Read {
+            room_id: general,
+            last_read_id: gone.id,
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
