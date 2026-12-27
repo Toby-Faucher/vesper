@@ -15,7 +15,7 @@
 //   --cpus 0-3,16-19 (pin every process to these, default: 2 performance and 4 efficiency cores of an i7-12700, the
 //   shape of an i3-1315U; "all" leaves them free), --cores 8 (what the browsers are told the machine has, with a small
 //   preloaded sysconf; libwebrtc picks the VP8 thread count from it, and affinity does not change it; 0 leaves it;
-//   needs cc, or E2E_CC), --inject file.js (an init script for both pages, for experiments),
+//   needs cc, or E2E_CC), --fps 30 (the share's frame rate; 60 for smooth and 15 for sharp otherwise), --inject file.js (an init script for both pages, for experiments),
 //   --rewatch 4 (no CPU window: the watcher hides the screens and shows them again; prints the time from Show to the
 //   first decoded picture, and the frames of each half second after it), --count-frames (frames the portal captured,
 //   from its debug log), --warmup 12, --max-load 9, --json-only, --dump (raw stats).
@@ -59,6 +59,7 @@ const { values: opt } = parseArgs({
     'count-frames': { type: 'boolean', default: false },
     cpus: { type: 'string', default: cpuCount() === 20 ? '0-3,16-19' : 'all' },
     cores: { type: 'string' },
+    fps: { type: 'string' },
     rewatch: { type: 'string' },
     'max-load': { type: 'string', default: '9' },
     'json-only': { type: 'boolean', default: false },
@@ -76,6 +77,7 @@ oneOf('noise', ['deepfilter', 'rnnoise', 'browser', 'off']);
 oneOf('preview', ['on', 'off']);
 oneOf('tab', ['hidden', 'shown', 'background']);
 oneOf('panel', ['shown', 'hidden', 'background']);
+const shareFps = Number(opt.fps ?? (opt.preset === 'sharp' ? 15 : 60));
 const seconds = Number(opt.seconds), warmup = Number(opt.warmup), watchers = Number(opt.watchers);
 const share = !opt['no-share'];
 const log = (m) => opt['json-only'] || console.error(`# ${m}`);
@@ -151,7 +153,7 @@ async function session(size, extra = {}) {
 
 // Runs in every page before its scripts. Records the RTCPeerConnections, stands in for the microphone with quiet noise
 // (the noise filter skips pure silence), picks the filter and the preset, and adds click and fill helpers.
-const init = ([preset, noise]) => {
+const init = ([preset, noise, fps]) => {
   const Orig = window.RTCPeerConnection;
   window.__pcs = [];
   window.RTCPeerConnection = function (...a) {
@@ -174,7 +176,6 @@ const init = ([preset, noise]) => {
     window.__mic = ctx;
     return dst.stream;
   };
-  const fps = preset === 'sharp' ? 15 : 60;
   try { // about:blank has no storage
     localStorage.setItem('vesper.audio', JSON.stringify({ mode: noise }));
     localStorage.setItem('vesper.share', JSON.stringify({ v: 2, prefer: preset, fps, size: preset === 'sharp' ? '1440' : '1080', kbps: null }));
@@ -216,7 +217,7 @@ async function chromiumBrowser(name, { env, headless = false, viewport = null })
   const ctx = await b.newContext({ viewport, permissions: ['microphone'] });
   const errors = [];
   ctx.on('page', (p) => p.on('pageerror', (e) => errors.push(`${name}: ${e.stack || e}`)));
-  await ctx.addInitScript(init, [opt.preset, opt.noise]);
+  await ctx.addInitScript(init, [opt.preset, opt.noise, shareFps]);
   if (opt.inject) await ctx.addInitScript({ content: readFileSync(opt.inject, 'utf8') });
   const page = await ctx.newPage();
   return {
@@ -280,7 +281,7 @@ async function firefoxBrowser(name, { env }) {
   const session_ = await send('session.new', { capabilities: {} });
   await send('session.subscribe', { events: ['log.entryAdded'] });
   const context = (await send('browsingContext.getTree', {})).contexts[0].context;
-  await send('script.addPreloadScript', { functionDeclaration: `() => (${init})(${JSON.stringify([opt.preset, opt.noise])})` });
+  await send('script.addPreloadScript', { functionDeclaration: `() => (${init})(${JSON.stringify([opt.preset, opt.noise, shareFps])})` });
   if (opt.inject) await send('script.addPreloadScript', { functionDeclaration: `() => {\n${readFileSync(opt.inject, 'utf8')}\n}` });
   return {
     engine: 'firefox', errors, pid: child.pid, version: session_.capabilities.browserVersion,
@@ -384,6 +385,26 @@ function cycles(root) {
       r(n ? Math.round((n / seconds) / 1e6) / 1000 : null);
     });
   });
+}
+// User-space instructions of each of a browser's processes, in billions a second. Unlike CPU time and cycles they hardly
+// change with the machine's load. Performance cores only on a hybrid CPU: pin the run to those (--cpus 0-7).
+async function instructions(root) {
+  if (!existsSync(PERF)) return null;
+  const event = existsSync('/sys/devices/cpu_core') ? 'cpu_core/instructions/u' : 'instructions:u';
+  const out = {};
+  await Promise.all(tree(root).map((pid) => new Promise((r) => {
+    const name = label(pid, stat(`/proc/${pid}/stat`)?.comm ?? '');
+    const c = track(PERF, ['stat', '-x', ';', '-e', event, '-p', String(pid), '--', 'sleep', String(seconds)], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let text = '';
+    c.stderr.on('data', (d) => (text += d));
+    c.once('error', r);
+    c.once('close', () => {
+      const n = Number(text.split('\n').find((l) => l.includes('instructions'))?.split(';')[0]);
+      if (n) out[name] = Math.round(((out[name] ?? 0) + n / seconds / 1e9) * 1000) / 1000;
+      r();
+    });
+  })));
+  return out;
 }
 const busyTicks = () => {
   const f = readFileSync('/proc/stat', 'utf8').split('\n')[0].trim().split(/\s+/).slice(1).map(Number);
@@ -663,7 +684,13 @@ try {
 
   if (share) {
     await click(sharer, 'Share screen');
-    await click(sharer, 'Start sharing');
+    // Firefox ends the click's user gesture with the call that made it, and the app asks for the screen a moment later:
+    // stay in the call until it has.
+    await waitFor(sharer, 'click Start sharing', async () => {
+      const ok = window.__h.click('Start sharing');
+      await new Promise((r) => setTimeout(r, 1500));
+      return ok;
+    });
     await has(sharer, 'Stop sharing');
     log('sharing');
   }
@@ -719,13 +746,14 @@ try {
   const from = Date.now();
   const a = snapshot(roots);
   const counting = Object.entries(roots).filter(([g]) => g !== 'content').map(([g, pid]) => [g, cycles(pid)]);
+  const instr = instructions(measured.pid);
   const clocks = [];
   for (let i = 0; i < seconds; i++) {
     await sleep(1000);
     clocks.push(mhz());
   }
   const b = snapshot(roots);
-  const wake = opt.content === 'bursts' && watcher ? wakeTimes(await watcher.eval(() => window.__frames), opt.preset === 'sharp' ? 15 : 60, from, Date.now(), BURST_MS) : null;
+  const wake = opt.content === 'bursts' && watcher ? wakeTimes(await watcher.eval(() => window.__frames), shareFps, from, Date.now(), BURST_MS) : null;
   const p1 = opt['count-frames'] ? portalFrames(desk.env) : 0;
   const s1 = await pageStats(sharer), w1 = watcher && (await pageStats(watcher)), m1 = await measured.metrics();
   if (opt.dump) console.error(JSON.stringify({ sharer: s1, watcher: w1 }, null, 1));
@@ -742,6 +770,7 @@ try {
     watcherTotal: watcher ? sum('watcher', 'watcherDesk') : null,
     sharerGcyc: groups.sharer?.gcyc == null ? null : Math.round((groups.sharer.gcyc + (groups.sharerDesk?.gcyc ?? 0)) * 1000) / 1000,
     cpu: groups,
+    ginst: await instr,
     send: share ? sendFigures(s0, s1, secs) : null,
     watch: share && watcher ? watchFigures(w0, w1, secs) : null,
     portalFps: opt['count-frames'] ? r1((p1 - p0) / secs) : null,
@@ -755,7 +784,7 @@ try {
     errors: [...sharer.errors, ...(watcher?.errors ?? [])],
   };
   // A share that barely sent anything is not a result.
-  const least = ['still', 'bursts', 'dot'].includes(opt.content) ? 0 : (opt.preset === 'sharp' ? 15 : opt.content === 'video' ? 30 : 60) * 0.6;
+  const least = ['still', 'bursts', 'dot'].includes(opt.content) ? 0 : (opt.content === 'video' ? Math.min(30, shareFps) : shareFps) * 0.6;
   result.suspect = !!(share && watchers && opt.panel === 'shown' && result.send.encodedFps < least);
 
   if (!opt['json-only']) {
@@ -775,6 +804,7 @@ try {
     if (result.wake) console.log(`wake  ${JSON.stringify(result.wake)}`);
     if (result.portalFps !== null) console.log(`portal frames/s ${result.portalFps}`);
     if (Object.keys(result.page).length) console.log(`page  ${JSON.stringify(result.page)}`);
+    if (result.ginst) console.log(`${opt.side} side, G instructions/s ${JSON.stringify(result.ginst)}`);
     console.log(`gl    ${gl}`);
     if (result.errors.length) console.log(`errors ${result.errors.slice(0, 5).join(' | ')}`);
   }
