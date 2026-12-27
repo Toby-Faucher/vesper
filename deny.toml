@@ -30,6 +30,13 @@ ignore = [
     # times in the timeline, search dates and the log file. Added 2026-11-18.
     # TODO: replace chrono with jiff or time, then remove this.
     { id = "RUSTSEC-2026-0543", reason = "unmaintained, not a vulnerability; local time formatting in the desktop app" },
+    # zbus 5.19 (desktop app on Linux only): a message with an unknown header field stops zbus reading, which cuts the app
+    # off from D-Bus (tray, notifications, portals, keyring). Reachable, and accepted: denial of service only, and the app
+    # uses the session bus alone, so the sender is a program of the same user. The tray owns a name there
+    # (org.kde.StatusNotifierItem-<pid>-<n>). No fixed 5.x exists, only 6.9.0, and tray-icon 0.29 (ksni 0.3) and
+    # keyring 4 need zbus 5 (keyring has zbus 6 only in 5.0.0-alpha.2). Added 2026-12-27, review by 2027-02-28.
+    # TODO: move to zbus 6.9 or later once both allow it, then remove this.
+    { id = "RUSTSEC-2026-0724", reason = "session bus denial of service, accepted; no fixed 5.x, tray-icon and keyring need zbus 5; review by 2027-02-28" },
 ]
 
 [licenses]

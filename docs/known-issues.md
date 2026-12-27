@@ -150,6 +150,8 @@ Last updated 2026-11-26. Nothing here was run in a headed browser or a real depl
 
 ## Desktop client (v2, in progress)
 
+- Linux: another program of the same user can send a D-Bus message that cuts the app off from the tray, notifications, portals and
+  the keyring (RUSTSEC-2026-0724 in `zbus` 5). Accepted until `tray-icon` and `keyring` allow `zbus` 6.9; review by 2027-02-28 (`deny.toml`).
 - The jitter buffer takes 20 ms Opus packets only. A sender on 10 ms packets would sound chopped: two packets share one slot
   and half of them are dropped. Vesper's web app and desktop app both send 20 ms ([ADR 0014](decisions/0014-opus-packets-stay-20-ms.md)).
 - Echo cancellation (AEC3 through `sonora`) was only tested on a synthetic room, not with real speakers and a real mic. If it
