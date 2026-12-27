@@ -324,6 +324,7 @@ Other test commands:
 | `node scripts/bench-wasm.mjs chromium` | Real-browser speed of the built denoiser (needs `web/public/dsp` and Playwright; `PW_PKG` points at a `package.json` that has it). Prints median, p95, max and RTF over 20 s. Add `firefox`, or a CPU throttle rate such as `4` (Chromium, main thread). |
 | `docs/testing/latency.md` | Load test (12 speakers), loopback delay, `tc netem` loss. Manual. |
 | `just bench` | The benchmark suite: load, forwarding throughput, join and resume, per participant cost, the denoisers. About 5 minutes; a report in `docs/benchmarks/`. `just bench --quick` is a one minute smoke. See `docs/benchmarks/README.md`. |
+| `docs/testing/watch-cost.md` | What watching a share costs in the web app, per process, with `web/e2e/share-cost.mjs`. Manual, wants a GPU. |
 | `docs/testing/checkpoint.md` | The listening test against Discord. Manual, Toby signs off. |
 
 ### Two-browser test
