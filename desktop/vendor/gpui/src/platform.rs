@@ -69,6 +69,8 @@ use strum::EnumIter;
 use uuid::Uuid;
 
 pub use app_menu::*;
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+pub use blade::HeadlessAtlas; // vesper patch
 pub use keyboard::*;
 pub use keystroke::*;
 

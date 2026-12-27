@@ -107,7 +107,9 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   libopus through pkg-config. Watching a screen share needs nothing more: its VP8 decoder is the same static libvpx, behind checks in
   `desktop/vp8` ([ADR 0019](decisions/0019-libvpx-decodes-shares.md)). `VESPER_VP8_DECODER=rust` picks the pure Rust decoder
   (`vp8-decoder`) instead ([env.md](env.md)).
-- The desktop tests on Linux start a private `dbus-daemon` (package `dbus` on Arch, Debian and Ubuntu).
+- The desktop tests on Linux start a private `dbus-daemon` (package `dbus` on Arch, Debian and Ubuntu). `desktop/tests/atlas.rs`
+  needs a Vulkan driver; with no graphics card, Mesa's software one does (`mesa-vulkan-drivers` on Debian and Ubuntu,
+  `vulkan-swrast` on Arch).
 - Sending a screen share on Linux needs the PipeWire headers and libclang (the `pipewire` crate generates its bindings with
   bindgen). Arch: `pipewire` and `clang`; Debian and Ubuntu: `libpipewire-0.3-dev` and `libclang-dev`. Under Wayland it needs
   xdg-desktop-portal with a backend that has ScreenCast (GNOME, KDE or wlr). The encoder is libvpx, linked statically (above), so
