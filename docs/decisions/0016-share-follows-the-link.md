@@ -127,3 +127,23 @@ With that, a share is well over 1 Mbps when its link drops to that, and two more
   with the bigger one. Linux grants at most `net.core.rmem_max`, about 208 KiB unless raised.
 
 Not verified: a real network, Windows.
+
+## 2026-12-27: a viewer gets the top layer back without a keyframe
+
+A viewer of a share from Chromium who was thinned on a bad link came back to half the frame rate, and stayed there until the
+next keyframe. The SFU let a layer back in only at a frame whose DD says `Switch` for that layer. Chromium 158 says that of its
+layer 1 frames (every other one), and never of layer 2: those are all `Discardable`. The desktop app marks its own, so its shares
+were not affected.
+
+- **The filter now reads which frames a frame refers to**, also in the DD, and holds a frame back only if it is above the
+  viewer's layer or refers to a frame this viewer was not sent. A keyframe starts the list again. Without a DD it still waits for
+  VP8's `Y` bit. The choice of layers (loss, backoff, trial) is the same as before.
+- **What Chromium sends**, captured in the SFU: L1T3 with a DD on every frame, and nothing in VP8's own `TID` and `Y`. The tests in
+  `layers.rs` use those descriptors.
+
+Verified on bawn with headless Chromium 158 on both sides (the numbers are in
+[testing/latency.md](../testing/latency.md#a-viewer-on-a-squeezed-download)). Verified that the decoder is safe: a captured share
+of 1801 frames, thinned to layer 0 or 1 and back every 37 frames, decoded with libvpx. All 1363 frames that went out gave the same
+picture, bit for bit, as in the whole stream. A filter that looks only at the layer number got 40 pictures wrong.
+
+Not verified: a real network, Chrome on Windows, a browser with hardware VP8.

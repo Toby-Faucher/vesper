@@ -353,7 +353,7 @@ fn new_client(
         .clear_codecs()
         .enable_opus(true, false)
         .enable_vp8(true)
-        // The desktop client marks its temporal layers in the dependency descriptor (`layers.rs`).
+        // Chromium and the desktop client mark their temporal layers in the dependency descriptor (`layers.rs`).
         .set_extension(
             DD_EXTENSION_ID,
             Extension::with_serializer(dd::URI, dd::Serializer),

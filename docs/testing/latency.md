@@ -188,6 +188,28 @@ What it shows, for Chromium:
   640x360 after 15 s.
 - Not measured: Firefox (its stats have no `targetBitrate` or `qualityLimitationReason`), a real network, and an unloaded machine.
 
+#### A viewer on a squeezed download
+
+`LINK=down` squeezes the viewer's download instead, to 2.5 Mbps for 15 s (`SQUEEZE_KBPS` changes it), then leaves it free for 40 s.
+It starts once Alice sends at her full bitrate, so that a change of size, which brings a keyframe, does not hide a viewer that is
+stuck. The SFU takes temporal layers away from Bob and has to give them back
+([ADR 0016](../decisions/0016-share-follows-the-link.md)).
+
+`LINK=down SCREEN=640x360@30 PRESETS=smooth`, headless Chromium 158 on both sides, release server, bawn at load average 19 to 26,
+4 runs each, 2026-12-27. "Before" is v3.1.0's SFU. The two builds ran side by side.
+
+| | Before | After |
+|---|---|---|
+| Bob's fps, free | 29.3 to 29.8 | 29.3 to 30.0 |
+| Bob's fps, squeezed | 7.2 to 7.8 | 6.3 to 7.8 |
+| Bob's fps, free again, last 5 s | 14.6 to 15.0 | 28.8 to 29.8 |
+| Back to 80 % of the free rate after | never in 40 s (4 of 4) | 9 to 13 s |
+| Freezes, squeezed | 4 to 7 (5.0 to 7.6 s) | 4 to 7 (4.9 to 9.8 s) |
+| Freezes and keyframe requests, free again | 0 | 0 |
+
+The 9 to 13 s are the backoff and the trial of each layer. The freezes at the start of the squeeze are the same problem before and
+after: the full 4 Mbps go into a 2.5 Mbps link until the first reports of loss.
+
 #### Smooth's bitrate
 
 Smooth started at 8 Mbps at 60 fps until 2026-11-29 ([ADR 0013](../decisions/0013-share-presets.md)). To pick a lower start,

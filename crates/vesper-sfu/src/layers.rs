@@ -5,10 +5,12 @@
 //! (RTCP) show loss, and tries one back after a while. Not str0m's bandwidth estimate: with it str0m also paces each
 //! viewer's video to the estimate, and in the load test noisy estimates cost free viewers frames.
 //!
-//! A frame's layer comes from the VP8 payload descriptor (`TID`, what browsers send) or from the dependency descriptor
-//! (DD) header extension (what the desktop client sends: str0m's VP8 packetizer cannot write `TID`). Going down a layer
-//! is safe at any frame; going up waits for a frame the encoder marked as a switch point (VP8's `Y` bit, DD's
-//! `Switch`), or a keyframe. The SFU writes every frame again with new picture ids and no `TID`, so a viewer sees a
+//! A frame's layer comes from the dependency descriptor (DD) header extension (what Chromium and the desktop client
+//! send), or without one from the VP8 payload descriptor (`TID`). Going down a layer is safe at any frame. Going up, a
+//! viewer must not get a frame that refers to one it was not sent. The DD lists the frames each frame refers to, so the
+//! filter checks that list. It does not wait for the DD's `Switch` mark: Chromium marks its top layer `Discardable`
+//! only. `TID` has no such list, so there going up waits for VP8's `Y` bit. A keyframe takes every layer at once. The
+//! SFU writes every frame again with new picture ids and no `TID`, so a viewer sees a
 //! plain stream at a lower frame rate.
 
 use std::time::{Duration, Instant};
@@ -16,8 +18,7 @@ use std::time::{Duration, Instant};
 use str0m::format::CodecExtra;
 use str0m::media::MediaData;
 use str0m::rtp::dependency_descriptor::{
-    DecodeTargetIndication, DependencyDescriptor, DependencyDescriptorReceiver,
-    ReceivedDependencyDescriptor,
+    DependencyDescriptor, DependencyDescriptorReceiver, ReceivedDependencyDescriptor,
 };
 
 /// Temporal layers the SFU tells apart; a higher one counts as the top.
@@ -28,10 +29,22 @@ const TOP: u8 = LAYERS as u8 - 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FrameLayer {
     pub layer: u8,
-    /// A viewer that forwards the layers below can start taking this frame's layer here.
-    pub switch: bool,
+    pub needs: Needs,
     pub keyframe: bool,
 }
+
+/// What a viewer must have been sent to decode a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Needs {
+    /// From the DD: the frame's number, and the frames it refers to. Bit d is the frame d before it, and bit 63 is any
+    /// frame 63 or more before it.
+    Frames { number: i64, refs: u64 },
+    /// From VP8's `Y` bit: whether a viewer that gets the layers below can start taking this frame's layer here.
+    Below { switch: bool },
+}
+
+/// The last bit of a frame history: that frame and every older one.
+const OLDEST: u32 = u64::BITS - 1;
 
 /// The layer of each frame of one incoming video track.
 #[derive(Debug, Default)]
@@ -57,29 +70,31 @@ impl LayerReader {
         };
         if let Some(dd) = dd {
             let r = self.dd.receive(dd);
-            let ReceivedDependencyDescriptor::Parsed { descriptor, .. } = r else {
+            let ReceivedDependencyDescriptor::Parsed {
+                frame_number,
+                descriptor,
+            } = r
+            else {
                 return None;
             };
             let structure = self.dd.latest_shared_structure()?;
             let template = structure.template(descriptor.template_id)?;
-            let layer = template.temporal_layer_id.min(TOP);
-            // A switch point for the decode target of the frame's own layer.
-            let target = structure
-                .decode_targets()
+            let refs = descriptor
+                .frame_diffs
                 .iter()
-                .position(|t| t.spatial_layer_id == 0 && t.temporal_layer_id == layer);
-            let switch = target
-                .and_then(|i| descriptor.decode_target_indications.get(i))
-                .is_some_and(|d| *d == DecodeTargetIndication::Switch);
+                .fold(0, |refs, d| refs | 1 << u32::from(*d).min(OLDEST));
             return Some(FrameLayer {
-                layer,
-                switch,
+                layer: template.temporal_layer_id.min(TOP),
+                needs: Needs::Frames {
+                    number: frame_number,
+                    refs,
+                },
                 keyframe: vp8.is_keyframe,
             });
         }
         Some(FrameLayer {
             layer: vp8.layer_index.min(TOP),
-            switch: vp8.sync,
+            needs: Needs::Below { switch: vp8.sync },
             keyframe: vp8.is_keyframe,
         })
     }
@@ -216,53 +231,81 @@ impl Chooser {
     }
 }
 
-/// One viewer's forwarding of one track: the highest layer it gets now, moving towards a target.
+/// One viewer's forwarding of one track: which frames it gets, given the highest layer it should get.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LayerFilter {
-    current: u8,
     pub target: u8,
+    /// The highest layer forwarded now, moving towards the target. Only for a stream without a DD.
+    current: u8,
+    /// The number of the last frame with a DD.
+    last: i64,
+    /// The frames this viewer was not sent since the last keyframe: bit d is the frame d before `last`, and bit 63 is
+    /// any frame 63 or more before it.
+    withheld: u64,
 }
 
 impl Default for LayerFilter {
-    /// Every layer until a budget says otherwise.
+    /// Every layer until the viewer's loss says otherwise.
     fn default() -> Self {
         LayerFilter {
-            current: TOP,
             target: TOP,
+            current: TOP,
+            last: 0,
+            withheld: 0,
         }
     }
 }
 
 impl LayerFilter {
-    /// Whether to forward this frame. A keyframe takes the target at once (everything after it is decodable at any
-    /// layer); otherwise the filter goes down at once and up one layer at a switch point of that layer.
+    /// Whether to forward this frame. After a keyframe everything is decodable at any layer.
     pub fn forward(&mut self, f: FrameLayer) -> bool {
-        if f.keyframe || self.target < self.current {
-            self.current = self.target;
-        } else if self.target > self.current && f.switch && f.layer == self.current + 1 {
-            self.current += 1;
+        match f.needs {
+            Needs::Frames { number, refs } => {
+                self.withheld = if f.keyframe {
+                    0
+                } else {
+                    age(self.withheld, number.saturating_sub(self.last))
+                };
+                self.last = number;
+                let send = f.layer <= self.target && refs & self.withheld == 0;
+                self.withheld |= u64::from(!send);
+                send
+            }
+            Needs::Below { switch } => {
+                if f.keyframe || self.target < self.current {
+                    self.current = self.target;
+                } else if self.target > self.current && switch && f.layer == self.current + 1 {
+                    self.current += 1;
+                }
+                f.layer <= self.current
+            }
         }
-        f.layer <= self.current
     }
+}
 
-    /// The highest layer forwarded now.
-    #[cfg(test)]
-    pub fn current(&self) -> u8 {
-        self.current
-    }
+/// A frame history `frames` later: each bit moves up, and what passes the last bit stays in it.
+fn age(history: u64, frames: i64) -> u64 {
+    let by = u32::try_from(frames.max(0)).unwrap_or(u32::MAX).min(OLDEST);
+    let oldest = history >> (OLDEST - by) != 0;
+    history << by | u64::from(oldest) << OLDEST
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use str0m::format::Vp8CodecExtra;
 
-    /// L1T3's layers, frame by frame, as libwebrtc sends them: switch points on the first layer 1 and 2 frames after
+    use super::*;
+    use crate::testing::{l1t3_descriptor, l1t3_structure};
+
+    /// L1T3's layers, frame by frame, as VP8's `TID` and `Y` say them: switch points on the first layer 1 and 2 frames after
     /// each layer 0 frame of an 8 frame cycle.
     fn l1t3(n: usize) -> FrameLayer {
         let layer = [0, 2, 1, 2][n % 4];
         FrameLayer {
             layer,
-            switch: n % 8 < 4 && layer > 0,
+            needs: Needs::Below {
+                switch: n % 8 < 4 && layer > 0,
+            },
             keyframe: n == 0,
         }
     }
@@ -334,18 +377,18 @@ mod tests {
         // 12..16 has no switch points. 17 is one for layer 2, but layer 1 comes first: 18 is its switch point, then
         // 19 is layer 2's.
         assert_eq!(got(&mut f, 12, 24), [0, 0, 1, 2, 0, 2, 1, 2]);
-        assert_eq!(f.current(), 2);
+        assert_eq!(f.current, 2);
         f.target = 1;
         assert_eq!(got(&mut f, 24, 28), [0, 1]);
         // A keyframe takes the target at once.
         f.target = 2;
         let key = FrameLayer {
             layer: 0,
-            switch: false,
+            needs: Needs::Below { switch: false },
             keyframe: true,
         };
         assert!(f.forward(key));
-        assert_eq!(f.current(), 2);
+        assert_eq!(f.current, 2);
     }
 
     #[test]
@@ -364,5 +407,175 @@ mod tests {
         }
         assert_eq!(r.cumulative(), [120_000, 180_000, 240_000]);
         assert_eq!(r.top(), 2);
+    }
+
+    /// The dependency descriptors of a share's first 17 frames, captured in the SFU from Chromium 158 (web app, L1T3,
+    /// 2026-12-27). The keyframe's has the structure. From frame 2 the templates repeat every 8 frames, as in the whole
+    /// capture of 1801 frames, up to each next keyframe.
+    const CHROMIUM_KEY: &str = "8000018002044eaaaf2860414d34538a094040efc086c0";
+    const CHROMIUM: [&str; 16] = [
+        "850002", "830003", "850004", "820005", "860006", "840007", "850008", "810009", "85000a",
+        "83000b", "85000c", "82000d", "86000e", "84000f", "850010", "810011",
+    ];
+
+    /// A frame as the SFU reads it, its number, and the numbers of the frames it refers to, straight from the DD.
+    type Read = (FrameLayer, u64, Vec<u64>);
+
+    /// A share's frames, the first a keyframe, as the SFU reads them from their DDs.
+    fn read(dds: impl Iterator<Item = DependencyDescriptor>) -> Vec<Read> {
+        let mut reader = LayerReader::default();
+        let mut structure = None;
+        dds.enumerate()
+            .map(|(i, dd)| {
+                let parsed = dd.parse(structure.as_ref()).unwrap();
+                structure = structure.take().or(parsed.attached_structure);
+                let number = u64::from(parsed.truncated_frame_number);
+                let refs = parsed.frame_diffs.iter().map(|d| number - u64::from(*d));
+                // With a DD, Chromium leaves the layer, the `Y` bit and the picture id out of VP8's own descriptor.
+                let vp8 = vp8(None, i == 0);
+                let frame = reader.read_parts(&vp8, Some(&dd)).unwrap();
+                (frame, number, refs.collect())
+            })
+            .collect()
+    }
+
+    fn vp8(picture_id: Option<u64>, is_keyframe: bool) -> CodecExtra {
+        CodecExtra::Vp8(Vp8CodecExtra {
+            discardable: false,
+            sync: false,
+            layer_index: 0,
+            picture_id,
+            tl0_picture_id: None,
+            is_keyframe,
+        })
+    }
+
+    /// `n` frames of that capture. Later frames repeat the last 8 with new frame numbers.
+    fn chromium(n: usize) -> Vec<Read> {
+        let dd = |i: usize| {
+            let hex = match i {
+                0 => CHROMIUM_KEY,
+                1..=16 => CHROMIUM[i - 1],
+                _ => CHROMIUM[8 + (i - 1) % 8],
+            };
+            let mut dd: Vec<u8> = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect();
+            dd[1..3].copy_from_slice(&(i as u16 + 1).to_be_bytes());
+            DependencyDescriptor::from_bytes(dd).unwrap()
+        };
+        read((0..n).map(dd))
+    }
+
+    /// `n` frames as the desktop app sends them.
+    fn desktop(n: usize) -> Vec<Read> {
+        let structure = l1t3_structure();
+        read((0..n as u64).map(|i| l1t3_descriptor(&structure, i)))
+    }
+
+    /// Forward `frames` with the target that `target(i)` says, and check that no forwarded frame refers to one that was
+    /// not. Returns which frames went out.
+    fn forwarded(frames: &[Read], target: impl Fn(usize) -> u8) -> Vec<bool> {
+        let mut f = LayerFilter::default();
+        let mut sent = std::collections::HashSet::new();
+        let went = |(i, (frame, number, refs)): (usize, &Read)| {
+            f.target = target(i);
+            let go = f.forward(*frame);
+            if go {
+                assert!(
+                    refs.iter().all(|r| sent.contains(r)),
+                    "frame {number} refers to {refs:?}, not all sent"
+                );
+                sent.insert(*number);
+            }
+            go
+        };
+        frames.iter().enumerate().map(went).collect()
+    }
+
+    #[test]
+    fn a_share_gets_back_to_every_frame_without_a_keyframe() {
+        for (frames, down) in [
+            (chromium(80), 0),
+            (chromium(80), 1),
+            (desktop(80), 0),
+            (desktop(80), 1),
+        ] {
+            // Down for 24 frames, then up at any place in the 8 frame cycle.
+            for back in 40..48 {
+                let went = forwarded(&frames, |i| if (16..back).contains(&i) { down } else { 2 });
+                let count = |r: std::ops::Range<usize>| went[r].iter().filter(|w| **w).count();
+                assert_eq!(count(0..16), 16, "every frame at first");
+                assert_eq!(count(16..40), [6, 12][usize::from(down)], "thinned");
+                assert_eq!(
+                    count(back + 8..80),
+                    80 - back - 8,
+                    "from layer {down} at {back}: every frame within one cycle"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_target_makes_a_frame_go_out_without_the_frames_it_refers_to() {
+        // A new target every few frames, at every place of the cycle (a fixed pseudo-random walk).
+        let mut x = 1u32;
+        let targets: Vec<u8> = (0..4000)
+            .scan(2, |t, _| {
+                x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                if (x >> 16).is_multiple_of(5) {
+                    *t = ((x >> 20) % 3) as u8;
+                }
+                Some(*t)
+            })
+            .collect();
+        for frames in [chromium(4000), desktop(4000)] {
+            let went = forwarded(&frames, |i| targets[i]);
+            for (i, (frame, ..)) in frames.iter().enumerate() {
+                assert!(frame.layer > 0 || went[i], "layer 0 always goes out");
+                assert!(
+                    frame.layer <= targets[i] || !went[i],
+                    "never over the target"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_reference_past_the_history_counts_as_withheld_if_anything_that_old_was() {
+        let frame = |number, diff: u32, layer| FrameLayer {
+            layer,
+            needs: Needs::Frames {
+                number,
+                refs: 1 << diff.min(OLDEST),
+            },
+            keyframe: false,
+        };
+        let mut f = LayerFilter {
+            target: 0,
+            ..Default::default()
+        };
+        assert!(!f.forward(frame(1, 1, 1)));
+        f.target = 2;
+        assert!(f.forward(frame(2, 2, 0)));
+        assert!(!f.forward(frame(500, 499, 2)), "refers to frame 1");
+        assert!(f.forward(frame(501, 2, 2)));
+        assert_eq!(age(1, 63), 1 << 63);
+        assert_eq!(age(1 << 63 | 1, 1), 1 << 63 | 2);
+        assert_eq!(age(0, i64::MAX), 0);
+        assert_eq!(age(5, -3), 5);
+    }
+
+    #[test]
+    fn a_share_without_layers_goes_out_whole_at_any_target() {
+        // Firefox: no DD, and no layer in VP8's own descriptor.
+        let mut reader = LayerReader::default();
+        let mut f = LayerFilter::default();
+        for n in 0..40 {
+            let vp8 = vp8(Some(n), n == 0);
+            f.target = (n / 5 % 3) as u8;
+            assert!(f.forward(reader.read_parts(&vp8, None).unwrap()), "{n}");
+        }
     }
 }

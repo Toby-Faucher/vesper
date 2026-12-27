@@ -321,8 +321,9 @@ unit tests in `hub.rs` and `voice.rs`.
   track only from an m-line the client sends on. The web's and the desktop's video m-lines are send-only, for their own share
   (the desktop's capture and encoder: [ADR 0011](decisions/0011-desktop-screen-share-send.md)).
 - Temporal layers ([ADR 0016](decisions/0016-share-follows-the-link.md), `layers.rs`): shares are VP8 in three temporal layers (L1T3).
-  The SFU reads each frame's layer from the dependency descriptor (the desktop's) or VP8's payload descriptor (the web's), and drops
+  The SFU reads each frame's layer from the dependency descriptor (Chromium and the desktop app send one) or VP8's payload descriptor, and drops
   the top layers for a viewer whose receiver reports show loss: down a layer on a report over 5 %, one back on trial after a backoff.
+  A frame that refers to one this viewer was not sent is not forwarded either.
   A dropped frame counts as `vesper_sfu_media_dropped_total{kind="video",reason="layer"}`. Each client's str0m stats run every second for it.
 - Keyframes: `watch(viewer, sharer, true)` sends the sharer a PLI, so the new viewer gets a picture right away. A viewer's own PLI or FIR on a
   forwarded video goes to the sharer as the same kind. Both go through one limiter per sharer's track (`keyframe.rs`): a request after a
