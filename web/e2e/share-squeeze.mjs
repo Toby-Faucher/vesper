@@ -5,18 +5,21 @@
 // freezes, keyframe requests, keyframes, QP as a measure of blockiness, size), then a summary of each stretch.
 // A measurement: it fails only if no video gets through at all. Needs ../target/release/vesper-server and dist/.
 // Run: node e2e/share-squeeze.mjs. PRESETS=smooth runs only those presets (comma-separated); KBPS=4000 moves the bitrate
-// slider there instead of keeping the preset's bitrate.
+// slider there instead of keeping the preset's bitrate. LINK=down squeezes each viewer's download instead, to 2.5 Mbps
+// (SQUEEZE_KBPS=n: another rate, in either direction), and then runs 40 s free: the SFU takes bob's temporal layers away
+// and has to give them back. Only the web sender's own keyframes and bob's requests may help it, so both are printed.
 import assert from 'node:assert/strict';
 import { browser, cli, openRoom, signup, sleep, startServer, udpPort, until } from './lib.mjs';
 import { relay } from './relay.mjs';
 
-const SQUEEZE_KBPS = 1000;
+const DOWN = process.env.LINK === 'down';
+const SQUEEZE_KBPS = Number(process.env.SQUEEZE_KBPS ?? (DOWN ? 2500 : 1000));
 const STRETCHES = process.env.QUICK
   ? [['free', 4, 0], ['squeezed', 4, SQUEEZE_KBPS]]
   : [
       ['free', 10, 0],
       ['squeezed', 15, SQUEEZE_KBPS],
-      ['free again', 15, 0],
+      ['free again', DOWN ? 40 : 15, 0],
     ];
 
 // A 1280x720 canvas that redraws 30 times a second, so the encoder always has new content (as share.mjs). SCREEN=1920x1080@60
@@ -81,6 +84,8 @@ const join = async (page) => {
 };
 
 const link = await relay(udpPort);
+const squeeze = (kbps) => (DOWN ? link.setDownKbps(kbps) : link.setUpKbps(kbps));
+const passage = DOWN ? link.down : link.stats;
 process.env.VESPER_PUBLIC_HOST = '127.0.0.1';
 process.env.VESPER_UDP_PORT_PUBLIC = String(link.port);
 const stop = await startServer();
@@ -112,18 +117,27 @@ try {
     if (process.env.KBPS) await dialog.getByRole('slider').fill(process.env.KBPS);
     await dialog.getByRole('button', { name: 'Start sharing' }).click();
     await until('bob gets frames', 15000, async () => ((await video(bob.page)).in?.framesDecoded ?? 0) > 30);
-    link.setUpKbps(0);
+    squeeze(0);
     await sleep(8000); // let the start (and the estimate after the last squeeze) settle: the first stretch is the steady state
+    if (DOWN) {
+      // Full bitrate first: a sender still climbing sends less than the squeezed link takes, and changes size with a keyframe.
+      // Firefox has no targetBitrate: nothing to wait for.
+      let steady = 0;
+      await until('alice sends at a steady full bitrate', 90000, async () => {
+        steady = ((await video(alice.page)).out?.targetBitrate ?? Infinity) > SQUEEZE_KBPS * 1400 ? steady + 1 : 0;
+        return steady >= 30;
+      });
+    }
 
-    console.log(`\n== ${preset}: alice's upload free, then ${SQUEEZE_KBPS} kbps, then free`);
+    console.log(`\n== ${preset}: ${DOWN ? "bob's download" : "alice's upload"} free, then ${SQUEEZE_KBPS} kbps, then free`);
     console.log('  s  link    | alice: target kbps sent fps size     limit      keyfr | bob: fps freezes(ms) pli keyfr  qp  size');
     let prev = { a: await video(alice.page), b: await video(bob.page) };
     const summary = [];
     let t = 0;
     for (const [name, secs, kbps] of STRETCHES) {
-      link.setUpKbps(kbps);
+      squeeze(kbps);
       const rows = [];
-      const [dropped0, passed0] = [link.stats.dropped, link.stats.passed];
+      const [dropped0, passed0] = [passage.dropped, passage.passed];
       for (let i = 0; i < secs; i++) {
         await sleep(1000); // one sample a second: a rate over a fixed window
         t++;
@@ -170,8 +184,9 @@ try {
         pli: sum('pli'),
         keyframes: sum('keyDec'),
         qp: qps.length ? Math.round(qps.reduce((x, y) => x + y, 0) / qps.length) : null,
-        linkPassed: link.stats.passed - passed0,
-        linkDropped: link.stats.dropped - dropped0,
+        linkPassed: passage.passed - passed0,
+        linkDropped: passage.dropped - dropped0,
+        lastFps: +(rows.slice(-5).reduce((n, r) => n + r.fps, 0) / Math.min(5, rows.length)).toFixed(1),
         fpsBackAfterS: name === 'free' ? null : back < 0 ? 'not within the stretch' : back + 1,
       };
       summary.push(s);
