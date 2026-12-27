@@ -56,6 +56,14 @@ Window::replace_image shows another picture of the same size where the last one 
 and presents the last scene again, with no layout and no paint. A watched share's picture changes up to 60 times a second,
 and each change laid out and painted the whole window. Window::waits_to_present says whether the last one is still to be
 shown. Apply it again when updating, unless the new release can change an image's pixels in place.
+In blade_atlas.rs (Linux) copies to the GPU wait for the next frame, and a picture replaced and then removed before that
+frame left its copy waiting: the next frame looked up a texture that was gone and panicked, or copied into the texture that
+had taken its place in the list. That ended the app when a watched share changed size or ended just after a new picture.
+Now a tile's waiting copy goes when the tile is removed or replaced again, and a texture's waiting initialization goes with
+the texture. The DirectX and Metal atlases write to the texture at once and have nothing waiting. Keep this with the
+fourth change too: it also covers a picture inserted and removed before a frame.
+For its tests only (src/platform/blade/headless_atlas.rs, a new file, with lines in src/platform.rs, src/platform/blade.rs
+and blade_atlas.rs): HeadlessAtlas drives the real atlas on a Vulkan driver with no window (desktop/tests/atlas.rs).
 
 A ninth change (src/window.rs and src/elements/div.rs): Window::redraw_view draws a cached view again in the frame being
 built. Vesper's message list keeps its last picture (AnyView::cached), and the window's render finds out what changed in

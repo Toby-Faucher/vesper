@@ -157,13 +157,14 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-archives
-          key: apt-desktop-v1-${{ runner.os }}
-      # Only what the build links or reads headers from: Vulkan is loaded at run time (ash) and nothing uses OpenSSL.
+          key: apt-desktop-v2-${{ runner.os }}
+      # What the build links or reads headers from (nothing uses OpenSSL), and Vulkan with Mesa's software driver, which
+      # tests/atlas.rs loads at run time.
       # libx11-xcb-dev (and with it libx11-dev) is for the x11 crate's build script, which looks them up with pkg-config.
       - run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev
           libx11-xcb-dev libwayland-dev libfontconfig-dev libfreetype-dev libasound2-dev libopus-dev libpipewire-0.3-dev
-          libclang-dev pkg-config
+          libclang-dev pkg-config libvulkan1 mesa-vulkan-drivers
       - run: sudo chown -R "$USER" ~/apt-archives
       # Static libvpx for the share encoder (scripts/build-libvpx.sh), kept until the script changes.
       - id: libvpx

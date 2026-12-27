@@ -107,6 +107,18 @@ impl BladeAtlas {
     }
 }
 
+// vesper patch: for `HeadlessAtlas`.
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+impl BladeAtlas {
+    pub(super) fn waiting(&self) -> usize {
+        self.0.lock().uploads.len()
+    }
+
+    pub(super) fn raw_texture(&self, id: AtlasTextureId) -> gpu::Texture {
+        self.0.lock().storage[id].raw
+    }
+}
+
 impl PlatformAtlas for BladeAtlas {
     fn get_or_insert_with<'a>(
         &self,
@@ -135,6 +147,7 @@ impl PlatformAtlas for BladeAtlas {
         let Some(tile) = lock.tiles_by_key.remove(old) else {
             return false;
         };
+        lock.forget_uploads(&tile);
         lock.upload_texture(tile.texture_id, tile.bounds, bytes);
         lock.tiles_by_key.insert(new, tile);
         true
@@ -147,6 +160,7 @@ impl PlatformAtlas for BladeAtlas {
             return;
         };
         let id = tile.texture_id;
+        lock.forget_uploads(&tile);
 
         let Some(texture_slot) = lock.storage[id.kind].textures.get_mut(id.index as usize) else {
             return;
@@ -158,6 +172,8 @@ impl PlatformAtlas for BladeAtlas {
                 lock.storage[id.kind]
                     .free_list
                     .push(texture.id.index as usize);
+                // vesper patch: its place in the list is empty now, or the next texture's.
+                lock.initializations.retain(|i| *i != id);
                 // vesper patch: was `texture.destroy(&lock.gpu)`, while the last frame may still sample it (a GPU hang).
                 lock.retired.push(texture);
             } else {
@@ -267,6 +283,13 @@ impl BladeAtlasState {
     fn upload_texture(&mut self, id: AtlasTextureId, bounds: Bounds<DevicePixels>, bytes: &[u8]) {
         let data = self.upload_belt.alloc_bytes(bytes, &self.gpu);
         self.uploads.push(PendingUpload { id, bounds, data });
+    }
+
+    // vesper patch: every waiting copy is for a tile still in use. One left behind by a removed picture made `flush` look
+    // up a texture that was gone (a panic), or went to the texture that took its place in the list.
+    fn forget_uploads(&mut self, tile: &AtlasTile) {
+        self.uploads
+            .retain(|u| u.id != tile.texture_id || u.bounds != tile.bounds);
     }
 
     fn flush_initializations(&mut self, encoder: &mut gpu::CommandEncoder) {
