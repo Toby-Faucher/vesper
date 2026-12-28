@@ -26,6 +26,7 @@ pub mod tvbox;
 pub mod uploads;
 pub mod voice;
 pub mod ws;
+pub mod youtube;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -84,6 +85,8 @@ pub struct AppState {
     pub voice: Voice,
     pub push: Push,
     pub passkeys: Arc<api_passkeys::Passkeys>,
+    /// None: no key, so no YouTube videos on a call's TV.
+    pub youtube: Option<Arc<youtube::YouTube>>,
 }
 
 /// The `/api` routes, with the Origin check, the body cap and the body timeouts.
@@ -195,9 +198,18 @@ pub async fn start_with_sfu(
     if push.public_key().is_none() {
         info!("web push is off: VESPER_ORIGIN is not https and VESPER_PUSH_SUBJECT is unset");
     }
+    let youtube = match &cfg.youtube_key {
+        Some(key) => {
+            voice.turn_youtube_on();
+            let yt = youtube::YouTube::new(key.clone(), cfg.youtube_stub);
+            Some(Arc::new(yt.map_err(std::io::Error::other)?))
+        }
+        None => None,
+    };
     let state = AppState {
         store,
         push,
+        youtube,
         passkeys: Arc::new(api_passkeys::Passkeys::new(&cfg.origin)),
         cfg: Arc::new(cfg),
         limits: Limiter::default(),
@@ -329,7 +341,8 @@ pub async fn serve(
         .layer(middleware::from_fn_with_state(
             Arc::new(Guard {
                 web_dir: cfg.web_dir.clone(),
-                csp: HeaderValue::from_str(&csp(&cfg.origin)).map_err(std::io::Error::other)?,
+                csp: HeaderValue::from_str(&csp(&cfg.origin, cfg.youtube_key.is_some()))
+                    .map_err(std::io::Error::other)?,
                 https: cfg.origin.starts_with("https://"),
             }),
             guard,
@@ -430,18 +443,25 @@ async fn health(State(st): State<ws::WsState>) -> (StatusCode, axum::Json<serde_
 /// DSP worker compile the denoiser; `'unsafe-inline'` is for styles only (Svelte writes `style`
 /// attributes). Scripts stay strict: no `'unsafe-eval'`, no inline script.
 ///
+/// `youtube` lets the page show YouTube's own player and no other frame (ADR 0022). That frame is another origin, so it cannot
+/// read the page. Without a key for YouTube the policy stays as tight as it was.
+///
 /// Panics unless `origin` is already a normalised origin: it is pasted into the policy, so a
 /// `;` or quote in it would add a directive or a source.
-pub fn csp(origin: &str) -> String {
+pub fn csp(origin: &str, youtube: bool) -> String {
     assert!(
         config::normalise_origin(origin).as_deref() == Ok(origin),
         "csp: not a normalised origin"
     );
     let ws = format!("ws{}", origin.strip_prefix("http").unwrap_or(origin));
+    let frames = match youtube {
+        true => "frame-src https://www.youtube-nocookie.com; ",
+        false => "",
+    };
     format!(
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; \
          connect-src 'self' {ws}; img-src 'self' blob:; media-src 'self' blob:; \
-         style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; \
+         style-src 'self' 'unsafe-inline'; {frames}object-src 'none'; base-uri 'none'; \
          frame-ancestors 'none'; form-action 'self'"
     )
 }

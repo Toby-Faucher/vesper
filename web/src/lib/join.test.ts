@@ -251,6 +251,7 @@ describe('joinRoom', () => {
     t.emit({ type: 'error', code: 'bad_message', message: 'x' });
     expect(t.onError).toHaveBeenCalledOnce();
     expect(t.onError.mock.calls[0][0].message).not.toMatch(/bad_message/);
+    expect(t.onError.mock.calls[0][0]).toMatchObject({ said: 'x' }); // the TV shows the server's own words
     t.close();
     expect(FakePC.last.closed).toBe(false); // kept for a resume; the caller closes it if the call ends
     expect(t.stop).not.toHaveBeenCalled();

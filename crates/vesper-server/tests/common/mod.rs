@@ -19,6 +19,7 @@ use vesper_server::hub::Hub;
 use vesper_server::limits::Limiter;
 use vesper_server::push::Push;
 use vesper_server::voice::Voice;
+use vesper_server::youtube::YouTube;
 use vesper_server::{AppState, cli, router};
 use vesper_sfu::{Sfu, SfuConfig, SfuHandle};
 use vesper_store::{NewAccount, NewSession, Store, now_ms};
@@ -68,6 +69,8 @@ pub fn config(data: &TempDir) -> Config {
         sounds_add: vesper_protocol::Role::Member,
         dev_autologin: None,
         tv_token_sha256: None,
+        youtube_key: None,
+        youtube_stub: None,
     }
 }
 
@@ -99,15 +102,21 @@ impl TestServer {
         let push = Push::new(store.clone(), hub.clone(), cfg.push_subject.clone(), true)
             .await
             .unwrap();
+        let voice = Voice::new(
+            sfu.clone(),
+            hub.clone(),
+            cfg.max_room_size,
+            cfg.ring_timeout,
+        );
+        let youtube = cfg.youtube_key.clone().map(|key| {
+            voice.turn_youtube_on();
+            Arc::new(YouTube::new(key, cfg.youtube_stub).unwrap())
+        });
         let state = AppState {
             push,
             store,
-            voice: Voice::new(
-                sfu.clone(),
-                hub.clone(),
-                cfg.max_room_size,
-                cfg.ring_timeout,
-            ),
+            voice,
+            youtube,
             passkeys: Arc::new(vesper_server::api_passkeys::Passkeys::new(&cfg.origin)),
             cfg: Arc::new(cfg),
             limits: Limiter::default(),

@@ -79,6 +79,8 @@ impl Server {
             sounds_add: vesper_protocol::Role::Member,
             dev_autologin: None,
             tv_token_sha256: None,
+            youtube_key: None,
+            youtube_stub: None,
         };
         let sfu = vesper_sfu::Sfu::spawn(vesper_sfu::SfuConfig {
             bind: "127.0.0.1:0".parse().unwrap(),
@@ -93,6 +95,7 @@ impl Server {
             .await
             .unwrap();
         let state = AppState {
+            youtube: None,
             push,
             store,
             voice: vesper_server::voice::Voice::new(sfu.clone(), hub.clone(), 12, cfg.ring_timeout),

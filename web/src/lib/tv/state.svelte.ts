@@ -18,6 +18,8 @@ class Store {
   at = $state(0);
   /** The panel is open on the call room's page. */
   open = $state(true);
+  /** I pressed "Watch with the call": YouTube's player may load, until this TV goes off. */
+  watching = $state(false);
   /** Why the server refused what I just did. */
   notice = $state('');
   /** The TV of the call I am in, or null while it is off. */
@@ -34,6 +36,7 @@ export function onTvMsg(m: ServerMsg): void {
   if (m.type !== 'tv_state') return;
   // A TV that comes on shows itself, also after someone hid the last one.
   if (m.tv && !tv.last) tv.open = true;
+  if (!m.tv) tv.watching = false;
   Object.assign(tv, { room: m.room_id, last: m.tv, at: performance.now() });
 }
 
@@ -64,6 +67,6 @@ $effect.root(() => {
   $effect(() => session.sig?.onMessage(onTvMsg));
   // The call ended: its TV is not the next call's.
   $effect(() => {
-    if (voice.joinedRoom === null) Object.assign(tv, { room: null, last: null, notice: '' });
+    if (voice.joinedRoom === null) Object.assign(tv, { room: null, last: null, notice: '', watching: false });
   });
 });

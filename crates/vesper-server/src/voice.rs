@@ -102,6 +102,8 @@ struct State {
     next_tv: u64,
     /// The TV's own machine, while it is connected (ADR 0023). One, so its browser is in one call at a time.
     tvbox: Option<TvBox>,
+    /// The server can look YouTube videos up.
+    youtube: bool,
 }
 
 /// The connected machine with the TV's browser.
@@ -261,8 +263,7 @@ impl State {
             .as_ref()
             .filter(|b| b.on.is_none_or(|on| on.room == room));
         Services {
-            // Off until the server can look videos up (ADR 0022).
-            youtube: false,
+            youtube: self.youtube,
             browser: b.is_some(),
             files: b.map(|b| b.files.clone()).unwrap_or_default(),
             screen: b
@@ -445,6 +446,11 @@ impl Voice {
             join_locks: JoinLocks::default(),
             state: Mutex::default(),
         }))
+    }
+
+    /// The server has a key for YouTube, so TVs may play its videos (ADR 0022).
+    pub fn turn_youtube_on(&self) {
+        self.lock().youtube = true;
     }
 
     pub fn sfu_alive(&self) -> bool {

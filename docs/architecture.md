@@ -798,7 +798,12 @@ Alt+1; both pages start it; Admin > Sounds lists it), and on the desktop `sounds
 - The clock (`TvClock`) is relative to when it was sent, so clients need no server time. A `countdown` card counts in 3 s each
   time it starts.
 - Rate limits, per user: 5 suggestions, then one every 10 s; 10 other messages, then two a second.
-- `youtube` is on the wire and refused for now: `Tv.youtube` is false. `web` and `file` need the TV's machine (`Tv.browser`).
+- `youtube` needs `VESPER_YOUTUBE_API_KEY` (`Tv.youtube`). For each new suggestion the server asks YouTube's Data API (`youtube.rs`, 2.5 s at
+  most) and refuses a video that is gone, may not be embedded, is live, or is for signed-in adults. A suggestion without a name gets
+  the video's title. Nobody else asks YouTube until a person presses "Watch with the call". Then that person's page loads
+  YouTube's own player in a frame (`TvYouTube.svelte`), and `lib/tv/youtube.ts` keeps it on the clock with play, pause and seek
+  messages. It never starts one that is less than half in view. A pause in the player itself is that person's own.
+- `web` and `file` need the TV's machine (`Tv.browser`).
 - The TV's machine ([ADR 0023](decisions/0023-tv-browser.md), [tv.md](tv.md)): the program `tv/` connects to `/ws/tv` with
   `Authorization: Bearer <token>` (`tvbox.rs`; 404 without `VESPER_TV_TOKEN_SHA256`, 401 for another token, 429 past 20
   connections and messages in a row, then one a second) and speaks `ToTv` and
@@ -817,7 +822,8 @@ Alt+1; both pages start it; Admin > Sounds lists it), and on the desktop `sounds
 Tests: `tv.rs` (the rules and the clock), `tests/signaling.rs` (`the_tvs_machine_shows_what_won_and_obeys_only_the_holder`,
 `the_tvs_token_opens_only_its_own_socket`, `a_tv_whose_machine_goes_away_shows_nothing`, `a_call_votes_and_only_the_holder_controls`,
 `the_tv_follows_who_is_in_the_call`, `a_moderator_turns_a_held_tv_off`, `suggestions_are_rate_limited`), web `lib/tv/*.test.ts`,
-and the e2e `tv.mjs` (two Chromium browsers) and `tv-browser.mjs` (with the TV's machine; not in CI, [tv.md](tv.md#test)).
+`a_youtube_video_is_looked_up_before_it_is_suggested`,
+and the e2e `tv.mjs` (two Chromium browsers), `tv-youtube.mjs` (stand-ins for YouTube's API and player) and `tv-browser.mjs` (with the TV's machine; not in CI, [tv.md](tv.md#test)).
 
 ## Performance
 

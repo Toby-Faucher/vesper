@@ -67,6 +67,10 @@ pub struct Config {
     /// SHA-256 of the token the TV's own machine signs in with (`VESPER_TV_TOKEN_SHA256`). None: this server has no such
     /// machine, and `/ws/tv` is 404.
     pub tv_token_sha256: Option<[u8; 32]>,
+    /// The key for YouTube's Data API (`VESPER_YOUTUBE_API_KEY`), a secret. None: the TV plays no YouTube videos.
+    pub youtube_key: Option<crate::youtube::Key>,
+    /// Tests only: ask this address on the server's own machine in place of YouTube (`VESPER_YOUTUBE_API_STUB`).
+    pub youtube_stub: Option<SocketAddr>,
 }
 
 /// 64 hex characters as 32 bytes.
@@ -215,6 +219,25 @@ impl Config {
                 Some(v) => Some(sha256_hex(v).ok_or(
                     "VESPER_TV_TOKEN_SHA256: must be the 64 hex characters `vesper-server tv-token` prints",
                 )?),
+            },
+            youtube_key: match get("VESPER_YOUTUBE_API_KEY").as_deref() {
+                None | Some("") => None,
+                // The value is not repeated: it is a secret.
+                Some(v) => Some(
+                    crate::youtube::Key::new(v)
+                        .ok_or("VESPER_YOUTUBE_API_KEY: has a character that no key has")?,
+                ),
+            },
+            youtube_stub: match get("VESPER_YOUTUBE_API_STUB").as_deref() {
+                None | Some("") => None,
+                Some(v) => Some(
+                    v.parse()
+                        .ok()
+                        .filter(|a: &SocketAddr| a.ip().is_loopback())
+                        .ok_or(format!(
+                            "VESPER_YOUTUBE_API_STUB={v}: must be an address on this machine, such as 127.0.0.1:9000"
+                        ))?,
+                ),
             },
         })
     }
@@ -462,6 +485,23 @@ mod tests {
                 !with(&bad).unwrap_err().contains(&bad),
                 "the value is in the error"
             );
+        }
+    }
+
+    #[test]
+    fn the_youtube_key_is_never_shown() {
+        let with = |v: &str| lookup(&[("VESPER_YOUTUBE_API_KEY", v)]);
+        assert!(lookup(&[]).unwrap().youtube_key.is_none());
+        assert!(with("").unwrap().youtube_key.is_none());
+        let shown = format!("{:?}", with("test-key-1").unwrap());
+        assert!(shown.contains("youtube_key: Some(***)"), "{shown}");
+        assert!(!shown.contains("test-key-1"));
+        assert!(!with("test key 1").unwrap_err().contains("test key 1"));
+        let stub = |v: &str| lookup(&[("VESPER_YOUTUBE_API_STUB", v)]);
+        assert!(stub("127.0.0.1:9000").unwrap().youtube_stub.is_some());
+        for bad in ["10.0.0.1:9000", "example.com:80"] {
+            let why = stub(bad).unwrap_err();
+            assert!(why.contains("must be an address on this machine"), "{why}");
         }
     }
 
