@@ -4,6 +4,7 @@
 //
 // The TV's machine is started here (Linux: Xvfb, pulseaudio, parec and chromium on PATH, and the built tv/ program), or with
 // TV_MACHINE=1 is one that connects by itself: tv/nix/test.nix, which gives it the token and the address.
+// TV_OLD=1: the machine's program is one from before tabs (3.3.0).
 // Needs dist/ and a server like the other tests. TV_SHOTS=<dir> saves pictures and the frames of a recording. Run: node e2e/tv-browser.mjs
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
@@ -15,7 +16,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { browser, cli, cspViolations, openRoom, ORIGIN, signup, sleep, startServer, track, until } from './lib.mjs';
 
-const { TV_MACHINE, TV_PAGE, TV_SHOTS, TV_BIN = fileURLToPath(new URL('../../tv/target/release/vesper-tv', import.meta.url)) } = process.env;
+const { TV_MACHINE, TV_OLD, TV_PAGE, TV_SHOTS, TV_BIN = fileURLToPath(new URL('../../tv/target/release/vesper-tv', import.meta.url)) } = process.env;
 const FILE = process.env.TV_FILE; // a video in the TV's folder, for example Big Buck Bunny
 const shot = async (page, name) => TV_SHOTS && page.screenshot({ path: `${TV_SHOTS}/${name}.png` });
 const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
@@ -24,9 +25,14 @@ const p95 = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length * 0.95)];
 // The page the TV opens, and what it told us.
 const said = [];
 const html = await readFile(new URL('./fixtures/tv-page.html', import.meta.url));
+// A page that opens others: a link, a window with a size, and thirty windows on one click. Each is as big as half the screen.
+const links = `<!doctype html><title>Links</title><style>body { margin: 0; background: #216; } a, button { position: absolute; top: 0; height: 1080px; width: 640px; font: 60px sans-serif; color: #fff; background: #428; border: 4px solid #fff; }</style>
+<a href="/two" target="_blank">A link</a><button style="left: 640px" onclick="open('/three', '', 'width=500,height=400')">A window</button>
+<button style="left: 1280px" onclick="for (let i = 0; i < 30; i++) open('/many' + i, '', 'width=500,height=400')">Many</button>`;
+const plain = (path) => `<!doctype html><title>Page ${path}</title><body style="background: #261; color: #fff; font: 80px sans-serif">${path}</body>`;
 const site = createServer((req, res) => {
   if (req.url === '/time') return res.end(String(Date.now()));
-  if (req.method !== 'POST') return res.writeHead(200, { 'content-type': 'text/html' }).end(html);
+  if (req.method !== 'POST') return res.writeHead(200, { 'content-type': 'text/html' }).end(req.url === '/' ? html : req.url === '/links' ? links : plain(req.url));
   let body = '';
   req.on('data', (d) => (body += d)).on('end', () => { said.push({ at: Date.now(), ...JSON.parse(body) }); res.end(); });
 });
@@ -180,13 +186,13 @@ try {
   const tv = (p) => p.getByRole('region', { name: 'Vesper TV' });
   const hands = (p) => tv(p).getByRole('application');
   await a.getByRole('button', { name: 'Turn on the TV' }).click();
-  if (TV_MACHINE) await until("the TV's machine connects", 90000, () => tv(b).getByLabel('What it is').locator('option', { hasText: 'Website' }).count());
-  await tv(b).getByLabel('What it is').selectOption('web');
-  await tv(b).getByLabel('Link', { exact: true }).fill(page);
-  await tv(b).getByLabel('What to watch').fill('The test page');
+  const suggestion = (p) => tv(p).getByLabel('Suggest a website, a YouTube link or a search');
+  const address = (p) => tv(p).getByLabel('Search or type an address');
+  await suggestion(b).waitFor({ timeout: 90000 }); // the TV's machine connects
+  await suggestion(b).fill(page);
   await tv(b).getByRole('button', { name: 'Suggest' }).click();
   const t0 = Date.now();
-  await tv(a).getByRole('button', { name: 'Vote for The test page' }).click();
+  await tv(a).getByRole('button', { name: `Vote for ${page}` }).click();
   const playing = (p) => p.waitForFunction(() => document.querySelector('[aria-label="Vesper TV"] video')?.videoWidth === 1920, null, { timeout: 30000 });
   await Promise.all([playing(a), playing(b)]);
   console.log(`the vote opens the page, both see it: ok, ${((Date.now() - t0) / 1000).toFixed(1)} s after the last vote`);
@@ -281,13 +287,116 @@ try {
   await tv(a).getByRole('button', { name: 'Pass', exact: true }).click();
   await hands(b).waitFor();
 
+  // Tabs, and the one field (ADR 0024). Bob has the remote.
+  const tabs = tv(b).getByRole('list', { name: 'Tabs' });
+  const front = (name) => tabs.locator('[aria-current]', { hasText: name }).waitFor({ timeout: 8000 });
+  const names = () => tabs.getByRole('button', { name: /^(?!Close )/ }).allTextContents();
+  const add = async (text) => {
+    await tv(b).getByRole('button', { name: 'New tab' }).click();
+    await b.keyboard.type(text);
+    await b.keyboard.press('Enter');
+  };
+  const steer = async () => {
+    await front('TV test page');
+    assert.equal(await address(b).inputValue(), page, 'the field shows where the TV is');
+    assert.equal(await tabs.count(), 1);
+    assert.equal(await tv(a).getByRole('list', { name: 'Tabs' }).count(), 0, 'alice has tabs without the remote');
+    await add(`${page}links`);
+    await front('Links');
+    await sleep(1000);
+    const hidden = await watch(b, 3);
+    assert.deepEqual([hidden.tones.length, hidden.ages.length], [0, 0], 'a tab behind another is seen or heard');
+    console.log('a new tab with an address, and the one behind it is silent: ok');
+    await b.mouse.click(...(await spot(b, 300, 500)));
+    await front('Page /two');
+    await tabs.getByRole('button', { name: 'Links', exact: true }).click();
+    await front('Links');
+    await sleep(500);
+    await b.mouse.click(...(await spot(b, 900, 500)));
+    await front('Page /three');
+    assert.deepEqual(await names(), ['TV test page', 'Links', 'Page /two', 'Page /three']);
+    await sleep(700);
+    await shot(b, '17-tabs-and-an-address-bar');
+    await tv(a).getByLabel('Suggest a website, a YouTube link or a search').fill('big buck bunny');
+    await shot(a, '18-suggesting-without-the-remote');
+    await tv(a).getByLabel('Suggest a website, a YouTube link or a search').fill('');
+    await b.getByRole('button', { name: 'Hide sidebar' }).click();
+    await b.setViewportSize({ width: 390, height: 844 });
+    await sleep(500);
+    await shot(b, '19-at-phone-width');
+    // The tabs scroll in their row; all the rest is on the screen.
+    const off = await tv(b).evaluate((el) => [...el.querySelectorAll(':is(button, input, select, video):not(li *)')].map((e) => [e.getAttribute('aria-label') ?? e.textContent, e.getBoundingClientRect()]).filter(([, r]) => r.left < 0 || r.right > innerWidth).map(([name]) => name));
+    await b.setViewportSize(viewport);
+    await b.getByRole('button', { name: 'Show sidebar' }).click();
+    assert.deepEqual(off, [], 'the TV sticks out of a phone');
+    // A window of its own is a tab like the others: it gets the keyboard's shortcuts, and it closes to the one beside it.
+    await tabs.getByRole('button', { name: 'Close Page /three' }).click();
+    await front('Page /two');
+    await tabs.getByRole('button', { name: 'Close Page /two' }).click();
+    await front('Links');
+    console.log('a link and a window become tabs: ok');
+    await sleep(500);
+    await b.mouse.click(...(await spot(b, 1500, 500)));
+    await sleep(2500);
+    while (await tv(b).getByRole('button', { name: 'New tab' }).isEnabled().catch(() => false)) {
+      const n = (await names()).length;
+      await add(`${page}more${n}`);
+      await until('one more tab', 5000, async () => (await names()).length > n);
+    }
+    const cap = (await names()).length;
+    assert.ok(await tv(b).getByRole('button', { name: `${cap} tabs at most. Close one first` }).isDisabled());
+    await tabs.getByRole('button', { name: 'Links', exact: true }).click();
+    await front('Links');
+    await sleep(500);
+    await b.mouse.click(...(await spot(b, 300, 500)));
+    await sleep(1500);
+    assert.equal((await names()).length, cap, 'a link got past the cap');
+    await front('Links');
+    console.log(`no more than ${cap} tabs, whoever opens them: ok`);
+    // The keyboard gets from the picture to the field, and out of it without a change.
+    await hands(b).focus();
+    await b.keyboard.press('Control+l');
+    assert.ok(await address(b).evaluate((e) => e === document.activeElement), 'Ctrl+L');
+    await b.keyboard.type('nonsense');
+    await b.keyboard.press('Escape');
+    assert.equal(await address(b).inputValue(), `${page}links`);
+    for (const [text, why] of [['file:///etc/passwd', 'not the address of a website'], ['chrome://settings', 'not the address of a website'], ['netflix.com', 'does not play here'], ['https://youtu.be/aqz-KE-bpKQ', 'YouTube is switched off']]) {
+      await address(b).fill(text);
+      await b.keyboard.press('Enter');
+      await tv(b).getByText(why).waitFor();
+      assert.equal(await address(b).inputValue(), text, 'a refused address stays, to be corrected');
+    }
+    assert.equal(await tv(a).getByText('switched off').count(), 0);
+    await address(b).fill(`${page}typed`);
+    await b.keyboard.press('Enter');
+    await front('Page /typed');
+    await tv(b).getByRole('button', { name: 'Back' }).click();
+    await front('Links');
+    console.log('the field: its key, what it refuses, an address in the same tab, and back: ok');
+    await tabs.getByRole('button', { name: 'TV test page', exact: true }).click();
+    await front('TV test page');
+    await until('it is seen again', 8000, async () => (await watch(b, 1)).ages.length > 10);
+    assert.ok((await watch(b, 3)).tones.length >= 2, 'it is heard again');
+    console.log('back on the first tab, it goes on: ok');
+  };
+  if (TV_OLD) {
+    // A machine from before tabs: the address bar opens each page in place of the last.
+    assert.equal(await tabs.count(), 0);
+    await address(b).fill(`${page}typed`);
+    await b.keyboard.press('Enter');
+    await sleep(5000);
+    await playing(b);
+    assert.equal(await address(b).inputValue(), `${page}typed`);
+    assert.equal((await watch(b, 1)).ages.length, 0, 'the first page is still there');
+    await tv(b).getByRole('button', { name: /^Close "/ }).click();
+    await tv(b).getByText('Nothing is on.').waitFor();
+    console.log('a machine from before tabs: ok');
+  } else await steer();
+
   if (FILE) {
-    await tv(b).getByLabel('What it is').selectOption('file');
-    await tv(b).getByLabel('File', { exact: true }).selectOption(FILE);
-    await tv(b).getByLabel('What to watch').fill('Big Buck Bunny');
-    await tv(b).getByRole('button', { name: 'Suggest' }).click();
     const cut = await record(b, 'recording-film');
-    await tv(b).getByRole('button', { name: 'Open Big Buck Bunny' }).click();
+    await address(b).fill(FILE);
+    await b.keyboard.press('Enter');
     await sleep(10000);
     await cut();
     const n = await b.evaluate(async () => {
@@ -301,6 +410,22 @@ try {
     console.log(`a 1080p film: ${n.fps.toFixed(1)} fps, ${n.kbps.toFixed(0)} kbps at the viewer`);
     assert.ok(n.fps > 20, 'the film does not play');
     await shot(b, '09-a-video-file-big-buck-bunny');
+  }
+
+  if (!TV_OLD) {
+    // The last tab closes the browser.
+    while ((await names()).length > 1) {
+      const n = (await names()).length;
+      await tabs.getByRole('button', { name: /^Close / }).last().click();
+      await until('one tab less', 5000, async () => (await names()).length < n);
+    }
+    await tabs.getByRole('button', { name: /^Close / }).click();
+    await tv(b).getByText('Nothing is on.').waitFor();
+    await shot(b, '20-nothing-on');
+    console.log('the last tab closes the browser: ok');
+    await address(b).fill(page);
+    await b.keyboard.press('Enter');
+    await playing(b);
   }
 
   // Everyone leaves: the browser goes.
@@ -319,7 +444,7 @@ try {
   await stop();
   site.close();
   door.close();
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // the browser is still writing
 }
 
 // Whether the TV's X server is still there.

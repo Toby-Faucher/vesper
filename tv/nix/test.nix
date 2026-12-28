@@ -41,7 +41,24 @@ let
     s.connect("/run/vesper-tv-pages")
     s.sendall(sys.argv[1].encode() + b"\n")
     print("page:", s.recv(9), flush=True)
-    s.recv(1)
+    while s.recv(4096):  # what it says of its tabs
+        pass
+  '';
+  # Asks for a page, then for each other address in a tab of its own, and says what tabs there are in the end.
+  steer = pkgs.writeText "steer.py" ''
+    import json, socket, sys, time
+    s = socket.socket(socket.AF_UNIX)
+    s.connect("/run/vesper-tv-pages")
+    s.sendall(sys.argv[1].encode() + b"\n")
+    said = s.makefile("rb")
+    assert said.readline() == b"up\n"
+    time.sleep(4)
+    for a in sys.argv[2:]:
+        kind = "web" if ":" in a else "file"
+        s.sendall(json.dumps({"type": "go", "kind": kind, "target": a, "new_tab": True}).encode() + b"\n")
+        time.sleep(1.5)
+    s.shutdown(socket.SHUT_WR)
+    print(said.readlines()[-1].decode())
   '';
   # Holds the guard as the agent does.
   guard = pkgs.writeText "guard.py" ''
@@ -302,6 +319,23 @@ pkgs.testers.runNixOSTest {
     tv.succeed("systemctl stop screen7")
     print("a frozen page ends too, and the next one opens: ok")
 
+    # The holder's address bar goes past the vote, so what it is told to open meets the program's rules and the policy again.
+    asked = lambda path: int(world.succeed(f"journalctl -u web80 -o cat | grep -c 'GET {path}' || true"))
+    tv.succeed("systemd-run --unit=screen7b --uid=tv-browser -- ${pkgs.xvfb}/bin/Xvfb :7 -screen 0 1920x1080x24 -ac -nolisten tcp")
+    tv.wait_until_succeeds("test -S /tmp/.X11-unix/X7")
+    tv.succeed("systemd-run --unit=on3 --uid=tv-agent -- ${lib.getExe pkgs.python3} ${guard}")
+    tv.wait_until_succeeds("test -S /run/vesper-tv/stage", timeout=10)
+    def steer(*to):
+        return json.loads(tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -- ${lib.getExe pkgs.python3} ${steer} http://site.test/ " + " ".join(f"'{t}'" for t in to)))
+    tabs = steer("http://site.test/second", "file:///etc/passwd", "chrome://settings", "javascript:1", "../etc/passwd", "http://youtube.com/watchme", "http://10.77.0.1/home")
+    print(tabs)
+    assert asked("/second") == 1 and asked("/watchme") == 0 and asked("/home") == 0, "the address bar opens what is blocked"
+    assert [t["url"] for t in tabs] == ["http://site.test/", "http://site.test/second", "http://youtube.com/watchme", "http://10.77.0.1/home"], "an address that is no website got to Chromium"
+    assert len(steer(*[f"http://site.test/n{i}" for i in range(12)])) == 5, "the cap does not hold"
+    tv.succeed("systemctl stop on3 screen7b")
+    tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv", timeout=6)
+    print("the address bar opens nothing that is blocked: ok")
+
     # The browser's own rules, with the same user and policy. What a page shows is told by its screen: the page Chromium puts in
     # place of a forbidden one has no address on it, so all of them look the same.
     tv.succeed("systemd-run --unit=screen --uid=tv-browser -- ${pkgs.xvfb}/bin/Xvfb :9 -screen 0 1280x720x24 -nolisten tcp")
@@ -311,7 +345,6 @@ pkgs.testers.runNixOSTest {
         seen = tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -E DISPLAY=:9 -- ${pkgs.xwd}/bin/xwd -root -silent | sha256sum")
         tv.succeed("systemctl stop page; rm -rf /tmp/h")
         return seen
-    asked = lambda path: int(world.succeed(f"journalctl -u web80 -o cat | grep -c 'GET {path}' || true"))
     blank = screen("about:blank")
     before = asked("/ ")
     open_page = screen("http://site.test/")

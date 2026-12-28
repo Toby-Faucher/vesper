@@ -10,14 +10,16 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::{FutureExt, SinkExt, StreamExt};
+use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
-use vesper_protocol::{FromTv, ToTv};
+use vesper_protocol::{FromTv, ToTv, TvTab};
 
 use crate::encode::Encoder;
 use crate::guard::{Guard, within};
 use crate::input::Queue;
 use crate::rtc::{Link, Out, ticks};
 use crate::screen::Screen;
+use crate::tabs::TABS;
 use crate::{FPS, shared_dir, videos_dir};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -26,6 +28,8 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 const VIDEO: [&str; 6] = ["mp4", "m4v", "webm", "mkv", "mov", "ogv"];
 /// Input that is read together before X gets it.
 const TOGETHER: usize = 64;
+/// The least between two lists of the browser's tabs.
+const TELL: Duration = Duration::from_millis(300);
 /// Encoded again this many times after the last change, so a still page gets sharp.
 const SHARPEN: u32 = 15;
 
@@ -100,7 +104,17 @@ fn files() -> Vec<String> {
 struct Stage {
     _guard: Guard,
     ask: UnixStream,
-    answers: BufReader<UnixStream>,
+    /// What it says, until the page is open.
+    answers: Option<BufReader<UnixStream>>,
+    /// The browser's tabs, as it last said.
+    tabs: watch::Receiver<Vec<TvTab>>,
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        // The thread that reads the tabs has this connection too: without a word the stage would wait on.
+        let _ = self.ask.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 impl Stage {
@@ -112,11 +126,12 @@ impl Stage {
             UnixStream::connect(dir.join("stage")).ok()
         })?;
         ask.set_read_timeout(Some(Duration::from_secs(20)))?;
-        let answers = BufReader::new(ask.try_clone()?);
+        let answers = Some(BufReader::new(ask.try_clone()?));
         Ok(Stage {
             _guard: guard,
             ask,
             answers,
+            tabs: watch::channel(vec![]).1,
         })
     }
 
@@ -128,12 +143,27 @@ impl Stage {
     /// Opens the page and waits until the screen is up.
     fn open(&mut self, m: &ToTv) -> Result<(), Error> {
         self.tell(m)?;
+        let mut answers = self.answers.take().ok_or("the stage has a page")?;
         let mut line = String::new();
-        self.answers.read_line(&mut line)?;
-        match line.trim() {
-            "ready" => Ok(()),
-            other => Err(format!("the stage said {other:?}").into()),
+        answers.read_line(&mut line)?;
+        if line.trim() != "ready" {
+            return Err(format!("the stage said {:?}", line.trim()).into());
         }
+        self.ask.set_read_timeout(None)?;
+        let (tx, rx) = watch::channel(vec![]);
+        self.tabs = rx;
+        std::thread::spawn(move || {
+            while let Some(line) = crate::stage::line(&mut answers) {
+                // Only the last list is kept, however fast they come.
+                let Ok(tabs) = serde_json::from_slice(&line) else {
+                    break;
+                };
+                if tx.send(tabs).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(())
     }
 }
 
@@ -323,10 +353,17 @@ async fn session(cfg: &Config) -> Result<(), Error> {
         .ok_or("VESPER_TV_SERVER has no address")?;
     let (mut ws, _) = tokio_tungstenite::connect_async(req).await?;
     let send = |m: &FromTv| serde_json::to_string(m).map(Message::text);
-    ws.send(send(&FromTv::Ready { files: files() })?).await?;
+    let ready = FromTv::Ready {
+        files: files(),
+        tabs: TABS as u32,
+    };
+    ws.send(send(&ready)?).await?;
     eprintln!("vesper-tv: connected");
 
     let mut stage: Option<Stage> = None;
+    // The number the server gave the browser that runs. None: a server from before tabs, which takes no word of them.
+    let mut number = None;
+    let mut told = Instant::now();
     let mut show: Option<Show> = None;
     let mut rate = cfg.kbps;
     let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -351,6 +388,14 @@ async fn session(cfg: &Config) -> Result<(), Error> {
                     // The server pings every 25 s or so.
                     if heard.elapsed() > Duration::from_secs(90) {
                         return Err("nothing from the server".into());
+                    }
+                    if let (Some(s), Some(page)) = (&mut stage, number)
+                        && told.elapsed() > TELL
+                        && s.tabs.has_changed().unwrap_or(false)
+                    {
+                        told = Instant::now();
+                        let tabs = s.tabs.borrow_and_update().clone();
+                        ws.send(send(&FromTv::Tabs { page, tabs })?).await?;
                     }
                     let Some(s) = &mut show else { continue };
                     if s.hands.closed() {
@@ -382,8 +427,11 @@ async fn session(cfg: &Config) -> Result<(), Error> {
         };
         heard = Instant::now();
         let order = serde_json::from_str(&text)?;
-        // The remote passed, or the page is another one: what waits was not meant for that.
-        if matches!(order, ToTv::Release | ToTv::Open { .. } | ToTv::Close) {
+        // The remote passed, or another page comes on the screen: what waits was not meant for that.
+        if matches!(
+            order,
+            ToTv::Release | ToTv::Open { .. } | ToTv::Go { .. } | ToTv::Tab { .. } | ToTv::Close
+        ) {
             inputs.clear();
             if let Some(s) = &show {
                 s.hands.release();
@@ -394,12 +442,20 @@ async fn session(cfg: &Config) -> Result<(), Error> {
                 // Another page gets nothing of the last one: not its screen either.
                 drop(show.take());
                 drop(stage.take());
+                if let ToTv::Open { page, .. } = &open {
+                    number = *page;
+                }
                 stage.insert(Stage::connect()?).open(&open)?;
                 rate = cfg.kbps;
                 let s = Show::start(server, rate)?;
                 let offer = s.link.offer.clone();
                 show = Some(s);
                 ws.send(send(&FromTv::Join { offer })?).await?;
+            }
+            m @ (ToTv::Go { .. } | ToTv::Tab { .. }) => {
+                if let Some(s) = &mut stage {
+                    s.tell(&m)?;
+                }
             }
             ToTv::Close => {
                 drop(show.take());
@@ -466,6 +522,7 @@ mod tests {
         let m = ToTv::Open {
             kind: vesper_protocol::TvKind::Web,
             target: "https://example.com/\n".into(),
+            page: Some(1),
         };
         assert_eq!(serde_json::to_string(&m).unwrap().lines().count(), 1);
         let i = ToTv::Input {

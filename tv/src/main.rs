@@ -11,6 +11,7 @@ mod rtc;
 mod screen;
 mod sound;
 mod stage;
+mod tabs;
 
 use std::path::PathBuf;
 

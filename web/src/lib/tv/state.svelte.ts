@@ -52,6 +52,13 @@ export function sendTv(m: Extract<ClientMsg, { type: `tv_${string}` }>): void {
   session.sig?.send(m);
 }
 
+/** What someone typed in the TV's field. A server from before the field gets a suggestion of the kind the text looks like. */
+export function sendText(text: string, new_tab: boolean): void {
+  if (session.features.includes('tv_tabs')) return sendTv({ type: 'tv_go', text, new_tab });
+  const kind = /youtu\.?be/i.test(text) ? 'youtube' : tv.last?.files.includes(text) ? 'file' : 'web';
+  sendTv({ type: 'tv_suggest', kind, target: text, title: '' });
+}
+
 /** The mouse and keyboard, for the TV's browser. No answer comes: the server drops what it does not take. */
 export const sendInput = (input: TvInput): void => session.sig?.send({ type: 'tv_input', input });
 

@@ -13,7 +13,9 @@ use axum::response::{IntoResponse, Response};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 use vesper_protocol::compat::Wire;
-use vesper_protocol::{FromTv, MAX_MSG_BYTES, ServerMsg, ShareInfo, ToTv};
+use vesper_protocol::{
+    FromTv, MAX_MSG_BYTES, ServerMsg, ShareInfo, TV_TARGET_MAX, TV_TITLE_MAX, ToTv, TvTab,
+};
 
 use crate::auth::hash_token;
 use crate::hub::outbox_for;
@@ -25,9 +27,11 @@ const QUEUE: usize = 256;
 /// Most video files it can name, and the longest name in bytes.
 const FILES_MAX: usize = 200;
 const FILE_NAME_MAX: usize = 200;
+/// Most tabs a machine can have, whatever it says.
+const TABS_MAX: u32 = 20;
 
 /// What waits to be sent to the machine. Unlike a channel it can take things back: input that waits when the remote is passed or
-/// the page changes was meant for before that, so it is thrown away. Closing it throws all of it away and ends the socket.
+/// another page comes on the screen was meant for before that, so it is thrown away. Closing it throws all of it away and ends the socket.
 #[derive(Clone, Default)]
 pub struct Orders(Arc<OrdersInner>);
 
@@ -56,7 +60,10 @@ impl Orders {
     pub fn push(&self, m: ToTv) -> bool {
         let mut w = self.lock();
         let Some(q) = &mut *w else { return false };
-        if matches!(m, ToTv::Release | ToTv::Open { .. } | ToTv::Close) {
+        if matches!(
+            m,
+            ToTv::Release | ToTv::Open { .. } | ToTv::Go { .. } | ToTv::Tab { .. } | ToTv::Close
+        ) {
             q.retain(|m| !matches!(m, ToTv::Input { .. }));
         }
         let room = q.len() < QUEUE;
@@ -139,6 +146,27 @@ fn usable(mut files: Vec<String>) -> Vec<String> {
     files
 }
 
+/// `tabs` as everyone in the call gets them. Titles and addresses are a page's words, and the machine only passes them on.
+fn shown(mut tabs: Vec<TvTab>, files: &[String]) -> Vec<TvTab> {
+    let mut seen = std::collections::HashSet::new();
+    tabs.retain(|t| seen.insert(t.id));
+    tabs.truncate(TABS_MAX as usize);
+    for t in &mut tabs {
+        t.title = t
+            .title
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(TV_TITLE_MAX)
+            .collect();
+        let web = t.url.starts_with("https://") || t.url.starts_with("http://");
+        let fits = t.url.len() <= TV_TARGET_MAX && !t.url.chars().any(char::is_control);
+        if !fits || !(web || files.contains(&t.url)) {
+            t.url.clear();
+        }
+    }
+    tabs
+}
+
 /// What a message of the call means to the machine. Everything else a client would get is dropped here.
 fn for_tv(m: ServerMsg, me: &str) -> Option<ToTv> {
     match m {
@@ -161,6 +189,7 @@ async fn handle(mut socket: WebSocket, st: WsState) {
     // The call writes to it as to a client without features.
     let (tx, mut inbox) = outbox_for(Wire::negotiate(None, None).expect("protocol 2 is served"));
     let mut me: Option<(u64, String)> = None;
+    let mut names = vec![];
     let mut ping = tokio::time::interval(st.ping_interval);
     let mut last_seen = Instant::now();
     loop {
@@ -194,15 +223,24 @@ async fn handle(mut socket: WebSocket, st: WsState) {
                     Message::Close(_) => break,
                     _ => continue,
                 };
+                let said = serde_json::from_str::<FromTv>(&text);
+                // A page can change its title as often as it likes. The machine sends what holds at the end of it.
+                if let (Ok(FromTv::Tabs { page, tabs }), Some((id, _))) = (&said, &me) {
+                    if st.app.limits.check(Kind::TvTabs, "", st.app.limits.now()).is_ok() {
+                        voice.tvbox_tabs(*id, *page, shown(tabs.clone(), &names));
+                    }
+                    continue;
+                }
                 // What it says goes to everyone in the call.
                 if st.app.limits.check(Kind::TvBox, "", st.app.limits.now()).is_err() {
                     tracing::warn!("the TV's machine says too much: disconnected");
                     break;
                 }
-                match (serde_json::from_str::<FromTv>(&text), &me) {
-                    (Ok(FromTv::Ready { files }), None) => {
+                match (said, &me) {
+                    (Ok(FromTv::Ready { files, tabs }), None) => {
+                        names = usable(files);
                         // It takes the place of an older socket: the machine restarted.
-                        me = Some(voice.tvbox_ready(orders.clone(), usable(files)));
+                        me = Some(voice.tvbox_ready(orders.clone(), names.clone(), tabs.min(TABS_MAX)));
                         tracing::info!("the TV's machine is connected");
                     }
                     (Ok(FromTv::Join { offer }), Some((id, _))) => {
@@ -286,8 +324,18 @@ mod tests {
         let open = ToTv::Open {
             kind: vesper_protocol::TvKind::Web,
             target: "https://example.com".into(),
+            page: Some(1),
         };
-        for end in [ToTv::Release, ToTv::Close, open] {
+        let go = ToTv::Go {
+            kind: vesper_protocol::TvKind::Web,
+            target: "https://example.com".into(),
+            new_tab: false,
+        };
+        let tab = ToTv::Tab {
+            tab: 1,
+            to: vesper_protocol::TvTabTo::Show,
+        };
+        for end in [ToTv::Release, ToTv::Close, open, go, tab] {
             let o = Orders::new();
             assert!(o.push(ToTv::Rate { kbps: 1 }) && o.push(input(0.1)) && o.push(input(0.2)));
             assert!(o.push(end.clone()) && o.push(input(0.3)));
@@ -309,6 +357,38 @@ mod tests {
         o.closed().await;
         assert_eq!(o.next().await, None, "nothing that waited is still sent");
         assert!(!o.push(ToTv::Close));
+    }
+
+    #[test]
+    fn tabs_say_only_what_can_be_shown() {
+        let tab = |id, title: &str, url: &str| TvTab {
+            id,
+            title: title.into(),
+            url: url.into(),
+            active: false,
+        };
+        let files = ["a.webm".to_string()];
+        let urls = |url: &str| shown(vec![tab(1, "", url)], &files)[0].url.clone();
+        for good in ["https://example.com/x", "http://example.com", "a.webm"] {
+            assert_eq!(urls(good), good);
+        }
+        let long = format!("https://example.com/{}", "x".repeat(TV_TARGET_MAX));
+        for bad in [
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "chrome://settings",
+            "b.webm",
+            "https://a.example/\n",
+            &long,
+        ] {
+            assert_eq!(urls(bad), "", "{bad}");
+        }
+        let t = shown(vec![tab(1, "a\nb", ""), tab(1, "again", "")], &files);
+        assert_eq!(t, [tab(1, "a b", "")], "one tab for each id");
+        let title = &shown(vec![tab(1, &"é".repeat(500), "")], &files)[0].title;
+        assert_eq!(title.chars().count(), TV_TITLE_MAX);
+        let many = (0..99).map(|i| tab(i, "", "")).collect();
+        assert_eq!(shown(many, &files).len(), TABS_MAX as usize);
     }
 
     #[test]

@@ -19,7 +19,8 @@ everyone who watches  <-- share, VP8 and Opus -- server <-- UDP -- agent <-- scr
 
 - `vesper-tv stage`, user `tv-browser`: the X screen (Xvfb) and the sound server. It runs nothing while no page is on.
 - `vesper-tv page`, user `tv-browser`: one Chromium with an empty profile in memory. In the machine each page is a systemd service of its
-  own, one at a time. When the page closes, systemd ends everything that it started, also what got out of Chromium's sandbox, and
+  own, one at a time. It steers the tabs over Chromium's DevTools pipe, which nothing else can reach
+  ([ADR 0024](decisions/0024-tv-tabs-and-one-field.md)). When the page closes, systemd ends everything that it started, also what got out of Chromium's sandbox, and
   deletes its profile and its `/tmp`.
 - `vesper-tv guard`, user `tv-agent`: lasts as long as the agent's connection to it. The two services above are bound to it, so systemd kills
   them when the agent lets go: at the end of each page, and when the agent ends. That holds when code that got out of the sandbox has
@@ -29,6 +30,15 @@ everyone who watches  <-- share, VP8 and Opus -- server <-- UDP -- agent <-- scr
 
 `tv/nix/module.nix` is the whole machine as a NixOS module: the services, the browser's policy (`tv/policy.json`), and the
 firewall. `tv/nix/image.nix` makes a CD image of it.
+
+## Tabs
+
+The person with the remote has tabs, back, forward, reload and one address bar above the picture. In the bar: an address goes there, the name of a video
+file plays it, a YouTube link goes to YouTube's own player, and words are looked for on DuckDuckGo. With the picture in focus Ctrl+L
+goes to the bar, Ctrl+R reloads, and Alt with an arrow goes back or forward. Ctrl+T and Ctrl+W stay with the person's own browser.
+
+Five tabs at most. Tabs that are not shown are frozen and silent, and a video in one stays paused when it is shown again. All of it is
+gone when the browser closes. A machine whose CD is from before tabs goes on without them: rebuild the CD to get them.
 
 ## The two walls
 
@@ -113,7 +123,8 @@ two Chromium in another virtual machine on the same host, so the network adds ne
 | | |
 |---|---|
 | Memory used, no page | about 250 MB |
-| Memory used, most, 1080p film | 657 to 704 MB (1265 MB or more still available) |
+| Memory used, most, 1080p film and up to five light tabs | 755 to 761 MB (1208 MB or more still available) |
+| Memory of the browser alone, real sites: 1, 2, 3, 4, 5, 6 tabs | 323, 388, 656, 998, 1054, 1057 MB (it may take 1500) |
 | Processor, moving test page | about 40 % of both cores |
 | Processor, 1080p 60 fps VP9 film | 62 to 67 % of both cores on average, 86 % for the second it starts |
 | Processor, no page | 1 % |
@@ -125,9 +136,12 @@ two Chromium in another virtual machine on the same host, so the network adds ne
 | Sound, from the page to a viewer's output | 81 to 115 ms |
 | A press, until the holder sees what it did | 108 to 130 ms (73 to 170) |
 
+The browser's memory was measured on bawn itself, in a control group with the page service's limit (archive.org, Wikipedia, BBC, Vimeo, GitHub, and
+IMDb's "are you human" page as the sixth). With a limit of 620 MB the kernel ended two of the pages, and the browser and its other tabs went on.
+
 Checked in that test: a page's user, the agent, and root with the inside wall gone reach no home, tailnet, metadata or host address, nor the home's own public one,
 and all of those answer once the outside wall is taken away. Files outside the video folder, Chromium's own pages and YouTube do not open,
-and a download leaves no file.
+and a download leaves no file. The same holds for what the address bar is told to open, and no more than five tabs come up.
 
 Not checked: a real graphics-heavy website, a film over 60 seconds, Firefox and the desktop app as viewers of the TV, viewers over the
 internet, and all of it on Proxmox.

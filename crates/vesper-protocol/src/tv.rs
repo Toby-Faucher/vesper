@@ -42,6 +42,30 @@ pub struct TvItem {
     pub votes: Vec<String>,
 }
 
+/// A tab of the TV's browser, as its machine last said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TvTab {
+    /// Unique while the browser runs.
+    pub id: u32,
+    /// The page's title. Empty until it has one.
+    pub title: String,
+    /// The page's address, or the plain name of a file in `Tv.files`.
+    pub url: String,
+    /// The one on the screen. The others are frozen and silent.
+    pub active: bool,
+}
+
+/// What to do with a tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum TvTabTo {
+    Show,
+    /// Closing the last one closes what is on.
+    Close,
+}
+
 /// Where playback is, as of the moment the server sent it. It holds relative times only, so a client never needs the
 /// server's wall clock: it starts its own from here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
@@ -78,6 +102,12 @@ pub struct Tv {
     pub files: Vec<String>,
     /// While the TV's browser is in this call: its `user_id`, whose screen share is its picture and sound.
     pub screen: Option<String>,
+    /// The browser's tabs while it is on, in the order they came. None: nothing is on in it, or its machine is from before tabs.
+    #[serde(default)]
+    pub tabs: Option<Vec<TvTab>>,
+    /// Most tabs the browser takes. With this many a new one is not opened.
+    #[serde(default)]
+    pub tabs_max: u32,
 }
 
 /// The YouTube video id in `s`: the id itself, or a link to a video on youtube.com, youtu.be or youtube-nocookie.com.

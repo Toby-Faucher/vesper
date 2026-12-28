@@ -67,11 +67,17 @@ fn keysym(key: &str) -> Option<u32> {
 
 /// Whether `sym` may go down while Control is held: editing, copying inside the page, and moving by words. The rest are the
 /// browser's (a new window, print, save, the address of a page's source).
-fn with_control(sym: u32) -> bool {
-    matches!(
-        sym,
-        SHIFT | CONTROL | 0xff50..=0xff57 | 0xff08 | 0xffff | 0xff0d
-    ) || u8::try_from(sym).is_ok_and(|c| b"acvxyz".contains(&c.to_ascii_lowercase()))
+///
+/// With Shift too only selecting, redo and a paste without its look: Control, Shift and C is the browser's own tools.
+fn with_control(sym: u32, shift: bool) -> bool {
+    let letters: &[u8] = if shift { b"vz" } else { b"acvxyz" };
+    match sym {
+        SHIFT | CONTROL => true,
+        // Not page up and page down: they change the browser's tab.
+        0xff50..=0xff54 | 0xff57 => true,
+        0xff08 | 0xffff | 0xff0d => !shift,
+        _ => u8::try_from(sym).is_ok_and(|c| letters.contains(&c.to_ascii_lowercase())),
+    }
 }
 
 /// An X button for a DOM one.
@@ -274,13 +280,33 @@ impl Hands {
     /// Whether `sym` may not go down now.
     fn refused(&self, sym: u32) -> bool {
         // Alt is taken for `Nav` only: Alt+F4, Alt+D and the like are the browser's.
-        sym == ALT || self.down.contains_key(&CONTROL) && !with_control(sym)
+        sym == ALT || self.held(CONTROL) && !with_control(sym, self.held(SHIFT))
+    }
+
+    fn held(&self, sym: u32) -> bool {
+        self.down.contains_key(&sym)
     }
 
     fn press(&mut self, sym: u32) -> Result<(), Error> {
         if self.refused(sym) {
             return Ok(());
         }
+        // A key that is down goes on typing, so with Control or Shift added it could be a shortcut that is refused.
+        if sym == CONTROL || sym == SHIFT {
+            let control = sym == CONTROL || self.held(CONTROL);
+            let shift = sym == SHIFT || self.held(SHIFT);
+            let down: Vec<u32> = self.down.keys().copied().collect();
+            for s in down {
+                if control && !with_control(s, shift) {
+                    self.lift(s)?;
+                }
+            }
+        }
+        // With Caps Lock on, Control and C comes as "C": it must not bring Shift with it.
+        let sym = match u8::try_from(sym) {
+            Ok(c) if self.held(CONTROL) && !self.held(SHIFT) => u32::from(c.to_ascii_lowercase()),
+            _ => sym,
+        };
         // None: no key left to lend it.
         let Some(&(code, wants_shift)) = self.keys.get(&sym) else {
             return Ok(());
@@ -483,12 +509,23 @@ mod tests {
     #[test]
     fn control_keeps_to_editing() {
         for ok in ["c", "V", "ArrowLeft", "Backspace", "Shift"] {
-            assert!(with_control(keysym(ok).unwrap()), "{ok}");
+            assert!(with_control(keysym(ok).unwrap(), false), "{ok}");
+        }
+        for ok in ["Z", "V", "ArrowLeft", "End", "Control"] {
+            assert!(with_control(keysym(ok).unwrap(), true), "{ok}");
         }
         for no in [
             "n", "t", "w", "o", "s", "p", "u", "j", "h", "l", "r", "Tab", "+", "é",
         ] {
-            assert!(!with_control(keysym(no).unwrap()), "{no}");
+            assert!(!with_control(keysym(no).unwrap(), false), "{no}");
+            assert!(!with_control(keysym(no).unwrap(), true), "{no}");
+        }
+        // The browser's tools and its other tabs, and "clear browsing data".
+        for no in ["PageUp", "PageDown"] {
+            assert!(!with_control(keysym(no).unwrap(), false), "{no}");
+        }
+        for no in ["C", "c", "A", "X", "Delete", "PageUp"] {
+            assert!(!with_control(keysym(no).unwrap(), true), "{no}");
         }
     }
 }

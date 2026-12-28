@@ -61,12 +61,13 @@ try {
   await tv(b).getByText('alice has the remote').waitFor();
 
   const suggest = async (p, link) => {
-    await tv(p).getByLabel('What it is').selectOption({ label: 'YouTube' });
-    await tv(p).getByLabel('Link').fill(link);
+    await tv(p).getByLabel('Suggest a website, a YouTube link or a search').fill(link);
     await tv(p).getByRole('button', { name: 'Suggest' }).click();
   };
   await suggest(b, 'https://youtu.be/not-allowed');
   await tv(b).getByText('lets it play on YouTube only').waitFor();
+  await suggest(b, 'https://www.youtube.com/@someone');
+  await tv(b).getByText('Paste the link of one YouTube video.').waitFor();
   await suggest(b, `https://www.youtube.com/watch?v=${ID}`);
   await tv(a).getByRole('button', { name: 'Vote for Big Buck Bunny' }).click();
   for (const p of [a, b]) await tv(p).getByRole('button', { name: 'Watch with the call' }).waitFor();

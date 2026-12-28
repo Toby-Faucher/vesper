@@ -5,8 +5,8 @@
 use std::time::{Duration, Instant};
 
 use vesper_protocol::{
-    ClientMsg, ErrorCode, TV_QUEUE_MAX, TV_TARGET_MAX, TV_TITLE_MAX, Tv, TvClock, TvItem, TvKind,
-    youtube_id,
+    ClientMsg, ErrorCode, TV_QUEUE_MAX, TV_TARGET_MAX, TV_TITLE_MAX, ToTv, Tv, TvClock, TvItem,
+    TvKind, TvTab, TvTabTo, youtube_id,
 };
 
 /// A TV turns itself off after this long, whatever is on.
@@ -52,12 +52,13 @@ const NO_FILE: Refused = (
 );
 const USE_YOUTUBE: Refused = (
     ErrorCode::BadMessage,
-    "YouTube does not play in the TV's browser. Suggest it as a YouTube video.",
+    "YouTube's own site does not open on the TV. Paste the link of one YouTube video.",
 );
 const USE_COUNTDOWN: Refused = (
     ErrorCode::BadMessage,
     "That service does not play here. Suggest a countdown, and everyone watches on their own account.",
 );
+const NO_TAB: Refused = (ErrorCode::BadMessage, "That tab is closed.");
 const YOUTUBE_OFF: Refused = (
     ErrorCode::BadMessage,
     "YouTube is switched off on this server.",
@@ -113,6 +114,8 @@ pub struct Services {
     /// The TV's browser, free or already in this call.
     pub browser: bool,
     pub files: Vec<String>,
+    /// Most tabs it takes. 0: its machine is from before tabs, and shows one thing at a time.
+    pub tabs_max: u32,
     /// The browser's `user_id` while it is in this call.
     pub screen: Option<String>,
 }
@@ -126,6 +129,10 @@ pub struct TvSet {
     holder: Option<String>,
     queue: Vec<TvItem>,
     now: Option<TvItem>,
+    /// The browser's tabs, as its machine last said.
+    tabs: Vec<TvTab>,
+    /// What the browser that runs is to do next, for `voice.rs` to pass on.
+    orders: Vec<ToTv>,
     clock: Clock,
     next_id: u32,
     ends: Instant,
@@ -150,6 +157,8 @@ impl TvSet {
             holder: Some(by.into()),
             queue: vec![],
             now: None,
+            tabs: vec![],
+            orders: vec![],
             clock: Clock::paused(now),
             next_id: 1,
             ends: now + TV_LIMIT,
@@ -169,6 +178,9 @@ impl TvSet {
             browser: self.services.browser,
             files: self.services.files.clone(),
             screen: self.services.screen.clone(),
+            tabs: (self.services.tabs_max > 0 && self.in_browser().is_some())
+                .then(|| self.tabs.clone()),
+            tabs_max: self.services.tabs_max,
         }
     }
 
@@ -215,16 +227,9 @@ impl TvSet {
                         return Err(FULL);
                     }
                     None => {
-                        let id = self.next_id;
-                        self.next_id += 1;
-                        self.queue.push(TvItem {
-                            id,
-                            kind,
-                            target,
-                            title,
-                            by: me.into(),
-                            votes: vec![],
-                        });
+                        let item = self.item(kind, target, title, me);
+                        let id = item.id;
+                        self.queue.push(item);
                         id
                     }
                 };
@@ -252,10 +257,22 @@ impl TvSet {
             }
             ClientMsg::TvClose => {
                 self.holds(who)?;
-                if self.now.take().is_none() {
+                if self.now.is_none() {
                     return Ok(Did::Nothing);
                 }
-                self.clock = Clock::paused(now);
+                self.off(now);
+            }
+            ClientMsg::TvTab { tab, to } => {
+                self.holds(who)?;
+                if !self.tabs.iter().any(|t| t.id == tab) {
+                    return Err(NO_TAB);
+                }
+                if to == TvTabTo::Close && self.tabs.len() == 1 {
+                    return self.handle(who, ClientMsg::TvClose, people, now);
+                }
+                // The machine says what came of it.
+                self.orders.push(ToTv::Tab { tab, to });
+                return Ok(Did::Nothing);
             }
             ClientMsg::TvPass { user_id } => {
                 self.holds(who)?;
@@ -299,6 +316,110 @@ impl TvSet {
             _ => return Err((ErrorCode::BadMessage, "Not a TV message.")),
         }
         Ok(Did::Changed)
+    }
+
+    /// What `who` typed in the TV's one field. The holder goes there at once, as they go anywhere by clicking links; from
+    /// anyone else it is a suggestion. `title`: what YouTube calls the video.
+    pub fn go(
+        &mut self,
+        who: Asker,
+        text: &str,
+        new_tab: bool,
+        title: Option<String>,
+        people: &[&str],
+        now: Instant,
+    ) -> Result<Did, Refused> {
+        let (kind, target) = self.meant(text)?;
+        let title = title.unwrap_or_else(|| text.trim().into());
+        if self.holds(who).is_err() {
+            let msg = ClientMsg::TvSuggest {
+                kind,
+                target,
+                title,
+            };
+            return self.handle(who, msg, people, now);
+        }
+        let (target, title) = self.check_item(kind, &target, &title)?;
+        let item = self.item(kind, target, title, who.user_id);
+        self.show(item, new_tab, now);
+        Ok(Did::Changed)
+    }
+
+    /// What typed text is: a YouTube video, a file in the TV's folder, an address, or words to search for. `check_item`
+    /// decides whether it may be opened.
+    fn meant(&self, text: &str) -> Result<(TvKind, String), Refused> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(NOTHING_TYPED);
+        }
+        if text.len() > TV_TARGET_MAX {
+            return Err(LONG_LINK);
+        }
+        if let Some(id) = youtube_link(text) {
+            return Ok((TvKind::Youtube, id.into()));
+        }
+        if self.services.files.iter().any(|f| f == text) {
+            return Ok((TvKind::File, text.into()));
+        }
+        if !is_address(text) {
+            return Ok((TvKind::Web, format!("{SEARCH}{}", encode(text, false))));
+        }
+        let target = encode(text, true);
+        // The site itself, or a link to something there that is not a video.
+        match web_target(&target) {
+            Err(USE_YOUTUBE) if !self.services.youtube => Err(YOUTUBE_OFF),
+            Err(why) => Err(why),
+            Ok(target) => Ok((TvKind::Web, target)),
+        }
+    }
+
+    fn item(&mut self, kind: TvKind, target: String, title: String, by: &str) -> TvItem {
+        let id = self.next_id;
+        self.next_id += 1;
+        TvItem {
+            id,
+            kind,
+            target,
+            title,
+            by: by.into(),
+            votes: vec![],
+        }
+    }
+
+    /// The browser's tabs changed. What is on is the one on the screen, for everyone who reads `now`. False: nothing new.
+    pub fn set_tabs(&mut self, tabs: Vec<TvTab>) -> bool {
+        if self.tabs == tabs || self.in_browser().is_none() {
+            return false;
+        }
+        self.tabs = tabs;
+        if let (Some(now), Some(t)) = (&mut self.now, self.tabs.iter().find(|t| t.active))
+            && !t.url.is_empty()
+        {
+            now.kind = if t.url.contains("://") {
+                TvKind::Web
+            } else {
+                TvKind::File
+            };
+            now.target = t.url.clone();
+            now.title = if t.title.is_empty() { &t.url } else { &t.title }
+                .chars()
+                .take(TV_TITLE_MAX)
+                .collect();
+        }
+        true
+    }
+
+    /// What the browser that runs is to do, since this was last called.
+    pub fn orders(&mut self) -> Vec<ToTv> {
+        std::mem::take(&mut self.orders)
+    }
+
+    /// Nothing is on.
+    fn off(&mut self, now: Instant) {
+        self.now = None;
+        self.tabs.clear();
+        self.orders.clear();
+        self.clock = Clock::paused(now);
     }
 
     fn index(&self, id: u32) -> Result<usize, Refused> {
@@ -348,14 +469,37 @@ impl TvSet {
     /// The TV's browser went away: what it showed is off.
     pub fn browser_gone(&mut self, now: Instant) {
         if self.in_browser().is_some() {
-            self.now = None;
-            self.clock = Clock::paused(now);
+            self.off(now);
         }
     }
 
-    /// Open suggestion `i`, in place of what is on.
+    /// Open suggestion `i`.
     fn open(&mut self, i: usize, now: Instant) {
         let item = self.queue.remove(i);
+        // Opened with the remote lying around: whoever suggested it gets it.
+        if self.holder.is_none() {
+            self.holder = Some(item.by.clone());
+        }
+        self.show(item, true, now);
+    }
+
+    /// Put `item` on: in the browser that runs, beside its other tabs, or in place of all that is on.
+    fn show(&mut self, item: TvItem, new_tab: bool, now: Instant) {
+        if let Some(on) = &mut self.now
+            && in_browser(on.kind)
+            && in_browser(item.kind)
+            && self.services.tabs_max > 0
+        {
+            self.orders.push(ToTv::Go {
+                kind: item.kind,
+                target: item.target.clone(),
+                new_tab: new_tab && self.tabs.len() < self.services.tabs_max as usize,
+            });
+            // The id stays: it is the same browser.
+            *on = TvItem { id: on.id, ..item };
+            return;
+        }
+        self.off(now);
         self.clock = match item.kind {
             // Loads in every player at once, then runs.
             TvKind::Youtube => Clock {
@@ -366,10 +510,6 @@ impl TvSet {
             // The holder starts it once everyone is ready. The browser has no clock.
             TvKind::Countdown | TvKind::Web | TvKind::File => Clock::paused(now),
         };
-        // Opened with the remote lying around: whoever suggested it gets it.
-        if self.holder.is_none() {
-            self.holder = Some(item.by.clone());
-        }
         self.now = Some(item);
     }
 
@@ -452,6 +592,69 @@ fn in_browser(kind: TvKind) -> bool {
     matches!(kind, TvKind::Web | TvKind::File)
 }
 
+const NOTHING_TYPED: Refused = (
+    ErrorCode::BadMessage,
+    "Type an address or what to look for.",
+);
+/// Where words are looked for. It asks for no consent and no account, and the TV's browser starts empty every time.
+const SEARCH: &str = "https://duckduckgo.com/?q=";
+
+/// The video's id when `text` is a link to one. An id alone is a word of eleven letters to a person who searches.
+pub fn youtube_link(text: &str) -> Option<&str> {
+    youtube_id(text).filter(|_| text.contains('/'))
+}
+
+/// Whether someone who typed `text` meant an address. The rest is looked for on the web. Schemes a browser would obey are
+/// addresses too, so [`web_target`] refuses them in words.
+fn is_address(text: &str) -> bool {
+    const SCHEMES: [&str; 8] = [
+        "javascript",
+        "data",
+        "about",
+        "chrome",
+        "file",
+        "blob",
+        "view-source",
+        "devtools",
+    ];
+    let scheme = |(s, _): (&str, _)| SCHEMES.iter().any(|x| s.eq_ignore_ascii_case(x));
+    if text.contains("://") || text.split_once(':').is_some_and(scheme) {
+        return !text.starts_with(char::is_whitespace);
+    }
+    let host = text.split(['/', '?', '#']).next().unwrap_or("");
+    let host = match host.rsplit_once(':') {
+        Some((h, port)) if port.parse::<u16>().is_ok() => h,
+        _ => host,
+    };
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let last = host.rsplit('.').next().unwrap_or("");
+    let name = |l: &str| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    host.contains('.')
+        && host.split('.').all(name)
+        // "3.14" is no address, "example.com" and "93.184.216.34" are.
+        && (last.bytes().all(|b| !b.is_ascii_digit()) && last.len() > 1
+            || last.starts_with("xn--")
+            || host.parse::<std::net::Ipv4Addr>().is_ok())
+}
+
+/// `text` with percent codes for what an address cannot hold, or, unless it is an `address`, for all but letters and digits.
+fn encode(text: &str, address: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        let kept = if address {
+            b.is_ascii_graphic() && !b"\"<>\\^`{|}".contains(&b)
+        } else {
+            b.is_ascii_alphanumeric() || b"-_.".contains(&b)
+        };
+        if kept {
+            out.push(char::from(b));
+        } else {
+            out += &format!("%{b:02X}");
+        }
+    }
+    out
+}
+
 /// Sites the TV's browser does not open, with every name under them. YouTube has its own player for each viewer; the
 /// others have copy protection, which the browser cannot play and we do not work around. The browser's own policy blocks
 /// them too: this is for the words.
@@ -528,6 +731,7 @@ mod tests {
             youtube: true,
             browser: true,
             files: vec!["bunny.webm".into()],
+            tabs_max: 3,
             screen: None,
         }
     }
@@ -565,6 +769,225 @@ mod tests {
             playing,
             position_ms,
         }
+    }
+
+    fn tab(id: u32, url: &str, active: bool) -> TvTab {
+        TvTab {
+            id,
+            title: format!("Page {id}"),
+            url: url.into(),
+            active,
+        }
+    }
+
+    fn go(tv: &mut TvSet, who_: &str, text: &str, new_tab: bool) -> Result<Did, Refused> {
+        tv.go(who(who_), text, new_tab, None, &FOUR, Instant::now())
+    }
+
+    #[test]
+    fn one_field_takes_links_files_and_words() {
+        let tv = TvSet::new("a", 1, all(), Instant::now());
+        let meant = |s: &str| tv.meant(s).unwrap();
+        let web = |s: &str| (TvKind::Web, s.to_string());
+        for link in [
+            "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+            "youtu.be/aqz-KE-bpKQ",
+        ] {
+            assert_eq!(meant(link), (TvKind::Youtube, ID.into()), "{link}");
+        }
+        assert_eq!(meant(" bunny.webm "), (TvKind::File, "bunny.webm".into()));
+        for address in [
+            "example.com",
+            "https://example.com/a?b=c#d",
+            "http://93.184.216.34:8080/film.mp4",
+            "93.184.216.34",
+            "a-b.example.co.uk/x",
+            "example.com:8443",
+            "xn--mnchen-3ya.de",
+        ] {
+            let whole = if address.contains("://") {
+                ""
+            } else {
+                "https://"
+            };
+            assert_eq!(meant(address), web(&format!("{whole}{address}")));
+        }
+        assert_eq!(
+            meant("https://de.wikipedia.org/wiki/Köln"),
+            web("https://de.wikipedia.org/wiki/K%C3%B6ln")
+        );
+        for (words, q) in [
+            ("big buck bunny", "big%20buck%20bunny"),
+            ("programming", "programming"), // eleven letters, as a YouTube id
+            ("3.14", "3.14"),
+            ("a&b=c?", "a%26b%3Dc%3F"),
+            ("me@example.com", "me%40example.com"),
+            ("what is example.com", "what%20is%20example.com"),
+            ("wait...", "wait..."),
+            ("cs: go", "cs%3A%20go"),
+        ] {
+            assert_eq!(meant(words), web(&format!("{SEARCH}{q}")), "{words}");
+        }
+        assert_eq!(tv.meant("  "), Err(NOTHING_TYPED));
+        assert_eq!(tv.meant(&"x".repeat(1001)), Err(LONG_LINK));
+    }
+
+    /// What the vote never opened, the field does not open either, and none of it reaches the machine.
+    #[test]
+    fn the_field_opens_nothing_the_vote_would_not() {
+        let t = Instant::now();
+        for on in [false, true] {
+            let mut tv = TvSet::new("a", 1, all(), t);
+            if on {
+                go(&mut tv, "a", "example.com", false).unwrap();
+            }
+            for (text, why) in [
+                ("file:///etc/passwd", NOT_A_SITE),
+                ("file:/etc/passwd", NOT_A_SITE),
+                ("chrome://settings", NOT_A_SITE),
+                ("about:blank", NOT_A_SITE),
+                ("view-source:https://example.com", NOT_A_SITE),
+                ("JavaScript:alert(1)", NOT_A_SITE),
+                ("data:text/html,x", NOT_A_SITE),
+                ("devtools://devtools", NOT_A_SITE),
+                ("ftp://example.com", NOT_A_SITE),
+                ("https://localhost/", NOT_A_SITE),
+                ("https://youtube.com@evil.example/", NOT_A_SITE),
+                ("youtube.com", USE_YOUTUBE),
+                ("https://m.youtube.com/@someone", USE_YOUTUBE),
+                ("www.netflix.com/title/1", USE_COUNTDOWN),
+                ("HTTPS://CRUNCHYROLL.COM", USE_COUNTDOWN),
+            ] {
+                assert_eq!(go(&mut tv, "a", text, true), Err(why), "{text}");
+                assert_eq!(go(&mut tv, "b", text, true), Err(why), "{text}");
+            }
+            assert!(tv.orders().is_empty() && tv.state(4, t).queue.is_empty());
+        }
+    }
+
+    #[test]
+    fn youtube_switched_off_is_said_only_for_youtube() {
+        let mut tv = TvSet::new("a", 1, all(), Instant::now());
+        tv.services.youtube = false;
+        for text in [
+            "https://youtu.be/aqz-KE-bpKQ",
+            "youtube.com",
+            "http://www.youtube.com/@x",
+        ] {
+            assert_eq!(go(&mut tv, "a", text, false), Err(YOUTUBE_OFF), "{text}");
+        }
+        assert_eq!(go(&mut tv, "a", "netflix.com", false), Err(USE_COUNTDOWN));
+        assert_eq!(go(&mut tv, "a", "youtube", false), Ok(Did::Changed));
+    }
+
+    #[test]
+    fn the_holder_goes_there_and_the_others_suggest() {
+        let t = Instant::now();
+        let mut tv = TvSet::new("a", 1, all(), t);
+        go(&mut tv, "b", "example.com", true).unwrap();
+        let s = tv.state(4, t);
+        assert!(s.now.is_none() && s.tabs.is_none());
+        assert_eq!(
+            (s.queue[0].target.as_str(), s.queue[0].votes.len()),
+            ("https://example.com", 1)
+        );
+        go(&mut tv, "a", "example.org", false).unwrap();
+        let s = tv.state(4, t);
+        let on = s.now.unwrap();
+        assert_eq!(
+            (on.target.as_str(), s.tabs),
+            ("https://example.org", Some(vec![]))
+        );
+        assert!(
+            tv.orders().is_empty(),
+            "a browser that starts is opened, not steered"
+        );
+
+        // From here it is the same browser: orders, and the same id, which `sync_tvbox` goes by.
+        assert!(tv.set_tabs(vec![tab(1, "https://example.org/", true)]));
+        go(&mut tv, "a", "bunny.webm", true).unwrap();
+        let order = |kind, target: &str, new_tab| ToTv::Go {
+            kind,
+            target: target.into(),
+            new_tab,
+        };
+        assert_eq!(tv.orders(), [order(TvKind::File, "bunny.webm", true)]);
+        assert_eq!(tv.in_browser().unwrap().id, on.id);
+        // What wins a vote comes in a tab too, and not over what the holder has open.
+        for p in ["c", "d"] {
+            tv.handle(who(p), vote(1, true), &FOUR, t).unwrap();
+        }
+        assert_eq!(
+            tv.orders(),
+            [order(TvKind::Web, "https://example.com", true)]
+        );
+        assert_eq!(tv.in_browser().unwrap().id, on.id);
+        // Full: in the one on the screen.
+        let full = (1..=3).map(|i| tab(i, "https://example.org/", i == 3));
+        tv.set_tabs(full.collect());
+        go(&mut tv, "a", "example.net", true).unwrap();
+        assert_eq!(
+            tv.orders(),
+            [order(TvKind::Web, "https://example.net", false)]
+        );
+        // Something else in place of the browser: its tabs are gone.
+        tv.handle(who("a"), card("x"), &["a"], t).unwrap();
+        assert_eq!((tv.state(4, t).tabs, tv.in_browser()), (None, None));
+        assert!(!tv.set_tabs(vec![tab(1, "https://late.example/", true)]));
+    }
+
+    #[test]
+    fn a_machine_from_before_tabs_gets_one_page_after_another() {
+        let t = Instant::now();
+        let mut tv = TvSet::new("a", 1, all(), t);
+        tv.services.tabs_max = 0;
+        go(&mut tv, "a", "example.com", true).unwrap();
+        let first = tv.in_browser().unwrap().id;
+        go(&mut tv, "a", "example.org", true).unwrap();
+        assert!(tv.orders().is_empty() && tv.state(1, t).tabs.is_none());
+        assert_ne!(tv.in_browser().unwrap().id, first, "it is opened anew");
+    }
+
+    #[test]
+    fn tabs_are_the_holders_and_the_last_one_closes_the_browser() {
+        let t = Instant::now();
+        let mut tv = TvSet::new("a", 1, all(), t);
+        go(&mut tv, "a", "example.com", false).unwrap();
+        tv.set_tabs(vec![
+            tab(1, "https://example.com/", false),
+            tab(7, "bunny.webm", true),
+        ]);
+        let s = tv.state(4, t);
+        let on = s.now.unwrap();
+        assert_eq!(
+            (on.kind, on.title.as_str()),
+            (TvKind::File, "Page 7"),
+            "what is on follows"
+        );
+        assert_eq!(s.tabs.unwrap().len(), 2);
+        let to = |tab, to| ClientMsg::TvTab { tab, to };
+        let show = to(1, TvTabTo::Show);
+        assert_eq!(tv.handle(who("b"), show.clone(), &FOUR, t), Err(NOT_HOLDER));
+        assert_eq!(
+            tv.handle(who("a"), to(2, TvTabTo::Show), &FOUR, t),
+            Err(NO_TAB)
+        );
+        assert_eq!(tv.handle(who("a"), show, &FOUR, t), Ok(Did::Nothing));
+        assert_eq!(
+            tv.handle(who("a"), to(7, TvTabTo::Close), &FOUR, t),
+            Ok(Did::Nothing)
+        );
+        let order = |tab, to| ToTv::Tab { tab, to };
+        assert_eq!(
+            tv.orders(),
+            [order(1, TvTabTo::Show), order(7, TvTabTo::Close)]
+        );
+        tv.set_tabs(vec![tab(1, "https://example.com/", true)]);
+        assert_eq!(
+            tv.handle(who("a"), to(1, TvTabTo::Close), &FOUR, t),
+            Ok(Did::Changed)
+        );
+        assert!(tv.in_browser().is_none() && tv.orders().is_empty());
     }
 
     const FOUR: [&str; 4] = ["a", "b", "c", "d"];

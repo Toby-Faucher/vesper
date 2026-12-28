@@ -8,7 +8,6 @@
   import { sendInput } from '../lib/tv/state.svelte';
   import { muteShare, setShareVolume, voice } from '../lib/voice.svelte';
   import { shareVolumeKey } from '../lib/volume';
-  import Button from '../lib/ui/c/Button.svelte';
   import IconButton from '../lib/ui/c/IconButton.svelte';
   import Range from '../lib/ui/c/Range.svelte';
   // The TV's browser (ADR 0023): its picture and sound are a screen share by the TV's own participant, `userId` (null until it
@@ -56,7 +55,16 @@
   }
   function onkey(e: KeyboardEvent, down: boolean) {
     if (e.key === 'Tab' && e.shiftKey) return input.release(); // the way out for the keyboard
-    if (e.metaKey || e.isComposing || !input.key(e.key, down)) return;
+    // A browser's own keys, for the browser on the TV. Ctrl+T and Ctrl+W are not among them: this person's browser keeps those.
+    const nav: TvNav | false = e.altKey ? e.key === 'ArrowLeft' ? 'back' : e.key === 'ArrowRight' && 'forward' : e.ctrlKey && e.key === 'r' && 'reload';
+    const field = e.ctrlKey && e.key === 'l' && document.getElementById('tv-field');
+    if (nav || field) {
+      e.preventDefault();
+      if (field) field.focus();
+      else if (nav && down) sendInput({ type: 'nav', to: nav });
+      return;
+    }
+    if (e.metaKey || (e.ctrlKey && 'tw'.includes(e.key)) || e.isComposing || !input.key(e.key, down)) return;
     e.preventDefault();
     e.stopPropagation();
   }
@@ -70,8 +78,6 @@
     return () => el.removeEventListener('wheel', on);
   }
 
-  const NAV: [TvNav, string][] = [['back', 'Back'], ['forward', 'Forward'], ['reload', 'Reload'], ['close_page', 'Close page']];
-  const nav = (to: TvNav) => sendInput({ type: 'nav', to });
   const quiet = $derived(!!userId && shares.quiet.has(userId));
   const volume = $derived(userId ? (voice.volumes[shareVolumeKey(userId)] ?? 100) : 100);
   const full = () => (document.fullscreenElement ? document.exitFullscreen() : box?.requestFullscreen())?.catch(() => {});
@@ -89,8 +95,8 @@
       onfocus={() => (focused = true)} onblur={() => { focused = false; input.release(); }}></div>
   {/if}
 </div>
-<div class="flex shrink-0 flex-wrap items-center gap-1 text-xs text-fg-3">
-  {#if mine}{#each NAV as [to, label] (to)}<Button size="sm" disabled={!ready} onclick={() => nav(to)}>{label}</Button>{/each}{/if}
+<div class="flex shrink-0 items-center gap-1 text-xs text-fg-3">
+  {#if mine && ready}<p>{focused ? 'Shift and Tab leaves the TV.' : 'Click the picture to use the TV.'} Everyone sees what you type: never sign in here.</p>{/if}
   <span class="ml-auto flex items-center gap-1">
     {#if userId}
       {@const id = userId}
@@ -100,9 +106,6 @@
     <IconButton icon={maximize} label="Full screen" tip onclick={full} />
   </span>
 </div>
-{#if mine && ready}
-  <p class="shrink-0 text-xs text-fg-3">{focused ? 'Your keyboard types on the TV. Shift and Tab leaves it.' : 'Click the picture to use the TV with your mouse and keyboard.'} Everyone sees what you type, so never sign in to anything here.</p>
-{/if}
 
 <style>
   .screen { aspect-ratio: 16 / 9; max-height: 60vh; background: var(--bg-raised); }
