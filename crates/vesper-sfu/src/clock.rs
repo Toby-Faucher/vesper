@@ -16,6 +16,25 @@ const WINDOW: Duration = Duration::from_secs(10);
 /// A capture time this far before the arrival is not believed (a sender's clock that jumped, or a made up report).
 const MAX_AGE: Duration = Duration::from_secs(1);
 
+/// A browser drops a sender report whose RTP time is over 2^25 ticks from the last one. Twice that, to be clear of it.
+const NEAR_ZERO: u32 = 1 << 26;
+/// What a share's RTP times are moved by when they start near 0.
+const SHIFT: u64 = 1 << 30;
+
+/// The ticks to add to every RTP time of a share track for one viewer, from its `first` frame.
+///
+/// Before that frame str0m already sends the viewer sender reports, all with RTP time 0. A browser takes them for true when
+/// the media's own times are near 0 too, reckons with a wrong clock rate and holds the picture back further and further. The
+/// desktop app's times start at 0. Far from 0, the browser drops those reports.
+pub(crate) fn shift_from_zero(first: MediaTime) -> u64 {
+    let t = first.numer() as u32; // on the wire
+    if t.min(t.wrapping_neg()) < NEAR_ZERO {
+        SHIFT
+    } else {
+        0
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct ShareClock {
     /// One moment on the sender's clock and on ours, from the first frame with a report. Where it lies does not matter.
@@ -104,6 +123,23 @@ mod tests {
             u64::from(u32::MAX) - 4_800 + at_ms * 48,
             Frequency::FORTY_EIGHT_KHZ,
         )
+    }
+
+    #[test]
+    fn times_near_zero_are_moved_and_no_others() {
+        let far = |t: u64| {
+            let first = MediaTime::new(t, Frequency::NINETY_KHZ);
+            let on_wire = (t + shift_from_zero(first)) as u32;
+            assert!(on_wire.min(on_wire.wrapping_neg()) >= NEAR_ZERO, "{t}");
+            on_wire
+        };
+        // Zero, a minute on either clock, just before the 32 bits wrap, and just after.
+        for near in [0, 60 * 48_000, 60 * 90_000, (1 << 32) - 1, (1 << 32) + 5] {
+            far(near);
+        }
+        for t in [1 << 27, 1 << 31, 3_000_000_000] {
+            assert_eq!(u64::from(far(t)), t, "left alone");
+        }
     }
 
     /// Sound takes 25 ms to reach us and a picture 80: frames captured together get the same time.

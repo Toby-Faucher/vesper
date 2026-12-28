@@ -24,6 +24,10 @@ must not hold the call's own playback, or the others hear themselves.
 - **Sync from the sharer's clock.** The SFU's sender reports said when each frame arrived. A picture takes longer to encode than sound,
   so viewers would have been told to play them that far apart. `clock.rs` works out from the sharer's own reports when each was
   captured, and writes that into the SFU's reports. Reports it cannot believe (more than 1 s off) are ignored.
+- **A share's times never start near 0.** str0m sends a viewer sender reports with RTP time 0 before a share's first frame. The desktop
+  app's times start at 0 too, so a browser believed those reports and played the picture later and later, over 1 s after 20 s. The SFU
+  moves a share's RTP times by 2^30 ticks for its viewers when they start within 2^26 of 0 (`shift_from_zero` in `clock.rs`). A browser
+  drops a report that far off. The fix is in the SFU because it also covers desktop apps that are already installed.
 - **Format.** Opus, 48 kHz, stereo, 20 ms packets, 128 kbps, no DTX. The receiver plays it at its own volume (0 to 100 %) and mute, with no
   levelling or limiter.
 - **Budget.** A share with sound counts 128 kbps more per viewer in the room's total, and its bytes count toward the 35 Mbps ceiling.

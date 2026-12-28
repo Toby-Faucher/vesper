@@ -325,7 +325,8 @@ unit tests in `hub.rs` and `voice.rs`.
   m-line after the first, the share's stereo sound (`offer.rs`). Only a client that offered one is offered others'. It flows while
   `set_sharing` and `set_share_sound` hold for the sender and `watch` for the receiver, and not while the sender is force-muted. The server
   sets it from `share_start.sound` and clears `sound` for a client without the m-line. `clock.rs` gives a share's frames their capture time
-  from the sharer's RTCP sender reports, so the SFU's own reports let a viewer play picture and sound in sync. Its packets count as `audio` in
+  from the sharer's RTCP sender reports, so the SFU's own reports let a viewer play picture and sound in sync, and moves RTP times
+  that start near 0, which a browser would mix up with str0m's first reports. Its packets count as `audio` in
   `/metrics`.
   - Web: `share/sound.ts` (what the browser can capture, and which sound is refused because the call may be in it), `join.ts` (the m-line, and
     stereo in the SDP for it only), `playback.ts` (`addShare`: a gain of its own), `ShareTile.svelte` (volume and mute).
