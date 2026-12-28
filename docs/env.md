@@ -6,6 +6,10 @@ reads them once at start; changing one needs a restart. A bad value (for example
 
 Fixed, not configurable: the room size cap (12, `max_room_size`) and the WebSocket ping period (25 s, `ping_interval`).
 
+With Docker, only the variables listed under `environment:` in `compose.yaml` reach the server; a line in `.env` alone does nothing.
+`deploy/compose.yaml` lists `VESPER_ORIGIN`, `VESPER_PUBLIC_HOST`, `VESPER_TV_TOKEN_SHA256` and `VESPER_YOUTUBE_API_KEY`, each filled from `.env`.
+For any other, add a line. `docker compose config` prints the values, secrets too: use it with `-q`.
+
 ## Server (`vesper-server`)
 
 | Variable | Meaning | Default | Read in |
