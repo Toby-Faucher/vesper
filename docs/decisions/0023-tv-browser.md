@@ -15,9 +15,13 @@ Decision:
   the credential's SHA-256.
 - **Input goes through the server**, which checks the remote for each message and limits the rate. When the remote passes, input
   that still waits is thrown away, at the server and in the machine. Some of a former holder's last input can still count when the line
-  between them stalls just then: what is on the way cannot be taken back. The machine reads all that has come before it acts.
+  between them stalls just then: what is on the way cannot be taken back. The machine reads what has come, up to 64 inputs at a time, before it acts.
 - **Each page is a systemd service of its own**, started by a socket and not by the browser's user, who would need rights for that. A
   control group that this user made could be left by a process that broke out; systemd's cannot.
+- **systemd ends a page, not a program of the browser's user.** Code that got out of Chromium's sandbox runs as that user and can stop
+  (`SIGSTOP`) what else does, so a page that had to end itself might never end. The page's service and the screen's are bound to a small third
+  one, which runs as the agent's user for as long as the agent holds a connection. Each page gets a new screen too, so the viewers' picture is
+  gone for a moment between two pages.
 - **Two walls.** Inside, nftables by user: only the browser's user reaches the internet, only the agent's reaches the server's media port. Each user
   looks names up itself (no `nscd`, no `resolved`), because a shared resolver would hide who asks. Outside, on the machine's host, an
   nftables `bridge` table that names only the machine's port and holds when someone is root inside. Frames to the reserved addresses

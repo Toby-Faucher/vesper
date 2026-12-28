@@ -3,6 +3,7 @@
 
 mod agent;
 mod encode;
+mod guard;
 mod input;
 #[path = "../../desktop/src/voice/layers.rs"]
 mod layers;
@@ -35,7 +36,8 @@ fn main() -> std::process::ExitCode {
         Some("agent") => agent::run(),
         Some("stage") => stage::run(),
         Some("page") => stage::page(),
-        _ => Err("usage: vesper-tv agent|stage|page".into()),
+        Some("guard") => guard::run(),
+        _ => Err("usage: vesper-tv agent|stage|page|guard".into()),
     };
     match r {
         Ok(()) => std::process::ExitCode::SUCCESS,
