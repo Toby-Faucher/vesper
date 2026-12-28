@@ -6,6 +6,8 @@ pub mod passkeys;
 pub use passkeys::*;
 pub mod sounds;
 pub use sounds::*;
+pub mod tv;
+pub use tv::*;
 pub mod compat;
 
 use serde::{Deserialize, Serialize};
@@ -49,14 +51,17 @@ pub enum Feature {
     /// A screen share's sound: a second audio m-line in the join offer, and `sound` in `share_start`
     /// ([ADR 0021](../../../docs/decisions/0021-share-sound.md)).
     ShareSound,
+    /// The call's shared TV (ADR 0022).
+    Tv,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 4] = [
+    pub const ALL: [Feature; 5] = [
         Feature::CustomEmoji,
         Feature::Polls,
         Feature::Soundboard,
         Feature::ShareSound,
+        Feature::Tv,
     ];
 
     /// The name on the wire and in the upgrade URL.
@@ -66,6 +71,7 @@ impl Feature {
             Feature::Polls => "polls",
             Feature::Soundboard => "soundboard",
             Feature::ShareSound => "share_sound",
+            Feature::Tv => "tv",
         }
     }
 
@@ -191,6 +197,44 @@ pub enum ClientMsg {
         #[ts(type = "number")]
         sound_id: i64,
     },
+    /// Turn on the TV of this socket's call (ADR 0022). Whoever does holds the remote. Every `tv_*` message needs `tv`
+    /// and a call in a group room, and is answered with `tv_state` to the whole call, or `error`.
+    TvOn,
+    /// Turn it off. The holder may, anyone while nobody holds the remote, and a moderator.
+    TvOff,
+    /// Suggest something. The person who suggests votes for it too. The same thing again is a vote for the first one.
+    TvSuggest {
+        kind: TvKind,
+        target: String,
+        title: String,
+    },
+    /// Vote for a suggestion, or take the vote back. With votes from more than half of the call it opens.
+    TvVote {
+        item_id: u32,
+        on: bool,
+    },
+    /// Take a suggestion off the list: your own, or any while you hold the remote.
+    TvRemove {
+        item_id: u32,
+    },
+    /// Holder: open a suggestion that has the most votes (a tie counts), without waiting for more than half.
+    TvOpen {
+        item_id: u32,
+    },
+    /// Holder: close what is on.
+    TvClose,
+    /// Holder: hand the remote to someone in the call.
+    TvPass {
+        user_id: String,
+    },
+    /// Take a remote nobody holds. A moderator may take it from the holder.
+    TvTake,
+    /// Holder: play or pause at a position. A skip is the same message with a new position.
+    TvSet {
+        playing: bool,
+        #[ts(type = "number")]
+        position_ms: i64,
+    },
 }
 
 impl ClientMsg {
@@ -214,6 +258,16 @@ impl ClientMsg {
             | ClientMsg::Resume { .. }
             | ClientMsg::RestartIce => None,
             ClientMsg::PlaySound { .. } => Some(Feature::Soundboard),
+            ClientMsg::TvOn
+            | ClientMsg::TvOff
+            | ClientMsg::TvSuggest { .. }
+            | ClientMsg::TvVote { .. }
+            | ClientMsg::TvRemove { .. }
+            | ClientMsg::TvOpen { .. }
+            | ClientMsg::TvClose
+            | ClientMsg::TvPass { .. }
+            | ClientMsg::TvTake
+            | ClientMsg::TvSet { .. } => Some(Feature::Tv),
         }
     }
 }
@@ -382,6 +436,13 @@ pub enum ServerMsg {
         message_id: i64,
         poll: Poll,
     },
+    /// To everyone in a call: its TV after any change, or none once it is off. Also after `joined` when one is on, and
+    /// after every `resumed`.
+    TvState {
+        #[ts(type = "number")]
+        room_id: i64,
+        tv: Option<Tv>,
+    },
 }
 
 pub(crate) fn protocol_unsaid() -> u16 {
@@ -424,6 +485,7 @@ impl ServerMsg {
                 Some(Feature::Soundboard)
             }
             ServerMsg::PollUpdated { .. } => Some(Feature::Polls),
+            ServerMsg::TvState { .. } => Some(Feature::Tv),
         }
     }
 }

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use axum::extract::ws::Utf8Bytes;
 use tokio::sync::{mpsc, watch};
 use vesper_protocol::compat::Wire;
-use vesper_protocol::{RoomInfo, ServerMsg, UserInfo};
+use vesper_protocol::{Feature, RoomInfo, ServerMsg, UserInfo};
 
 use crate::api_rooms::{can_see, listed};
 
@@ -104,6 +104,11 @@ pub fn outbox_for(wire: Wire) -> (Outbox, Inbox) {
 }
 
 impl Outbox {
+    /// The app on this socket has `f`.
+    pub fn has(&self, f: Feature) -> bool {
+        self.wire.has(f)
+    }
+
     /// Queue `msg` as this socket reads it, or close the socket if its queue is full. A message the socket must not
     /// get (a feature it does not have) is dropped.
     pub fn send(&self, msg: ServerMsg) {

@@ -23,7 +23,8 @@
   import ShareDialog from './ShareDialog.svelte';
   import Soundboard from './Soundboard.svelte';
   import { hasSoundboard } from '../lib/sounds.svelte';
-  import { monitorUp } from '../lib/share/icons';
+  import { monitorUp, tv as tvIcon } from '../lib/share/icons';
+  import { hasTv, showTv, tv } from '../lib/tv/state.svelte';
   import { canPopOut, closePopOut } from '../lib/share/pip';
   import { shares } from '../lib/share/state.svelte';
   import { hears, syncWatches, tabCounts } from '../lib/share/watch';
@@ -193,6 +194,9 @@
         {:else}
           <IconButton icon={monitorUp} label="Share screen" tip="up" onclick={() => (sharing = true)} />
         {/if}
+      {/if}
+      {#if hasTv() && room?.kind !== 'dm'}
+        <IconButton icon={tvIcon} label={tv.now ? 'Show the TV' : 'Turn on the TV'} tip="up" pressed={!!tv.now} onclick={showTv} />
       {/if}
       {#if hasSoundboard()}<Soundboard />{/if}
       {#if voice.settings.pushToTalk.enabled}

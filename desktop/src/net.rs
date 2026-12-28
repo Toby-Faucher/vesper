@@ -1828,13 +1828,17 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
 const PROTOCOL_HEADER: &str = "vesper-protocol";
 
 /// The socket's address: `/ws` with this build's protocol and every feature it has, so the server sends only what it
-/// reads (ADR 0017).
+/// reads (ADR 0017). It has no TV yet (ADR 0022): asking for it would count this person as one who can vote.
 fn ws_url(origin: &str) -> String {
+    let features: vesper_protocol::compat::Features = vesper_protocol::Feature::ALL
+        .into_iter()
+        .filter(|f| *f != vesper_protocol::Feature::Tv)
+        .collect();
     format!(
         "ws{}/ws?protocol={}&features={}",
         origin.strip_prefix("http").unwrap_or(origin),
         vesper_protocol::PROTOCOL,
-        vesper_protocol::compat::Features::all().query()
+        features.query()
     )
 }
 

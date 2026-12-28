@@ -17,4 +17,4 @@ export { ceilingKbps, engineOf, suggestKbps } from './share/ceiling';
 export { PRESET_KBPS, fitted } from './share/presets';
 export { default as CallBar } from '../routes/CallBar.svelte';
 export { default as Sun } from '../routes/Sun.svelte'; // the main pane's foot while a call connects
-export { default as SharePanel } from '../routes/SharePanel.svelte'; // the share panel shows only in my call's room
+export { default as CallStage } from '../routes/CallStage.svelte'; // the shares and the TV show only in my call's room

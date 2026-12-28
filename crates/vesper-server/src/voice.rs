@@ -21,16 +21,19 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
 use tracing::warn;
-use vesper_protocol::{ErrorCode, Peer, RoomInfo, RoomKind, ServerMsg, ShareInfo, UserInfo};
+use vesper_protocol::{
+    ClientMsg, ErrorCode, Feature, Peer, RoomInfo, RoomKind, ServerMsg, ShareInfo, UserInfo,
+};
 use vesper_sfu::{JoinError, SfuEvent, SfuHandle};
 use vesper_store::random_hex;
 
 use crate::api_rooms::can_see;
 use crate::hub::{Broadcast, Hub, Outbox};
+use crate::tv::{Asker, Did, Refused, TV_LIMIT, TvSet};
 
 /// How long a rejoin waits for the SFU to confirm the old session closed.
 const REPLACE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -92,6 +95,9 @@ struct State {
     /// The DM ring that is up, by room: one per call.
     rings: HashMap<i64, Ring>,
     next_ring: u64,
+    /// The TV of each call that has one on (ADR 0022).
+    tvs: HashMap<i64, TvSet>,
+    next_tv: u64,
 }
 
 /// A force-mute that holds.
@@ -186,6 +192,48 @@ impl State {
         s.tx.send(ServerMsg::Watchers {
             count: count as u32,
         });
+    }
+}
+
+impl State {
+    /// The ids of the people in `room`'s call whose app has the TV. The others cannot vote or hold the remote, so they
+    /// do not count.
+    fn tv_people(&self, room: i64) -> Vec<&str> {
+        self.members
+            .iter()
+            .filter(|(_, m)| m.room == room && m.tx.has(Feature::Tv))
+            .map(|(id, _)| id.as_str())
+            .collect()
+    }
+
+    /// `room`'s TV as it is now, for one socket.
+    fn tv_msg(&self, room_id: i64) -> ServerMsg {
+        let people = self.tv_people(room_id).len();
+        ServerMsg::TvState {
+            room_id,
+            tv: self
+                .tvs
+                .get(&room_id)
+                .map(|tv| tv.state(people, Instant::now())),
+        }
+    }
+
+    /// Tell everyone in the call what its TV is now.
+    fn send_tv(&self, room: i64) {
+        let mut b = Broadcast::new(self.tv_msg(room));
+        for m in self.members.values().filter(|m| m.room == room) {
+            m.tx.send_broadcast(&mut b);
+        }
+    }
+
+    /// `user_id` left `room`'s call, which turns its TV off when nobody who can use it is left.
+    fn left_tv(&mut self, room: i64, user_id: &str) {
+        if self.tv_people(room).is_empty() {
+            self.tvs.remove(&room);
+        } else if let Some(tv) = self.tvs.get_mut(&room) {
+            tv.left(user_id);
+            self.send_tv(room);
+        }
     }
 }
 
@@ -410,6 +458,10 @@ impl Voice {
             st.tell(&self.0.hub, room.id, joined, &[&tx]);
             first = !st.members.values().any(|m| m.room == room.id);
             st.members.insert(user_id.clone(), member);
+            // To the others too: one more person changes how many votes open something.
+            if st.tvs.contains_key(&room.id) {
+                st.send_tv(room.id);
+            }
             if st.rings.get(&room.id).is_some_and(|r| r.callee == *user_id) {
                 self.stop_ring(&mut st, room.id);
             }
@@ -597,6 +649,8 @@ impl Voice {
         if sharing {
             st.send_watchers(user_id);
         }
+        // Always: the TV may have been turned off meanwhile.
+        tx.send(st.tv_msg(room.id));
         if changed {
             st.tell(&self.0.hub, room.id, state, &[tx]);
         }
@@ -862,6 +916,57 @@ impl Voice {
         Ok(())
     }
 
+    /// A `tv_*` message from `user_id`, for the TV of their call (ADR 0022). Group rooms only, as shares. Nothing when
+    /// `session` was replaced.
+    pub fn tv(
+        &self,
+        user_id: &str,
+        session: u64,
+        moderator: bool,
+        msg: ClientMsg,
+    ) -> Result<(), Refused> {
+        let mut st = self.lock();
+        let Some(room) = st.current_mut(user_id, session).map(|m| m.room) else {
+            return Ok(());
+        };
+        if st.rooms.get(&room).is_none_or(|r| r.kind == RoomKind::Dm) {
+            return Err((ErrorCode::Forbidden, "The TV is only in group rooms."));
+        }
+        // Taken out while it changes, so the call can be read; a refusal puts it back as it was.
+        let mut tv = match st.tvs.remove(&room) {
+            Some(tv) => tv,
+            None if msg == ClientMsg::TvOn => {
+                st.next_tv += 1;
+                self.end_tv_later(room, st.next_tv);
+                // YouTube stays off until the server can look videos up (ADR 0022).
+                TvSet::new(user_id, st.next_tv, false, Instant::now())
+            }
+            None => return Err((ErrorCode::BadMessage, "The TV is off.")),
+        };
+        let who = Asker { user_id, moderator };
+        let did = tv.handle(who, msg, &st.tv_people(room), Instant::now());
+        if did != Ok(Did::Off) {
+            st.tvs.insert(room, tv);
+        }
+        if did? != Did::Nothing {
+            st.send_tv(room);
+        }
+        Ok(())
+    }
+
+    /// Turn the TV `token` of `room` off once its time is up.
+    fn end_tv_later(&self, room: i64, token: u64) {
+        let voice = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(TV_LIMIT).await;
+            let mut st = voice.lock();
+            if st.tvs.get(&room).is_some_and(|tv| tv.token == token) {
+                st.tvs.remove(&room);
+                st.send_tv(room);
+            }
+        });
+    }
+
     /// Everyone in voice in a room for which `visible(room_id)` is true.
     pub fn peers(&self, visible: impl Fn(i64) -> bool) -> Vec<Peer> {
         self.lock()
@@ -1005,6 +1110,7 @@ impl Voice {
         for sharer in &m.watching {
             st.send_watchers(sharer);
         }
+        st.left_tv(m.room, user_id);
         Some(m)
     }
 

@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use vesper_protocol::{
     CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, ClientMsg, ErrorCode, MAX_MSG_BYTES, Peer, Role,
-    RoomInfo, ServerMsg, ShareInfo,
+    RoomInfo, ServerMsg, ShareInfo, Tv, TvKind,
 };
 use vesper_server::hub::QUEUE;
 use vesper_sfu::testing::FakeClient;
@@ -3063,7 +3063,7 @@ async fn restart_ice_needs_a_call() {
 
 // The protocol contract (ADR 0017): a desktop app from before 3.0 opens `/ws` with no protocol and must keep working.
 
-const V3_PATH: &str = "/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound";
+const V3_PATH: &str = "/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv";
 
 fn hello_wire(c: &Conn) -> (u16, Vec<vesper_protocol::Feature>) {
     let ServerMsg::Hello {
@@ -3532,4 +3532,187 @@ async fn an_offer_with_share_sound_needs_the_feature() {
         a.expect_error(ErrorCode::BadMessage).await;
     }
     assert!(server.state.voice.peers(|_| true).is_empty());
+}
+
+// Vesper TV (ADR 0022): the call shares one TV, the server checks who holds the remote, and apps without the feature see
+// nothing of it.
+
+const TV_PATH: &str = "/ws?protocol=3&features=tv";
+
+/// The next state of the TV that `f` accepts.
+async fn tv_until(c: &mut Conn, what: &str, f: impl Fn(&Option<Tv>) -> bool) -> Option<Tv> {
+    let m = c
+        .until(
+            what,
+            |m| matches!(m, ServerMsg::TvState { tv, .. } if f(tv)),
+        )
+        .await;
+    let ServerMsg::TvState { tv, .. } = m else {
+        unreachable!()
+    };
+    tv
+}
+
+/// The next error is `code`. Presence of people who joined meanwhile may come first.
+async fn refused(c: &mut Conn, code: ErrorCode) {
+    let m = c
+        .until("a refusal", |m| matches!(m, ServerMsg::Error { .. }))
+        .await;
+    assert_matches!(m, ServerMsg::Error { code: got, .. } if got == code);
+}
+
+async fn in_call(server: &TestServer, s: &Session, path: &str, room: i64) -> (Conn, String) {
+    let client = Arc::new(FakeClient::new().expect("fake client"));
+    let c = Conn::open_at(server, s, path, false, client).await;
+    let (c, id, _) = c.join_as(room).await;
+    (c, id)
+}
+
+#[tokio::test]
+async fn a_call_votes_and_only_the_holder_controls() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let carol = server.account("carol", Role::Member).await;
+    let (mut a, a_id) = in_call(&server, &alice, TV_PATH, room).await;
+    let (mut b, b_id) = in_call(&server, &bob, TV_PATH, room).await;
+    let (mut c, _) = in_call(&server, &carol, "/ws?protocol=3&features=polls", room).await;
+    let dave = server.account("dave", Role::Member).await;
+    let _d = in_call(&server, &dave, "/ws?protocol=3", room).await;
+
+    b.send(&ClientMsg::TvVote {
+        item_id: 1,
+        on: true,
+    });
+    refused(&mut b, ErrorCode::BadMessage).await; // off
+    a.send(&ClientMsg::TvOn);
+    let tv = tv_until(&mut b, "on", Option::is_some).await.unwrap();
+    assert_eq!((tv.holder.as_deref(), tv.votes_needed), (Some(&*a_id), 2));
+
+    let suggest = |kind| ClientMsg::TvSuggest {
+        kind,
+        target: "https://youtu.be/aqz-KE-bpKQ".into(),
+        title: "Big Buck Bunny".into(),
+    };
+    b.send(&suggest(TvKind::Youtube));
+    refused(&mut b, ErrorCode::BadMessage).await; // switched off here
+    b.send(&suggest(TvKind::Countdown));
+    let tv = tv_until(&mut a, "suggested", |t| {
+        t.as_ref().is_some_and(|t| !t.queue.is_empty())
+    })
+    .await
+    .unwrap();
+    assert!(tv.now.is_none(), "one vote of the two people who can vote");
+    a.send(&ClientMsg::TvVote {
+        item_id: tv.queue[0].id,
+        on: true,
+    });
+    let opened = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.now.is_some());
+    let tv = tv_until(&mut b, "opened", opened).await.unwrap();
+    assert_eq!(tv.now.unwrap().title, "Big Buck Bunny");
+    assert!(!tv.clock.playing, "a card waits for the holder");
+
+    // Bob does not hold the remote: refused, and the call hears nothing of it.
+    let skip = |ms| ClientMsg::TvSet {
+        playing: true,
+        position_ms: ms,
+    };
+    b.send(&skip(500_000));
+    refused(&mut b, ErrorCode::Forbidden).await;
+    a.send(&skip(60_000));
+    let at = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.clock.position_ms >= 60_000);
+    let tv = tv_until(&mut b, "alice's skip", at).await.unwrap();
+    assert!(tv.clock.position_ms < 120_000, "{:?}", tv.clock);
+
+    // Passed to bob: his skip works, alice's does not.
+    a.send(&ClientMsg::TvPass {
+        user_id: b_id.clone(),
+    });
+    let bobs = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.holder.as_ref() == Some(&b_id));
+    tv_until(&mut a, "bob holds it", bobs).await;
+    a.send(&skip(1));
+    refused(&mut a, ErrorCode::Forbidden).await;
+    b.send(&skip(500_000));
+    let at = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.clock.position_ms >= 500_000);
+    tv_until(&mut a, "bob's skip", at).await;
+
+    // Carol's app does not have the feature: nothing reached her, and she cannot use it.
+    c.send(&ClientMsg::TvTake);
+    refused(&mut c, ErrorCode::BadMessage).await;
+    let types = c.types.lock().unwrap().clone();
+    assert!(!types.iter().any(|t| t.starts_with("tv")), "{types:?}");
+}
+
+#[tokio::test]
+async fn the_tv_follows_who_is_in_the_call() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let (mut a, _) = in_call(&server, &alice, TV_PATH, room).await;
+    a.send(&ClientMsg::TvOn);
+    tv_until(&mut a, "on", Option::is_some).await;
+    // Someone who joins later sees it.
+    let (mut b, b_id) = in_call(&server, &bob, TV_PATH, room).await;
+    tv_until(&mut b, "the TV at the join", Option::is_some).await;
+    // The holder leaves: the remote is free, and bob takes it.
+    a.send(&ClientMsg::Leave);
+    let free = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.holder.is_none());
+    tv_until(&mut b, "a free remote", free).await;
+    b.send(&ClientMsg::TvTake);
+    let bobs = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.holder.as_ref() == Some(&b_id));
+    tv_until(&mut b, "bob's remote", bobs).await;
+    // The call empties: the next one starts with the TV off.
+    b.send(&ClientMsg::Leave);
+    b.until("bob left", |m| matches!(m, ServerMsg::PeerLeft { .. }))
+        .await;
+    let (mut b, _) = in_call(&server, &bob, TV_PATH, room).await;
+    b.send(&ClientMsg::TvClose);
+    let off = b
+        .until("off", |m| matches!(m, ServerMsg::Error { .. }))
+        .await;
+    assert_matches!(off, ServerMsg::Error { message, .. } if message == "The TV is off.");
+}
+
+#[tokio::test]
+async fn a_moderator_turns_a_held_tv_off() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let mo = server.account("mo", Role::Moderator).await;
+    let (mut a, _) = in_call(&server, &alice, TV_PATH, room).await;
+    let (mut b, _) = in_call(&server, &bob, TV_PATH, room).await;
+    let (m, _) = in_call(&server, &mo, TV_PATH, room).await;
+    a.send(&ClientMsg::TvOn);
+    tv_until(&mut a, "on", Option::is_some).await;
+    b.send(&ClientMsg::TvOff);
+    refused(&mut b, ErrorCode::Forbidden).await;
+    m.send(&ClientMsg::TvOff);
+    tv_until(&mut a, "off", Option::is_none).await;
+}
+
+#[tokio::test]
+async fn suggestions_are_rate_limited() {
+    let server = TestServer::new().await;
+    server.state.limits.freeze();
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let (mut a, _) = in_call(&server, &alice, TV_PATH, room).await;
+    let _b = in_call(&server, &bob, TV_PATH, room).await;
+    a.send(&ClientMsg::TvOn);
+    let card = |i: usize| ClientMsg::TvSuggest {
+        kind: TvKind::Countdown,
+        target: String::new(),
+        title: format!("film {i}"),
+    };
+    for i in 1..=5 {
+        a.send(&card(i));
+        let n = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.queue.len() == i);
+        tv_until(&mut a, "a suggestion", n).await;
+    }
+    a.send(&card(6));
+    refused(&mut a, ErrorCode::RateLimited).await;
 }
