@@ -1,14 +1,18 @@
 // Joins a voice room over the shared socket: the WebRTC offer and answer, renegotiation and the remote tracks.
 // Its own file (not signaling.ts), so the socket in the first load does not carry the call code.
 import type { Peer } from './gen/Peer';
-import { tuneOpus } from './audio/opus';
+import { tuneOpus, type OpusOpts } from './audio/opus';
 import { applyBitrate } from './devices';
 import type { ServerMsg } from './gen/ServerMsg';
 import { SIGNAL_MESSAGES, type Signaling } from './signaling';
 import { watchIce } from './ice-restart';
 import { engineOf } from './share/ceiling';
+import { SOUND_KBPS } from './share/sound';
 
-type Kind = 'audio' | 'video';
+/** A remote track: a voice, a screen, or a screen's sound. */
+export type Kind = 'audio' | 'video' | 'sound';
+/** The SFU gives a screen and its sound the MSID stream id `<user_id>-share`, so the browser plays the two in sync. */
+const SHARE = '-share';
 
 export async function joinRoom(
   sig: Signaling,
@@ -19,8 +23,10 @@ export async function joinRoom(
     stream: MediaStream;
     bitrateKbps: number;
     dtx?: boolean;
+    /** Offer an m-line for a share's sound, which also gets us others'. Only where `hello.features` has `share_sound`. */
+    sound?: boolean;
     onError?: (e: Error) => void;
-    /** `id` is the sender's user_id: their voice and their screen share it, told apart by kind. */
+    /** `id` is the sender's user_id: their voice, their screen and its sound share it, told apart by kind. */
     onRemoteStream?: (id: string, s: MediaStream, kind: Kind) => void;
     onRemoteStreamEnd?: (id: string, kind: Kind) => void;
     /** ICE restarts did not bring the media back (see ice-restart.ts): the caller joins the call again. */
@@ -33,6 +39,10 @@ export async function joinRoom(
   },
 ): Promise<{
   pc: RTCPeerConnection; peers: Peer[]; userId: string; off: () => void; video: RTCRtpSender;
+  /** The sender of my share's sound, with `opts.sound`. */
+  sound?: RTCRtpSender;
+  /** The mids of share sound, mine and others': their stats are not a voice's. */
+  soundMids: ReadonlySet<string>;
   /** The call's number for `resume` (0 from an older server: no resume). */
   session: number;
   /** Moves the call's handlers (SFU offers, errors) to a new socket, for a resume. */
@@ -41,7 +51,19 @@ export async function joinRoom(
   // Browsers configure their Opus encoder from the REMOTE description, and str0m's carries only
   // minptime/useinbandfec, so remote SDP is tuned before it is applied. The local offer is tuned too
   // (cheap; it states what we want to receive).
-  const tune = (sdp: string) => tuneOpus(sdp, { bitrateKbps: opts.bitrateKbps, dtx: opts.dtx ?? true, fec: true });
+  const voiceOpus: OpusOpts = { bitrateKbps: opts.bitrateKbps, dtx: opts.dtx ?? true, fec: true };
+  const soundOpus: OpusOpts = { bitrateKbps: SOUND_KBPS, dtx: false, fec: true, stereo: true };
+  const soundMids = new Set<string>();
+  // The SFU's offers name each of its tracks; its answers and the browser's own SDP have only the mids.
+  const tune = (sdp: string) => tuneOpus(sdp, (lines) => {
+    const value = (k: string) => lines.find((l) => l.startsWith(k))?.slice(k.length);
+    const mid = value('a=mid:') ?? '';
+    const stream = value('a=msid:')?.split(' ')[0];
+    if (stream?.endsWith(SHARE)) soundMids.add(mid);
+    else if (stream && mid !== mySound) soundMids.delete(mid); // a stopped m-line can come back as a voice
+    return soundMids.has(mid) ? soundOpus : voiceOpus;
+  });
+  let mySound: string | undefined; // my own share sound's mid
   const report = (e: unknown) => opts.onError?.(e instanceof Error ? e : new Error(String(e)));
   const pc = new RTCPeerConnection();
   opts.stream.getAudioTracks().forEach((t) => pc.addTrack(t, opts.stream));
@@ -49,6 +71,8 @@ export async function joinRoom(
   // layers (L1T3), so the SFU can send a viewer on a slow link a half or a quarter of the frames (ADR 0016). A browser
   // without that mode refuses it: one layer, as before.
   const video = addShareSender(pc);
+  // Its sound's, after it: the second audio m-line is what makes it that. Also with no track until a share has sound.
+  const sound = opts.sound ? pc.addTransceiver('audio', { direction: 'sendonly' }).sender : undefined;
 
   // Each sender's current track per kind, keyed `kind:user_id` (the SFU labels MSID with the user_id). Every new track gets
   // a stream of its own: after a rejoin Firefox reuses the MediaStream with that id and keeps the old, ended track in it.
@@ -59,8 +83,10 @@ export async function joinRoom(
   };
   pc.ontrack = (e) => {
     const t = e.track;
-    const id = e.streams[0]?.id ?? t.id;
-    const kind = t.kind as Kind;
+    const stream = e.streams[0]?.id ?? t.id;
+    const share = stream.endsWith(SHARE);
+    const id = share ? stream.slice(0, -SHARE.length) : stream;
+    const kind: Kind = t.kind === 'video' ? 'video' : share ? 'sound' : 'audio';
     const key = `${kind}:${id}`;
     live.set(key, t);
     opts.onRemoteStream?.(id, new MediaStream([t]), kind);
@@ -110,6 +136,11 @@ export async function joinRoom(
   joined.catch(() => {}); // surfaced by the await below
 
   const offer = await pc.createOffer();
+  if (sound) {
+    const audio = (offer.sdp ?? '').split(/^(?=m=)/m).filter((s) => s.startsWith('m=audio '));
+    mySound = audio[1]?.match(/^a=mid:(\S+)/m)?.[1];
+    if (mySound) soundMids.add(mySound);
+  }
   const sdp = tune(offer.sdp ?? '');
   await pc.setLocalDescription({ type: 'offer', sdp });
   sig.send(opts.check ? { type: 'check', offer: sdp } : { type: 'join', room_id: opts.roomId, offer: sdp });
@@ -143,7 +174,7 @@ export async function joinRoom(
       ice?.stop();
       off();
     };
-    return { pc, peers, userId: user_id, off: end, video, session, rebind };
+    return { pc, peers, userId: user_id, off: end, video, sound, soundMids, session, rebind };
   } catch (e) {
     ice?.stop();
     off();

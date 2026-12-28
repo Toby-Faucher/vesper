@@ -1,5 +1,6 @@
 // The sharer's side: the screen capture and the video sender's encoding. In the call chunk (voice.svelte.ts gets it there).
 import { scaleFor, type Prefer, type Size } from './presets';
+import { soundAllowed, soundFrom, withSound } from './sound';
 
 type Settings = { track: MediaStreamTrack; fps: number; kbps: number; prefer: Prefer; size: Size };
 type Picture = { width?: number; height?: number };
@@ -28,11 +29,14 @@ export async function applyShare(sender: RTCRtpSender, s: Settings, active: bool
   await set(true).catch(() => set(false));
 }
 
+/** What was picked: the screen, and its sound if it was asked for, came along and can be shared. */
+export type Captured = { track: MediaStreamTrack; sound: MediaStreamTrack | null };
+
 /** The browser's screen picker. Null when the person cancels it. */
-export async function capture(fps: number, prefer: Prefer): Promise<MediaStreamTrack | null> {
+export async function capture(fps: number, prefer: Prefer, sound: boolean): Promise<Captured | null> {
   let s: MediaStream;
   try {
-    s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: fps }, audio: false });
+    s = await navigator.mediaDevices.getDisplayMedia(withSound({ frameRate: fps }, sound ? soundFrom() : 'none'));
   } catch (e) {
     const name = (e as { name?: string } | null)?.name;
     if (name === 'NotAllowedError' || name === 'AbortError') return null;
@@ -40,5 +44,12 @@ export async function capture(fps: number, prefer: Prefer): Promise<MediaStreamT
   }
   const t = s.getVideoTracks()[0];
   if ('contentHint' in t) t.contentHint = hintFor(prefer);
-  return t;
+  const a = sound ? s.getAudioTracks()[0] : undefined;
+  if (!a) return { track: t, sound: null };
+  if (!soundAllowed(t.getSettings().displaySurface, a.getSettings())) {
+    a.stop();
+    return { track: t, sound: null };
+  }
+  if ('contentHint' in a) a.contentHint = 'music';
+  return { track: t, sound: a };
 }

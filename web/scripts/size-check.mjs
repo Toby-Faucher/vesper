@@ -66,7 +66,9 @@ export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 220, cssFirst: 12, css
 // and the pointer light on buttons (#295, +0.06); #297 moved the missing-page strings out (-0.01). The motion code itself
 // is in motion-late.ts, which loads with anime.js after the first load; the reactions, the switcher, the room switch,
 // the sun, the slash, the face, the doorway and the welcome steps are lazy. Lower it again if a trim lands.
-export const RATCHET_GZIP_KB = { first: 65.0 };
+// 2026-12-28: 65.0 to 65.5 for a share's sound (ADR 0021): 64.7 to 65.1. The call's own state holds the sender, the switch
+// and each share's volume and mute; the capture, the texts and the controls are in the call chunk.
+export const RATCHET_GZIP_KB = { first: 65.5 };
 
 // Static imports and re-exports in a built chunk: `import{a as b}from"./x.js"`, `import"./x.js"`, `export*from"./x.js"`.
 // import("./x.js") is dynamic and left out: the `(` cannot follow `import` here.

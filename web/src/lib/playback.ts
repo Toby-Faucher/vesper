@@ -1,7 +1,20 @@
-import { effectiveGain, isSpeaking } from './volume';
+import { effectiveGain, isSpeaking, shareVolumeKey } from './volume';
 import type { LevelState } from './level';
 
 type Node = { gain?: GainNode; level?: GainNode; limit?: DynamicsCompressorNode; ls?: LevelState; analyser: AnalyserNode; src: MediaStreamAudioSourceNode; el?: HTMLAudioElement };
+
+// Chrome only pulls remote WebRTC audio when the stream is also attached to a media element.
+function pulled(stream: MediaStream): HTMLAudioElement {
+  const el = new Audio();
+  el.muted = true;
+  el.srcObject = stream;
+  void el.play().catch(() => {});
+  return el;
+}
+function unpull(el: HTMLAudioElement): void {
+  el.pause();
+  el.srcObject = null;
+}
 
 /**
  * One AudioContext; per stream: source -> level -> gain -> limit -> destination, plus an analyser for the speaking ring. `level` is
@@ -12,6 +25,8 @@ export class Playback {
   private ctx: AudioContext;
   private nodes = new Map<string, Node>();
   private volumes = new Map<string, number>();
+  private shares = new Map<string, { src: MediaStreamAudioSourceNode; gain: GainNode; el: HTMLAudioElement }>();
+  private quiet: ReadonlySet<string> = new Set();
   private deafened = false;
   private buf = new Float32Array(1024);
   private levelling = false;
@@ -52,15 +67,46 @@ export class Playback {
     limit.release.value = 0.1;
     const n = { ...this.tap(stream), gain, level, limit } as Node;
     n.src.connect(level).connect(gain).connect(limit).connect(this.ctx.destination);
-    // Chrome only pulls remote WebRTC audio when the stream is also attached to a media element.
-    const el = new Audio();
-    el.muted = true;
-    el.srcObject = stream;
-    void el.play().catch(() => {});
-    n.el = el;
+    n.el = pulled(stream);
     this.nodes.set(id, n);
     this.apply(id);
     void this.ctx.resume().catch(() => {});
+  }
+
+  /** A share's sound: stereo, as it was sent, at its own volume. No levelling, no limiter, and it is nobody's voice. */
+  addShare(id: string, stream: MediaStream) {
+    this.removeShare(id);
+    const src = this.ctx.createMediaStreamSource(stream);
+    const gain = this.ctx.createGain();
+    src.connect(gain).connect(this.ctx.destination);
+    const el = pulled(stream);
+    this.shares.set(id, { src, gain, el });
+    this.applyShare(id);
+    void this.ctx.resume().catch(() => {});
+  }
+
+  removeShare(id: string) {
+    const n = this.shares.get(id);
+    if (!n) return;
+    n.src.disconnect();
+    n.gain.disconnect();
+    unpull(n.el);
+    this.shares.delete(id);
+  }
+
+  private applyShare(id: string) {
+    const g = this.shares.get(id)?.gain;
+    if (g) g.gain.value = this.quiet.has(id) ? 0 : effectiveGain(this.volumes.get(shareVolumeKey(id)) ?? 100, this.deafened);
+  }
+
+  setShareVolume(id: string, v: number) {
+    this.volumes.set(shareVolumeKey(id), v);
+    this.applyShare(id);
+  }
+  /** Whose share sound is muted. */
+  setQuiet(ids: ReadonlySet<string>) {
+    this.quiet = ids;
+    this.shares.forEach((_, id) => this.applyShare(id));
   }
 
   remove(id: string) {
@@ -70,10 +116,7 @@ export class Playback {
     n.gain?.disconnect();
     n.level?.disconnect();
     n.limit?.disconnect();
-    if (n.el) {
-      n.el.pause();
-      n.el.srcObject = null;
-    }
+    if (n.el) unpull(n.el);
     this.nodes.delete(id);
   }
 
@@ -114,6 +157,7 @@ export class Playback {
   setDeafened(d: boolean) {
     this.deafened = d;
     this.nodes.forEach((_, id) => this.apply(id));
+    this.shares.forEach((_, id) => this.applyShare(id));
   }
   /** Off resets every person's levelling, so turning it on again starts from 0 dB. */
   setLevelling(on: boolean) {
@@ -151,6 +195,7 @@ export class Playback {
   }
   close() {
     [...this.nodes.keys()].forEach((id) => this.remove(id));
+    [...this.shares.keys()].forEach((id) => this.removeShare(id));
     void this.ctx.close().catch(() => {});
   }
 }

@@ -2,13 +2,13 @@ import { FPS, PRESETS, SIZES, type Fps, type Prefer, type Size } from './presets
 
 export type { Prefer } from './presets';
 export { LAYOUT_KEY, loadLayout, saveLayout, type Layout } from './layout';
-/** kbps null means use the suggestion. `v` 2: the presets (v2.4). */
-export type ShareSettings = { fps: Fps; kbps: number | null; prefer: Prefer; size: Size };
+/** kbps null means use the suggestion. `sound`: share the sound too, where the browser can. `v` 2: the presets (v2.4). */
+export type ShareSettings = { fps: Fps; kbps: number | null; prefer: Prefer; size: Size; sound: boolean };
 
 export const SHARE_KEY = 'vesper.share';
 
 const storage = (() => { try { return localStorage; } catch { return null; } })();
-const fresh = (prefer: Prefer): ShareSettings => ({ ...PRESETS[prefer], kbps: null, prefer });
+const fresh = (prefer: Prefer): ShareSettings => ({ ...PRESETS[prefer], kbps: null, prefer, sound: true });
 
 /** The saved choice. One saved before the presets keeps Sharp or Smooth, takes that preset's size, and drops the
  * bitrate (it was the old suggestion, made for 60 fps at the screen's own size); Sharp also drops its frame rate,
@@ -25,6 +25,7 @@ export function loadShareSettings(): ShareSettings {
       fps: FPS.includes(v.fps) ? v.fps : PRESETS[prefer].fps,
       size: SIZES.includes(v.size) ? v.size : PRESETS[prefer].size,
       kbps: typeof kbps === 'number' && kbps >= 500 && kbps <= 30_000 ? kbps : null,
+      sound: v.sound !== false,
     };
   } catch {
     return fresh('sharp');

@@ -3,7 +3,7 @@ import { tick, untrack } from 'svelte';
 import { callEvent, idleCall, micOff, toggledMute, wireVoiceState } from './call';
 import { onLogout, session } from './session.svelte';
 import type { Playback } from './playback';
-import { restoreVolumes, saveVolumes } from './volume';
+import { restoreVolumes, saveVolumes, shareVolumeKey } from './volume';
 import type { Capture } from './audio/capture';
 import { captureContext } from './audio/context';
 import { loadSettings, saveSettings, type AudioSettings } from './audio/settings';
@@ -86,6 +86,8 @@ export const RECONNECTING_AFTER_MS = 4000;
 let playback: Playback | undefined;
 let sender: RTCRtpSender | undefined;
 let video: RTCRtpSender | undefined; // the screen share's sender, from joinRoom
+let sound: RTCRtpSender | undefined; // its sound's
+let soundMids: ReadonlySet<string> = new Set(); // the m-lines of share sound
 let applying: Promise<unknown> = Promise.resolve(); // a sender takes one setParameters at a time
 let captureRate = 0; // the rate last asked of my shared track
 let known: MediaDeviceInfo[] = [];
@@ -379,6 +381,21 @@ export function setVolume(id: string, v: number): void {
   playback?.setVolume(id, v);
   saveTimer ??= setTimeout(flushVolumes, 250);
 }
+/** The volume of `id`'s share sound, apart from their voice. */
+export function setShareVolume(id: string, v: number): void {
+  voice.volumes[shareVolumeKey(id)] = v;
+  playback?.setShareVolume(id, v);
+  if (shares.quiet.has(id)) muteShare(id, false); // the slider moved: they want to hear it
+  saveTimer ??= setTimeout(flushVolumes, 250);
+}
+/** Mutes or unmutes `id`'s share sound here, for this call. */
+export function muteShare(id: string, on: boolean): void {
+  const q = new Set(shares.quiet);
+  if (on) q.add(id);
+  else q.delete(id);
+  shares.quiet = q;
+  playback?.setQuiet(q);
+}
 function flushVolumes() {
   if (saveTimer === undefined) return;
   clearTimeout(saveTimer);
@@ -414,6 +431,8 @@ function teardown() {
   endShare();
   cutAt = 0;
   video = undefined;
+  sound = undefined;
+  soundMids = new Set();
   stack?.resetWatches(); // no call code, no gates
   clearShares();
   voice.pc?.close();
@@ -442,7 +461,8 @@ function pollStats(conn: RTCPeerConnection, m: NonNullable<typeof stack>) {
   let prev: RTCStatsReport | null = null;
   let at = 0;
   statsPoll = setInterval(() => {
-    conn.getStats().then((cur) => {
+    conn.getStats().then((all) => {
+      const cur = m.withoutSound(all, soundMids); // a share's sound is not in a voice's quality
       if (voice.pc !== conn) return; // the call ended while getStats ran
       const now = performance.now();
       voice.diag = m.summarize(prev, cur, (now - at) / 1000, conn.iceConnectionState);
@@ -527,6 +547,7 @@ export async function join(roomId: number): Promise<boolean> {
     asked = true;
     const r = await code.joinRoom(sig, {
       roomId: room, stream, bitrateKbps: voice.settings.bitrateKbps, dtx: voice.settings.dtx,
+      sound: session.features.includes('share_sound'),
       onError: (err) => claimSoundError((err as { code?: string }).code) || (voice.error = shareRefused(err) ?? (shareLimited(err) ? SHARE_CUT : err.message)),
       // ICE restarts did not bring the media back: join the room again, as after a failed resume.
       onLost: () => rejoinLater(room),
@@ -538,11 +559,13 @@ export async function join(roomId: number): Promise<boolean> {
       },
       onRemoteStream: (id, s, kind) => {
         if (kind === 'video') return void (shares.streams = new Map(shares.streams).set(id, s)); // never to playback
+        if (kind === 'sound') return playback?.addShare(id, s);
         tracks.forEach((u, t) => u === id && tracks.delete(t));
         s.getAudioTracks().forEach((t) => tracks.set(t.id, id));
         playback?.addRemote(id, s);
       },
       onRemoteStreamEnd: (id, kind) => {
+        if (kind === 'sound') return playback?.removeShare(id);
         if (kind === 'video') {
           const next = new Map(shares.streams);
           next.delete(id);
@@ -560,6 +583,9 @@ export async function join(roomId: number): Promise<boolean> {
     voice.pc = r.pc;
     voice.joinedBitrate = voice.settings.bitrateKbps;
     video = r.video;
+    sound = r.sound;
+    soundMids = r.soundMids;
+    shares.canSound = !!sound;
     code.resetWatches(); // the server forgot this client's watches: send them again
     playback?.addLocal(r.userId, stream);
     const audioSender = r.pc.getSenders().find((s) => s.track?.kind === 'audio');
@@ -627,7 +653,11 @@ function applyMine(): Promise<unknown> {
   const m = shares.mine;
   const s = video;
   if (!m || !s) return applying;
-  return (applying = applying.then(() => stack!.applyShare(s, m, m.watchers > 0)).catch(() => {
+  const a = sound;
+  return (applying = applying.then(async () => {
+    await stack!.applyShare(s, m, m.watchers > 0);
+    if (a && m.sound) await stack!.applySound(a, m.sound, m.watchers > 0 && m.soundOn);
+  }).catch(() => {
     if (shares.mine) voice.error = `${SHARE_FAILED} The settings did not apply.`;
   }));
 }
@@ -646,7 +676,9 @@ function endShare(): boolean {
   if (!m) return false;
   shares.mine = null;
   m.track.stop();
+  m.sound?.stop();
   void video?.replaceTrack(null).catch(() => {});
+  void sound?.replaceTrack(null).catch(() => {});
   return true;
 }
 /** The server sends rate_limited when it cuts a share, after telling me the share ended. */
@@ -695,15 +727,19 @@ export async function startShare(s: ShareSettings): Promise<void> {
   const code = stack!; // loaded: there is a call
   let track: MediaStreamTrack | null = null;
   try {
-    track = await code.capture(s.fps, s.prefer);
-    if (!track) return;
-    if (video !== sender || shares.mine) return void track.stop(); // the call ended, or another start won, during the picker
+    const got = await code.capture(s.fps, s.prefer, s.sound && !!sound);
+    if (!got) return;
+    track = got.track;
+    if (video !== sender || shares.mine) return void (track.stop(), got.sound?.stop()); // the call ended, or another start won, during the picker
     const t = track;
-    shares.mine = { track: t, fps: s.fps, kbps: shareKbps(code, s, t), prefer: s.prefer, size: s.size, watchers: 0 };
+    shares.mine = { track: t, sound: got.sound, soundOn: !!got.sound, fps: s.fps, kbps: shareKbps(code, s, t), prefer: s.prefer, size: s.size, watchers: 0 };
     captureRate = s.fps; // what `capture` asked for
     t.addEventListener('ended', () => shares.mine?.track === t && stopShare()); // the browser's own Stop sharing
     await code.applyShare(sender, shares.mine, false);
     await sender.replaceTrack(t);
+    const a = got.sound;
+    if (a) code.followSound(t, a, () => soundGone(a));
+    if (sound && a) await code.applySound(sound, a, false);
   } catch (e) {
     if (track) {
       if (shares.mine?.track !== track) return; // the call ended meanwhile
@@ -716,16 +752,26 @@ export async function startShare(s: ShareSettings): Promise<void> {
   if (m?.track !== track) return;
   setCaptureRate(); // nobody watches yet
   before = null;
-  session.sig?.send({ type: 'share_start', fps: m.fps, bitrate_kbps: m.kbps });
+  sendShareStart(m);
+  if (s.sound && sound && !m.sound) showNotice(code.SOUND_MESSAGES.noSound);
+}
+const sendShareStart = (m: Mine) => session.sig?.send({ type: 'share_start', fps: m.fps, bitrate_kbps: m.kbps, sound: m.soundOn });
+/** My share's sound ended or may not go on: the picture stays. */
+function soundGone(a: MediaStreamTrack) {
+  const m = shares.mine;
+  if (m?.sound !== a) return;
+  void sound?.replaceTrack(null).catch(() => {});
+  shares.mine = { ...m, sound: null, soundOn: false };
+  sendShareStart(shares.mine);
 }
 /** New settings for my running share. */
 export async function updateShare(s: ShareSettings): Promise<void> {
   const m = shares.mine;
   if (!m) return;
-  shares.mine = { ...m, fps: s.fps, kbps: shareKbps(stack!, s, m.track), prefer: s.prefer, size: s.size };
+  shares.mine = { ...m, fps: s.fps, kbps: shareKbps(stack!, s, m.track), prefer: s.prefer, size: s.size, soundOn: !!m.sound && s.sound };
   setCaptureRate();
   before = m;
-  session.sig?.send({ type: 'share_start', fps: s.fps, bitrate_kbps: shares.mine.kbps });
+  sendShareStart(shares.mine);
   await applyMine();
 }
 export function stopShare(): void {

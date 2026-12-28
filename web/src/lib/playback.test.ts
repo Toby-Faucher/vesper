@@ -51,6 +51,28 @@ describe('Playback', () => {
     p.setDeafened(false);
     expect(vol()).toEqual([0.25, 1]);
   });
+  it('a share has its own volume and mute, beside its sharer\'s voice, and goes straight to the speakers', () => {
+    const { p, gains, limits, ctx } = setup(new Map([['a', 50], ['share:a', 100]]));
+    p.addRemote('a', {} as MediaStream);
+    p.addShare('a', {} as MediaStream);
+    const [voice, , share] = gains;
+    expect([voice.gain.value, share.gain.value]).toEqual([0.25, 1]);
+    expect(share.connect).toHaveBeenCalledWith(ctx.destination);
+    expect(limits).toHaveLength(1); // the voice's
+    p.setShareVolume('a', 50);
+    expect([voice.gain.value, share.gain.value]).toEqual([0.25, 0.25]);
+    p.setQuiet(new Set(['a']));
+    expect([voice.gain.value, share.gain.value]).toEqual([0.25, 0]);
+    p.setQuiet(new Set());
+    p.setDeafened(true);
+    expect([voice.gain.value, share.gain.value]).toEqual([0, 0]);
+    p.setDeafened(false);
+    expect(share.gain.value).toBe(0.25);
+    p.remove('a'); // the voice ends (they rejoin): the share's node is its own
+    expect(share.disconnect).not.toHaveBeenCalled();
+    p.close();
+    expect(share.disconnect).toHaveBeenCalled();
+  });
   it('the volume feeds a limiter, and only the limiter reaches the speakers', () => {
     const { p, gains, limits, ctx } = setup();
     p.addRemote('a', {} as MediaStream);

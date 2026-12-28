@@ -25,6 +25,10 @@ vi.mock('./playback', () => ({
     addRemote = vi.fn();
     remove = vi.fn();
     setVolume = vi.fn();
+    addShare = vi.fn();
+    removeShare = vi.fn();
+    setShareVolume = vi.fn();
+    setQuiet = vi.fn();
     setDeafened = vi.fn();
     setLevelling = vi.fn();
     speaking = () => new Set<string>();
@@ -114,12 +118,12 @@ afterEach(() => {
 });
 
 // Joins room 1 with a working mic and returns the fakes.
-async function joined() {
+async function joined(extra = {}) {
   const cap = fakeCapture();
   const pc = fakePc();
   const off = vi.fn();
   const video = { replaceTrack: vi.fn(async (_t: unknown) => {}) };
-  joinRoom.mockResolvedValue({ pc, userId: me, off, peers: [], video });
+  joinRoom.mockResolvedValue({ pc, userId: me, off, peers: [], video, soundMids: new Set(), ...extra });
   const p = v.join(1);
   h.capture!.resolve(cap);
   expect(await p).toBe(false);
@@ -596,7 +600,7 @@ describe('in a call', () => {
   // A call the server numbered: a drop keeps it, and the next socket resumes it.
   async function resumable() {
     const rebind = vi.fn();
-    joinRoom.mockImplementation(async () => ({ pc: fakePc(), userId: me, off: vi.fn(), peers: [], video: { replaceTrack: vi.fn() }, session: 5, rebind }));
+    joinRoom.mockImplementation(async () => ({ pc: fakePc(), userId: me, off: vi.fn(), peers: [], video: { replaceTrack: vi.fn() }, session: 5, rebind, soundMids: new Set() }));
     const p = v.join(1);
     h.capture!.resolve(fakeCapture());
     expect(await p).toBe(false);
@@ -707,21 +711,21 @@ describe('screen share', () => {
     send.capture.mockReset();
     send.applyShare.mockReset().mockResolvedValue(undefined);
   });
-  async function sharing(s = { fps: 60 as const, kbps: 8000, prefer: 'sharp' as const, size: '1440' as const }) {
+  async function sharing(s = { fps: 60 as const, kbps: 8000, prefer: 'sharp' as const, size: '1440' as const, sound: false }) {
     const call = await joined();
     const track = screen();
-    send.capture.mockResolvedValue(track);
+    send.capture.mockResolvedValue({ track: track, sound: null });
     await v.startShare(s);
     return { ...call, track };
   }
 
   it('starts_a_share', async () => {
     const { video, track } = await sharing();
-    expect(send.capture).toHaveBeenCalledWith(60, 'sharp');
+    expect(send.capture).toHaveBeenCalledWith(60, 'sharp', false);
     expect(video.replaceTrack).toHaveBeenCalledWith(track);
     expect(send.applyShare).toHaveBeenCalledWith(video, expect.objectContaining({ fps: 60, kbps: 8000, prefer: 'sharp' }), false); // on once someone watches
     expect(send.applyShare.mock.invocationCallOrder[0]).toBeLessThan(video.replaceTrack.mock.invocationCallOrder[0]); // never sends before that
-    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000 }]);
+    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000, sound: false }]);
     expect(shares.mine).toMatchObject({ track, fps: 60, kbps: 8000, prefer: 'sharp', watchers: 0 });
   });
 
@@ -730,11 +734,11 @@ describe('screen share', () => {
     nav.userAgent = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0';
     try {
       await joined();
-      send.capture.mockResolvedValue(screen(1280, 720));
-      await v.startShare({ fps: 30, kbps: null, prefer: 'smooth', size: '1080' });
-      expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 30, bitrate_kbps: 4000 }]);
-      await v.updateShare({ fps: 30, kbps: 9000, prefer: 'smooth', size: '1080' });
-      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 30, bitrate_kbps: 5000 });
+      send.capture.mockResolvedValue({ track: screen(1280, 720), sound: null });
+      await v.startShare({ fps: 30, kbps: null, prefer: 'smooth', size: '1080', sound: false });
+      expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 30, bitrate_kbps: 4000, sound: false }]);
+      await v.updateShare({ fps: 30, kbps: 9000, prefer: 'smooth', size: '1080', sound: false });
+      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 30, bitrate_kbps: 5000, sound: false });
     } finally {
       delete nav.userAgent;
     }
@@ -745,18 +749,18 @@ describe('screen share', () => {
     nav.userAgent = 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0';
     try {
       await joined();
-      send.capture.mockResolvedValue(screen(3840, 2160));
-      await v.startShare({ fps: 15, kbps: null, prefer: 'sharp', size: '1440' });
-      expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 15, bitrate_kbps: 4000 }]);
-      await v.updateShare({ fps: 60, kbps: null, prefer: 'smooth', size: '1080' });
-      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 4000 });
+      send.capture.mockResolvedValue({ track: screen(3840, 2160), sound: null });
+      await v.startShare({ fps: 15, kbps: null, prefer: 'sharp', size: '1440', sound: false });
+      expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 15, bitrate_kbps: 4000, sound: false }]);
+      await v.updateShare({ fps: 60, kbps: null, prefer: 'smooth', size: '1080', sound: false });
+      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 4000, sound: false });
       // Firefox sends a 1080p picture at most 5 Mbps.
-      await v.updateShare({ fps: 60, kbps: 9000, prefer: 'smooth', size: '1080' });
-      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 5000 });
+      await v.updateShare({ fps: 60, kbps: 9000, prefer: 'smooth', size: '1080', sound: false });
+      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 5000, sound: false });
       expect(shares.mine).toMatchObject({ prefer: 'smooth', size: '1080' });
       // The screen's own size: 4K, so Firefox's highest ceiling.
-      await v.updateShare({ fps: 60, kbps: 9000, prefer: 'smooth', size: 'full' });
-      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 9000 });
+      await v.updateShare({ fps: 60, kbps: 9000, prefer: 'smooth', size: 'full', sound: false });
+      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 9000, sound: false });
     } finally {
       delete nav.userAgent;
     }
@@ -765,7 +769,7 @@ describe('screen share', () => {
   it('cancelled_picker_sends_nothing', async () => {
     await joined();
     send.capture.mockResolvedValue(null);
-    await v.startShare({ fps: 60, kbps: 8000, prefer: 'sharp', size: '1440' });
+    await v.startShare({ fps: 60, kbps: 8000, prefer: 'sharp', size: '1440', sound: false });
     expect(shareMsgs()).toEqual([]);
     expect(voice.error).toBe('');
     expect(shares.mine).toBeNull();
@@ -784,7 +788,7 @@ describe('screen share', () => {
     v.stopShare();
     v.stopShare();
     expect(track.stop).toHaveBeenCalled();
-    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000 }, { type: 'share_stop' }]);
+    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000, sound: false }, { type: 'share_stop' }]);
   });
 
   it('watchers_turn_the_encoder_on_and_off', async () => {
@@ -801,10 +805,10 @@ describe('screen share', () => {
   it('new settings while sharing: applied with the encoder still on, and sent', async () => {
     const { video, track } = await sharing();
     sig.emit({ type: 'watchers', count: 2 });
-    await v.updateShare({ fps: 30, kbps: 4000, prefer: 'smooth', size: '1080' });
+    await v.updateShare({ fps: 30, kbps: 4000, prefer: 'smooth', size: '1080', sound: false });
     expect(track.applyConstraints).toHaveBeenCalledWith({ frameRate: 30 });
     expect(send.applyShare).toHaveBeenLastCalledWith(video, expect.objectContaining({ fps: 30, kbps: 4000, prefer: 'smooth' }), true);
-    expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 30, bitrate_kbps: 4000 });
+    expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 30, bitrate_kbps: 4000, sound: false });
     expect(shares.mine).toMatchObject({ fps: 30, kbps: 4000, prefer: 'smooth', watchers: 2 });
   });
 
@@ -813,12 +817,12 @@ describe('screen share', () => {
     sig.emit({ type: 'peer_share', user_id: me, share: null });
     expect(track.stop).toHaveBeenCalled();
     expect(shares.mine).toBeNull();
-    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000 }]);
+    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000, sound: false }]);
   });
 
   it('a_share_the_server_lowered_sends_at_the_lower_rate', async () => {
     await sharing();
-    sig.emit({ type: 'peer_share', user_id: me, share: { fps: 60, bitrate_kbps: 3000 } });
+    sig.emit({ type: 'peer_share', user_id: me, share: { fps: 60, bitrate_kbps: 3000, sound: false } });
     await Promise.resolve();
     expect(shares.mine).toMatchObject({ kbps: 3000 });
     expect(send.applyShare).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ kbps: 3000 }), expect.anything());
@@ -833,7 +837,7 @@ describe('screen share', () => {
     expect(shares.mine).toBeNull();
     expect(voice.notice).toBe('A moderator stopped your screen share.');
     expect(voice.error).toBe('');
-    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000 }]); // no share_stop: the server ended it
+    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000, sound: false }]); // no share_stop: the server ended it
   });
 
   it('rate_limited_just_after_a_cut_says_the_share_was_stopped', async () => {
@@ -852,6 +856,68 @@ describe('screen share', () => {
     expect(voice.error).toBe('Something else.');
   });
 
+  describe('with sound', () => {
+    const wanted = { fps: 60 as const, kbps: 8000, prefer: 'sharp' as const, size: '1440' as const, sound: true };
+    const soundSender = () => ({
+      track: null as unknown, params: { encodings: [{}] } as { encodings: RTCRtpEncodingParameters[] },
+      getParameters() { return this.params; },
+      async setParameters(p: { encodings: RTCRtpEncodingParameters[] }) { this.params = p; },
+      replaceTrack: vi.fn(async function (this: { track: unknown }, t: unknown) { this.track = t; }),
+    });
+    async function sharingSound(withTrack = true) {
+      session.features = ['share_sound'];
+      const sender = soundSender();
+      await joined({ sound: sender, soundMids: new Set(['2']) });
+      const [track, sound] = [screen(), withTrack ? { ...screen(), getSettings: () => ({}) } : null];
+      send.capture.mockResolvedValue({ track, sound });
+      await v.startShare(wanted);
+      return { track, sound, sender };
+    }
+    const settle = () => vi.advanceTimersByTimeAsync(0);
+
+    it('sends it only while someone watches, and says so to the server', async () => {
+      const { sound, sender } = await sharingSound();
+      expect(send.capture).toHaveBeenCalledWith(60, 'sharp', true);
+      expect(joinRoom.mock.calls.at(-1)![1]).toMatchObject({ sound: true });
+      expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000, sound: true }]);
+      expect(sender.track).toBe(sound);
+      expect(sender.params.encodings[0]).toMatchObject({ active: false, maxBitrate: 128_000 });
+      sig.emit({ type: 'watchers', count: 1 });
+      await settle();
+      expect(sender.params.encodings[0].active).toBe(true);
+      // Switched off in the settings, then on again.
+      await v.updateShare({ ...wanted, sound: false });
+      expect(sender.params.encodings[0].active).toBe(false);
+      expect(shareMsgs().at(-1)).toMatchObject({ sound: false });
+      await v.updateShare(wanted);
+      expect(sender.params.encodings[0].active).toBe(true);
+      v.stopShare();
+      expect(sound!.stop).toHaveBeenCalled();
+      expect(sender.replaceTrack).toHaveBeenLastCalledWith(null);
+    });
+
+    it('a pick without sound shares the picture and says there is no sound', async () => {
+      await sharingSound(false);
+      expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000, sound: false }]);
+      expect(voice.notice).toBe('Your share has no sound: none came with what you picked.');
+    });
+
+    it('sound that ends leaves the picture shared', async () => {
+      const { sound } = await sharingSound();
+      sound!.fire('ended');
+      expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 60, bitrate_kbps: 8000, sound: false });
+      expect(shares.mine).toMatchObject({ sound: null, soundOn: false });
+    });
+
+    it('a share switched to a surface the call may be heard in loses its sound', async () => {
+      const { track, sound } = await sharingSound();
+      track.getSettings = () => ({ width: 1, height: 1, displaySurface: 'monitor' }) as never;
+      track.fire('configurationchange');
+      expect(sound!.stop).toHaveBeenCalled();
+      expect(shareMsgs().at(-1)).toMatchObject({ sound: false });
+    });
+  });
+
   const capped = () => Object.assign(new Error('Too many screens are being shared right now.'), { code: 'share_cap' });
 
   it('nobody watching: half the rate, and the full rate again before the encoder is on', async () => {
@@ -863,7 +929,7 @@ describe('screen share', () => {
     expect(send.applyShare).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), true);
     sig.emit({ type: 'watchers', count: 0 });
     expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 30 });
-    await v.updateShare({ fps: 15, kbps: 8000, prefer: 'sharp', size: '1440' });
+    await v.updateShare({ fps: 15, kbps: 8000, prefer: 'sharp', size: '1440', sound: false });
     expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 8 }); // still nobody
     sig.emit({ type: 'watchers', count: 1 });
     expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 15 });
@@ -876,14 +942,14 @@ describe('screen share', () => {
     expect(track.stop).toHaveBeenCalled();
     expect(shares.mine).toBeNull();
     expect(video.replaceTrack).toHaveBeenLastCalledWith(null);
-    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000 }]); // no share_stop: the server has no share
+    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000, sound: false }]); // no share_stop: the server has no share
     expect(voice.error).toBe('Too many screens are being shared right now.');
     onError(Object.assign(new Error('Too many tries. Wait a moment and try again.'), { code: 'rate_limited' }));
     expect(voice.error).toBe('Too many tries. Wait a moment and try again.'); // not a cut
     // A DM refuses with forbidden.
     const again = screen();
-    send.capture.mockResolvedValue(again);
-    await v.startShare({ fps: 60, kbps: 8000, prefer: 'sharp', size: '1440' });
+    send.capture.mockResolvedValue({ track: again, sound: null });
+    await v.startShare({ fps: 60, kbps: 8000, prefer: 'sharp', size: '1440', sound: false });
     onError(Object.assign(new Error('You cannot join this room.'), { code: 'forbidden' }));
     expect(again.stop).toHaveBeenCalled();
     expect(shares.mine).toBeNull();
@@ -893,25 +959,25 @@ describe('screen share', () => {
   it('refused_update_restores_the_previous_settings', async () => {
     const { video, track } = await sharing();
     sig.emit({ type: 'watchers', count: 2 });
-    await v.updateShare({ fps: 30, kbps: 20000, prefer: 'smooth', size: '1080' });
+    await v.updateShare({ fps: 30, kbps: 20000, prefer: 'smooth', size: '1080', sound: false });
     joinRoom.mock.calls.at(-1)![1].onError(capped());
     await vi.advanceTimersByTimeAsync(0);
     expect(shares.mine).toMatchObject({ track, fps: 60, kbps: 8000, prefer: 'sharp', watchers: 2 });
     expect(send.applyShare).toHaveBeenLastCalledWith(video, expect.objectContaining({ fps: 60, kbps: 8000, prefer: 'sharp' }), true);
     expect(track.applyConstraints).toHaveBeenLastCalledWith({ frameRate: 60 });
     expect(track.stop).not.toHaveBeenCalled();
-    expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 30, bitrate_kbps: 20000 }); // nothing more sent
+    expect(shareMsgs().at(-1)).toEqual({ type: 'share_start', fps: 30, bitrate_kbps: 20000, sound: false }); // nothing more sent
     expect(voice.error).toBe('Too many screens are being shared right now.');
   });
 
   describe('share cue', () => {
-    const peer = (share: { fps: number; bitrate_kbps: number } | null) => ({ user_id: bob, name: 'bob', room_id: 1, muted: false, deafened: false, force_muted: false, share });
+    const peer = (share: { fps: number; bitrate_kbps: number; sound: boolean } | null) => ({ user_id: bob, name: 'bob', room_id: 1, muted: false, deafened: false, force_muted: false, share });
     const setPeers = (voiceList: ReturnType<typeof peer>[]) => { session.state = { ...session.state, voice: voiceList }; flushSync(); };
     it('a_peer_in_my_call_starting_a_share_plays_share_start', async () => {
       await joined();
       setPeers([peer(null)]);
       chime.mockClear();
-      setPeers([peer({ fps: 60, bitrate_kbps: 8000 })]);
+      setPeers([peer({ fps: 60, bitrate_kbps: 8000, sound: false })]);
       expect(chime).toHaveBeenCalledWith('share-start', null, expect.any(Number));
       setPeers([peer(null)]);
       expect(chime).toHaveBeenLastCalledWith('share-stop', null, expect.any(Number));
@@ -921,7 +987,7 @@ describe('screen share', () => {
       stored.set('vesper.notify', JSON.stringify({ call: false }));
       setPeers([peer(null)]);
       chime.mockClear();
-      setPeers([peer({ fps: 60, bitrate_kbps: 8000 })]);
+      setPeers([peer({ fps: 60, bitrate_kbps: 8000, sound: false })]);
       expect(chime).not.toHaveBeenCalled();
     });
   });
@@ -937,7 +1003,7 @@ describe('screen share', () => {
     joinRoom.mock.calls.at(-1)![1].onRemoteStream(bob, { id: bob }, 'video');
     v.leave();
     expect(track.stop).toHaveBeenCalled();
-    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000 }]);
+    expect(shareMsgs()).toEqual([{ type: 'share_start', fps: 60, bitrate_kbps: 8000, sound: false }]);
     expect(shares.mine).toBeNull();
     expect(shares.streams.size).toBe(0);
   });

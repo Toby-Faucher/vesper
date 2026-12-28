@@ -108,6 +108,40 @@ describe('joinRoom', () => {
     t.emit(joined);
     expect((await p).video).toBe(FakePC.last.video);
   });
+  it('with share sound: a second audio m-line after the video, stereo there and for others\' shares only', async () => {
+    const t = setup();
+    const mline = (kind: string, mid: string, extra: string[] = []) =>
+      [`m=${kind} 9 UDP/TLS/RTP/SAVPF 111`, `a=mid:${mid}`, ...(kind === 'audio' ? ['a=rtpmap:111 opus/48000/2', 'a=fmtp:111 minptime=10'] : []), ...extra];
+    const sdp = (...m: string[][]) => [...['v=0', 's=-', 't=0 0'], ...m.flat(), ''].join('\r\n');
+    const own = [mline('audio', '0'), mline('video', '1'), mline('audio', '2')];
+    const streams: [string, string][] = [];
+    const createOffer = vi.spyOn(FakePC.prototype, 'createOffer').mockImplementation(async function (this: FakePC) {
+      this.offered = [...this.added];
+      return { type: 'offer', sdp: sdp(...own) };
+    });
+    const p = joinRoom(t.sig, { roomId: 1, stream: t.stream, bitrateKbps: 64, sound: true, onRemoteStream: (id, _s, kind) => streams.push([id, kind]) });
+    const pc = FakePC.last;
+    await tick();
+    createOffer.mockRestore();
+    expect(pc.offered.map((a) => a[1])).toEqual(['video', 'audio']);
+    const stereo = (s: string) => s.split(/^(?=m=)/m).slice(1).filter((x) => x.includes('stereo=1')).map((x) => x.match(/a=mid:(\S+)/)![1]);
+    expect(stereo(t.sent[0].offer)).toEqual(['2']);
+    t.emit({ ...joined, answer: sdp(...own) } as ServerMsg);
+    const r = await p;
+    expect(stereo(pc.remotes[0].sdp)).toEqual(['2']);
+    // Bob's voice, screen and its sound. The browser's answer has the mids only.
+    pc.createAnswer = async () => ({ type: 'answer', sdp: sdp(...own, mline('audio', '3'), mline('video', '4'), mline('audio', '5')) });
+    t.emit({ type: 'offer', sdp: sdp(...own, mline('audio', '3', ['a=msid:bob x']), mline('video', '4', ['a=msid:bob-share y']), mline('audio', '5', ['a=msid:bob-share z'])) });
+    await tick(); await tick();
+    expect(stereo(pc.remotes[1].sdp)).toEqual(['2', '5']);
+    expect(stereo(t.sent.at(-1).sdp)).toEqual(['2', '5']);
+    expect([...r.soundMids]).toEqual(expect.arrayContaining(['2', '5']));
+    vi.stubGlobal('MediaStream', class {});
+    const on = pc.ontrack as (e: unknown) => void;
+    for (const [kind, id] of [['audio', 'bob'], ['video', 'bob-share'], ['audio', 'bob-share']])
+      on({ track: { kind, id: 't', addEventListener: () => {} }, streams: [{ id }] });
+    expect(streams).toEqual([['bob', 'audio'], ['bob', 'video'], ['bob', 'sound']]);
+  });
   it('tunes SFU renegotiation offers before applying them', async () => {
     const t = setup();
     const p = joinRoom(t.sig, { roomId: 1, stream: t.stream, bitrateKbps: 64 });
