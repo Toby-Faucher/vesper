@@ -132,6 +132,8 @@ pub struct Shown {
     /// When it was captured, as the SFU's sender reports say: what a browser lines picture and sound up by. `None` before
     /// the first report.
     pub captured: Option<SystemTime>,
+    /// Its RTP time as it came, 32 bits.
+    pub rtp: u32,
 }
 
 /// What a [`FakeClient`] offers.
@@ -827,6 +829,7 @@ fn shown(d: &MediaData) -> Shown {
         payload: d.data.to_vec(),
         seq: seq.map_or(usize::MAX, |b| u64::from_be_bytes(b) as usize),
         captured,
+        rtp: d.time.numer() as u32,
     }
 }
 

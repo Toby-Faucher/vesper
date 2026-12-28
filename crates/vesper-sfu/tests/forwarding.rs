@@ -1433,6 +1433,20 @@ async fn picture_and_sound_keep_the_sharers_timing() {
         ms.sort_by(f64::total_cmp);
         ms[ms.len() / 2]
     };
+    // The sharer's RTP times start near 0, as the desktop app's do. str0m reports RTP time 0 to a viewer before the first frame,
+    // and a browser that believes that report plays the picture seconds late. Over 2^25 ticks away it does not.
+    for s in [
+        b.client.received_video_shown(),
+        b.client.received_share_sound(),
+    ]
+    .concat()
+    {
+        assert!(
+            s.rtp > 1 << 25 && s.rtp < u32::MAX - (1 << 25),
+            "RTP time {} is near 0",
+            s.rtp
+        );
+    }
     let video = off(&b.client.received_video_shown(), &video_at);
     let sound = off(&b.client.received_share_sound(), &sound_at);
     println!("picture {video:.1} ms, sound {sound:.1} ms from the capture");

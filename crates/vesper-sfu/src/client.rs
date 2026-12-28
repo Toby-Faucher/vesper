@@ -8,12 +8,12 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use str0m::change::{SdpAnswer, SdpPendingOffer};
-use str0m::media::{Direction, KeyframeRequestKind, MediaData, MediaKind, Mid};
+use str0m::media::{Direction, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid};
 use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, warn};
 
-use crate::clock::ShareClock;
+use crate::clock::{ShareClock, shift_from_zero};
 use crate::keyframe::{KeyframeCounters, KeyframeLimiter, Verdict};
 use crate::layers::{Chooser, LayerFilter, LayerRates, LayerReader, Layered};
 use crate::meter::RateMeter;
@@ -59,6 +59,8 @@ struct TrackOut {
     chooser: Chooser,
     /// The sharer's highest temporal layer at the last frame (0 for a stream without layers).
     top: u8,
+    /// What this viewer's RTP times of a share are moved by ([`shift_from_zero`]), from the first frame on. Voice: 0.
+    shift: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -617,7 +619,8 @@ impl Client {
         {
             return;
         }
-        let Some((origin, mid_in)) = track_in.upgrade().map(|t| (t.origin, t.mid)) else {
+        let Some((origin, mid_in, role)) = track_in.upgrade().map(|t| (t.origin, t.mid, t.role))
+        else {
             return; // its sender already left
         };
         self.tracks_out.push(TrackOut {
@@ -628,6 +631,7 @@ impl Client {
             layers: LayerFilter::default(),
             chooser: Chooser::default(),
             top: 0,
+            shift: (!role.shared()).then_some(0),
         });
         self.tracks_changed = true;
     }
@@ -673,7 +677,11 @@ impl Client {
         let Some(pt) = writer.match_params(data.params) else {
             return;
         };
-        if let Err(e) = writer.write(pt, data.network_time, data.time, data.data.clone()) {
+        let shift = *self.tracks_out[at]
+            .shift
+            .get_or_insert_with(|| shift_from_zero(data.time));
+        let time = MediaTime::new(data.time.numer() + shift, data.time.frequency());
+        if let Err(e) = writer.write(pt, data.network_time, time, data.data.clone()) {
             warn!("client {} write failed: {e:?}", self.user);
             stats.media_dropped(kind, MediaDrop::WriteFailed);
             self.rtc.disconnect();
