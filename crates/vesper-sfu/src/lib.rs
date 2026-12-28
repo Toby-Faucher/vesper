@@ -198,6 +198,7 @@ pub(crate) enum Command {
         room: String,
         user: String,
         offer: String,
+        send_only: bool,
         reply: oneshot::Sender<Result<JoinOk, JoinError>>,
     },
     Answer {
@@ -249,11 +250,33 @@ impl SfuHandle {
         user: String,
         offer_sdp: String,
     ) -> Result<JoinOk, JoinError> {
+        self.join_as(room, user, offer_sdp, false).await
+    }
+
+    /// [`SfuHandle::join`] for a session that only sends: it is never offered anyone's voice, screen or sound, whatever
+    /// its offer says.
+    pub async fn join_send_only(
+        &self,
+        room: String,
+        user: String,
+        offer_sdp: String,
+    ) -> Result<JoinOk, JoinError> {
+        self.join_as(room, user, offer_sdp, true).await
+    }
+
+    async fn join_as(
+        &self,
+        room: String,
+        user: String,
+        offer_sdp: String,
+        send_only: bool,
+    ) -> Result<JoinOk, JoinError> {
         let (reply, rx) = oneshot::channel();
         self.send(Command::Join {
             room,
             user,
             offer: offer_sdp,
+            send_only,
             reply,
         });
         rx.await.unwrap_or_else(|_| {

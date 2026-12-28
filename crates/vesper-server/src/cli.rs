@@ -14,6 +14,8 @@ use crate::config::Config;
 pub const USAGE: &str = "usage: vesper-server [command]
   (no command)              run the server
   create-owner              print a one-use owner invite link, valid 24 h (only while no owner exists)
+  tv-token                  print a new token for the TV's machine and the VESPER_TV_TOKEN_SHA256 for
+                            this server (docs/tv.md)
   invite [--role member|moderator] [--uses N] [--hours H]
                             print an invite link (default: member, 1 use, 168 h)
   reset-password <username> print a one-use link that sets a new password, valid 24 h; any account,
@@ -54,6 +56,10 @@ pub async fn run(args: &[String], cfg: &Config) -> Result<Option<String>, String
         None => Ok(()),
     };
     match cmd.as_str() {
+        "tv-token" => {
+            allow(&[])?;
+            Ok(Some(tv_token()))
+        }
         "create-owner" => {
             allow(&[])?;
             create_owner(cfg).await.map(Some)
@@ -69,6 +75,16 @@ pub async fn run(args: &[String], cfg: &Config) -> Result<Option<String>, String
         "help" | "--help" | "-h" => Ok(Some(USAGE.into())),
         other => Err(format!("unknown command {other}\n{USAGE}")),
     }
+}
+
+/// `tv-token`: a new token for the TV's machine and the hash the server keeps. Neither is stored or logged here.
+fn tv_token() -> String {
+    let (token, hash) = crate::auth::new_token();
+    let mut out = format!("token, for the TV's machine only: {token}\nVESPER_TV_TOKEN_SHA256=");
+    for b in hash {
+        out += &format!("{b:02x}");
+    }
+    out
 }
 
 /// `create-owner`: a one-use owner invite link, only while no owner exists.

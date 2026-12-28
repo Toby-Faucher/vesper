@@ -1,0 +1,125 @@
+# The TV's machine
+
+A call's TV ([ADR 0022](decisions/0022-vesper-tv.md)) can show websites and video files when the server has a TV machine: a small
+virtual machine with one browser ([ADR 0023](decisions/0023-tv-browser.md)). It joins the call as "Vesper TV" and shares its screen
+with sound. The person with the remote uses it with their own mouse and keyboard. Without the machine everything else works and
+the TV offers no websites or files.
+
+What it is for: your own video files, ordinary open websites, looking at something together. It has no Widevine, and the known
+streaming services and YouTube are blocked in it. Use the countdown card for those.
+
+## How it fits
+
+```text
+person with the remote -- tv_input --> server -- /ws/tv --> agent -- XTEST --> X screen <-- Chromium
+everyone who watches  <-- share, VP8 and Opus -- server <-- UDP -- agent <-- screen and sound --'
+```
+
+`tv/` is one program with three roles, for two users of the machine:
+
+- `vesper-tv stage`, user `tv-browser`: the X screen (Xvfb) and the sound server. It runs nothing while no page is on.
+- `vesper-tv page`, user `tv-browser`: one Chromium with an empty profile in memory. In the machine each page is a systemd service of its
+  own, one at a time. When the page closes, systemd ends everything that it started, also what got out of Chromium's sandbox, and
+  deletes its profile and its `/tmp`.
+- `vesper-tv agent`, user `tv-agent`: has the token, talks to the server, encodes the screen and gives the input to X. It never runs a
+  page, and the browser's user can read neither its token nor its memory.
+
+`tv/nix/module.nix` is the whole machine as a NixOS module: the two services, the browser's policy (`tv/policy.json`), and the
+firewall. `tv/nix/image.nix` makes a CD image of it.
+
+## The two walls
+
+**Inside** (`module.nix`, nftables by user). The browser reaches public IPv4 addresses on TCP 80 and 443 and UDP 443, and two public
+DNS servers. The agent reaches public addresses on TCP 443, for its connection to Vesper, and one port of the home network: the
+server's media port. Private ranges, the tailnet range, link-local and
+metadata addresses are refused, IPv6 is off, and nothing listens. This wall falls if someone becomes root in the machine.
+
+**Outside** (`tv/nix/proxmox/host-wall.nft`, on the machine's host). The same limits on the machine's port of the bridge, in a table of its own
+that names only that port. Two small tables beside it (`inet` and `arp`) drop what a bridge hands to its host past those rules: frames
+to a few reserved addresses. It also drops packets that do not come from the machine's own MAC and IPv4 address. Root inside the
+machine cannot change it. The server's web port on the home network is not open to the machine: a proxy there often has other sites
+behind it. The agent uses Vesper's public address like everyone else, so that address must not be the home's own (see below). Do not run the machine for friends without it.
+
+## Set it up
+
+1. On the server: `vesper-server tv-token`. Put the printed `VESPER_TV_TOKEN_SHA256` in the server's environment
+   ([env.md](env.md)) and restart it. Keep the token itself for step 3. To take the machine's access away, change or unset the hash.
+2. Build the image, not on the machine's host: `nix-build tv/nix/image.nix --argstr url wss://<host>/ws/tv --argstr address <server's
+   IPv4 on this network> --argstr ip <machine's IPv4>/24 --argstr gateway <router>`. Add `--arg mediaPort <n>` if `VESPER_UDP_BIND` is
+   not port 40000.
+3. Make the seed, a small ext4 image labelled `TVSEED` that holds one file, `token`, owned by root with mode 0400:
+   `mke2fs -q -t ext4 -L TVSEED -E root_owner=0:0 -d <folder> seed.img 8M`. Delete the folder after.
+4. Videos, if any: a second image or disk labelled `TVVIDEOS`, with the files at its top. It is mounted read-only.
+5. Create the machine: 2 cores, 2 GB, the image as its CD, the seed (and videos) as disks, one network port. Give it a fixed MAC.
+6. Load the outside wall with the machine's port, MAC and addresses filled in, before the machine's first start ("On Proxmox" below).
+7. Check from inside before anyone uses it, with the wall inside switched off: `tv/nix/test.nix` has the list.
+
+### On Proxmox
+
+Not done yet; written for a host with `vmbr0` and the Vesper server in another VM. `<id>` is the machine's number, its port is
+`tap<id>i0` when its network device has `firewall=0`.
+
+1. Put the filled-in `host-wall.nft` in `/etc/vesper-tv/`, and the two services of `tv/nix/proxmox/` in `/etc/systemd/system/` (they say
+   machine 120). The machine itself has `onboot 0`.
+2. `systemctl enable --now vesper-tv-wall`, create the machine, then `systemctl enable --now vesper-tv-machine`.
+
+`vesper-tv-wall` loads the rules before any guest starts and looks every 2 seconds that all three tables are still there, because `nft flush ruleset`
+or a start of `nftables.service` takes them away. If it cannot load them again, it fails, and the machine is stopped with it.
+Stopping it stops the machine too. The rules match by the port's name, so they hold when the machine restarts and its port is made anew.
+
+**The home's own public address** answers from inside the home as well: it is the router, with its login page. It can change, so the
+wall does not hold a copy of it. It drops every answer that comes from less than 4 routers away, told by the packet's TTL. The
+router's own answers come from 0 away, a forwarded service's from 1 or 2, and the internet's from 5 or more (97 sites, measured from bawn). A
+packet can still go out to that address, but no answer comes back, so no TCP connection comes about. If Vesper's name points at the
+home's own address, and not at a proxy such as Cloudflare, the machine cannot reach Vesper. It would miss a home service
+that sends with an unusual first TTL. Check it from inside the machine when the router or the internet provider changes.
+
+### Remove it
+
+1. On the server: unset `VESPER_TV_TOKEN_SHA256` and restart. The TV offers no websites or files from then on; the rest stays.
+2. On the host: `systemctl disable --now vesper-tv-machine vesper-tv-wall`, `nft delete table <family> vesper_tv`
+   for `bridge`, `inet` and `arp`, then `qm destroy <id> --purge`.
+3. Delete `/etc/vesper-tv`, the two service files, the image and the seed.
+
+There is no login, no SSH and no update inside the machine. To update it, take a newer commit in `tv/nix/nixpkgs.nix`, build a new image
+and restart from that. Do it often: the image's Chromium is as old as that commit. A restart
+forgets everything.
+
+## Test
+
+`web/e2e/tv-browser.mjs` runs the TV without a virtual machine: a server, the two roles, and two people in Chromium. It needs `Xvfb`,
+`pulseaudio`, `parec` and `chromium` on the PATH, the web build, and `cargo build --release` in `tv/`.
+
+`tv/nix/test.nix` runs the same script against the real machine, beside a small world of a home network, a tailnet address, a metadata
+address and a public site, with the wall outside on a bridge between them. Then it tries to get out: as the browser's user, as the
+agent, and as root with the inside wall gone, also with frames made by hand. It checks that a page's service leaves nothing behind. It takes the outside wall away at the end to show that the wall is what stopped it.
+The command is at its top. It needs KVM and is not in CI. `scripts/check-tv.sh` (CI: the desktop job) checks the program alone.
+
+`tv/nix/image-test.nix` starts the CD image with a seed disk, as in "Set it up", and checks that it reaches its server with the token.
+
+## Measured
+
+On bawn (20 threads), 2026-12-28, in the virtual machine of `tv/nix/test.nix` with 2 cores and 2 GB, through both walls. The viewers are
+two Chromium in another virtual machine on the same host, so the network adds next to nothing.
+
+| | |
+|---|---|
+| Memory used, no page | about 250 MB |
+| Memory used, most, 1080p film | 657 to 704 MB (1265 MB or more still available) |
+| Processor, moving test page | about 40 % of both cores |
+| Processor, 1080p 60 fps VP9 film | 62 to 67 % of both cores on average, 86 % for the second it starts |
+| Processor, no page | 1 % |
+| From the start of the CD image to its server | 21 s, a 911 MB image |
+| Picture sent, film | 30 fps, 4.8 to 5.4 Mbps (the default ceiling, `VESPER_TV_KBPS`) |
+| Picture sent, test page | 30 fps, 0.5 to 0.8 Mbps |
+| From the last vote to the page | 1.1 to 1.6 s |
+| Picture, from the page to a viewer's screen | 55 to 92 ms |
+| Sound, from the page to a viewer's output | 81 to 115 ms |
+| A press, until the holder sees what it did | 108 to 130 ms (73 to 170) |
+
+Checked in that test: a page's user, the agent, and root with the inside wall gone reach no home, tailnet, metadata or host address, nor the home's own public one,
+and all of those answer once the outside wall is taken away. Files outside the video folder, Chromium's own pages and YouTube do not open,
+and a download leaves no file.
+
+Not checked: a real graphics-heavy website, a film over 60 seconds, Firefox and the desktop app as viewers of the TV, viewers over the
+internet, and all of it on Proxmox.

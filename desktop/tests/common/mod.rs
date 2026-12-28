@@ -78,6 +78,7 @@ impl Server {
             metrics_bind: None,
             sounds_add: vesper_protocol::Role::Member,
             dev_autologin: None,
+            tv_token_sha256: None,
         };
         let sfu = vesper_sfu::Sfu::spawn(vesper_sfu::SfuConfig {
             bind: "127.0.0.1:0".parse().unwrap(),

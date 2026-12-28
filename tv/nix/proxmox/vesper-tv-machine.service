@@ -1,0 +1,15 @@
+# Starts the TV's machine only behind its wall, and stops it when the wall's service stops or fails. `qm stop` and not a
+# shutdown: the machine keeps nothing, and must not run on without the wall.
+[Unit]
+Description=The Vesper TV machine
+BindsTo=vesper-tv-wall.service
+After=vesper-tv-wall.service pve-guests.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/qm start 120
+ExecStop=/usr/sbin/qm stop 120
+
+[Install]
+WantedBy=multi-user.target

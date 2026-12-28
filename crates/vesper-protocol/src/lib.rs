@@ -7,7 +7,9 @@ pub use passkeys::*;
 pub mod sounds;
 pub use sounds::*;
 pub mod tv;
+pub mod tvbox;
 pub use tv::*;
+pub use tvbox::*;
 pub mod compat;
 
 use serde::{Deserialize, Serialize};
@@ -235,6 +237,10 @@ pub enum ClientMsg {
         #[ts(type = "number")]
         position_ms: i64,
     },
+    /// Holder: the TV's mouse and keyboard, while its browser is on.
+    TvInput {
+        input: TvInput,
+    },
 }
 
 impl ClientMsg {
@@ -267,7 +273,8 @@ impl ClientMsg {
             | ClientMsg::TvClose
             | ClientMsg::TvPass { .. }
             | ClientMsg::TvTake
-            | ClientMsg::TvSet { .. } => Some(Feature::Tv),
+            | ClientMsg::TvSet { .. }
+            | ClientMsg::TvInput { .. } => Some(Feature::Tv),
         }
     }
 }

@@ -15,7 +15,7 @@ beforeAll(async () => {
   ({ claimSoundError: claim } = await import('../sound-claim'));
 });
 
-const TV: Tv = { holder: null, queue: [], now: null, clock: { playing: false, position_ms: 0, count_in_ms: 0 }, votes_needed: 1, ends_in_ms: 1, youtube: false, browser: false, files: [] };
+const TV: Tv = { holder: null, queue: [], now: null, clock: { playing: false, position_ms: 0, count_in_ms: 0 }, votes_needed: 1, ends_in_ms: 1, youtube: false, browser: false, files: [], screen: null };
 
 describe('the TV store', () => {
   let sent: unknown[];

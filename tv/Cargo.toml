@@ -1,0 +1,46 @@
+# What runs on the TV's own machine (docs/tv.md, ADR 0023): `vesper-tv stage` holds the screen, the sound and the browser,
+# `vesper-tv agent` sends them to a call. Its own workspace and lockfile, so libvpx and X11 stay out of the server's build.
+[workspace]
+
+[package]
+name = "vesper-tv"
+version = "3.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+opus = "0.3"
+rustix = { version = "1", features = ["process"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde_json = "1"
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+tokio = { version = "1", features = ["rt", "time", "sync", "macros", "net", "io-util"] }
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
+vesper-protocol = { path = "../crates/vesper-protocol" }
+vpx-rs = "0.2.1"
+x11rb = { version = "0.13", features = ["damage", "xfixes", "xtest"] }
+yuv = "0.8.20"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# The same set as the root workspace's [workspace.lints.clippy]; keep them in step.
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+ignore_without_reason = "warn"
+redundant_clone = "warn"
+format_collect = "warn"
+derive_partial_eq_without_eq = "warn"
+semicolon_if_nothing_returned = "warn"
+
+[profile.release]
+debug = 1
+
+# The desktop app's patched copies; vendor/*/PATCHED.txt there says why.
+[patch.crates-io]
+env-libvpx-sys = { path = "../desktop/vendor/env-libvpx-sys" }
+vpx-rs = { path = "../desktop/vendor/vpx-rs" }

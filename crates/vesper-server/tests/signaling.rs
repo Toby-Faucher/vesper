@@ -21,8 +21,8 @@ use tokio_tungstenite::MaybeTlsStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use vesper_protocol::{
-    CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, ClientMsg, ErrorCode, MAX_MSG_BYTES, Peer, Role,
-    RoomInfo, ServerMsg, ShareInfo, Tv, TvKind,
+    CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, ClientMsg, ErrorCode, FromTv, MAX_MSG_BYTES, Peer,
+    Role, RoomInfo, ServerMsg, ShareInfo, ToTv, Tv, TvInput, TvKind,
 };
 use vesper_server::hub::QUEUE;
 use vesper_sfu::testing::FakeClient;
@@ -3715,4 +3715,349 @@ async fn suggestions_are_rate_limited() {
     }
     a.send(&card(6));
     refused(&mut a, ErrorCode::RateLimited).await;
+}
+
+// The TV's own machine on `/ws/tv` (ADR 0023): its token opens nothing else, it hears nothing of the call, and only the
+// person with the remote reaches it.
+
+const TV_TOKEN: &str = "abababababababababababababababababababababababababababababababab";
+
+async fn tv_server() -> TestServer {
+    let hash = vesper_server::auth::hash_token(TV_TOKEN);
+    TestServer::with(|c| c.tv_token_sha256 = hash, spawn_sfu()).await
+}
+
+async fn tv_socket(
+    server: &TestServer,
+    token: Option<&str>,
+    path: &str,
+) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
+    let mut req = format!("ws://{}{path}", server.addr)
+        .into_client_request()
+        .unwrap();
+    req.headers_mut().insert("origin", ORIGIN.parse().unwrap());
+    if let Some(t) = token {
+        let v = format!("Bearer {t}").parse().unwrap();
+        req.headers_mut().insert("authorization", v);
+    }
+    let tcp = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+    let (ws, _) = tokio_tungstenite::client_async(req, MaybeTlsStream::Plain(tcp)).await?;
+    Ok(ws)
+}
+
+/// The TV's machine, played by a fake client that shares a picture and sound and has no voice.
+struct Machine {
+    ws: Ws,
+    client: FakeClient,
+}
+
+impl Machine {
+    async fn connect(server: &TestServer, files: &[&str]) -> Machine {
+        let mut m = Machine {
+            ws: tv_socket(server, Some(TV_TOKEN), "/ws/tv").await.unwrap(),
+            client: FakeClient::with_share_sound_and_no_voice().unwrap(),
+        };
+        let files = files.iter().map(|f| f.to_string()).collect();
+        m.send(&FromTv::Ready { files }).await;
+        m
+    }
+
+    async fn send(&mut self, m: &FromTv) {
+        let text = serde_json::to_string(m).unwrap();
+        self.ws.send(Message::text(text)).await.unwrap();
+    }
+
+    /// The next message, or `None` once the server closed the socket.
+    async fn next(&mut self) -> Option<ToTv> {
+        loop {
+            let m = tokio::time::timeout(Duration::from_secs(10), self.ws.next())
+                .await
+                .expect("a message for the TV's machine");
+            match m {
+                Some(Ok(Message::Text(t))) => return Some(serde_json::from_str(&t).unwrap()),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                _ => return None,
+            }
+        }
+    }
+
+    /// Joins the call and starts its share.
+    async fn play(&mut self) {
+        let offer = self.client.offer().to_string();
+        self.send(&FromTv::Join { offer }).await;
+        let Some(ToTv::Answer { sdp }) = self.next().await else {
+            panic!("no answer to the TV's offer");
+        };
+        self.client.accept_answer(&sdp).unwrap();
+        wait_until("the TV's media", || self.client.is_connected()).await;
+        let share = FromTv::Share {
+            fps: 30,
+            bitrate_kbps: 2000,
+        };
+        self.send(&share).await;
+    }
+}
+
+/// Alice turns the TV on and opens example.com with bob's vote; the machine has got the order to show it.
+async fn website_on(a: &mut Conn, b: &mut Conn, m: &mut Machine) {
+    a.send(&ClientMsg::TvOn);
+    tv_until(b, "the TV with a browser", |t| {
+        t.as_ref().is_some_and(|t| t.browser)
+    })
+    .await;
+    for c in [&*a, &*b] {
+        c.send(&ClientMsg::TvSuggest {
+            kind: TvKind::Web,
+            target: "example.com".into(),
+            title: String::new(),
+        });
+    }
+    let open = ToTv::Open {
+        kind: TvKind::Web,
+        target: "https://example.com".into(),
+    };
+    assert_eq!(m.next().await, Some(open));
+}
+
+#[tokio::test]
+async fn the_tvs_machine_shows_what_won_and_obeys_only_the_holder() {
+    let server = tv_server().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let mut m = Machine::connect(&server, &["bunny.webm"]).await;
+    let video = || Arc::new(FakeClient::with_video().unwrap());
+    let (mut a, _, _) = Conn::open_at(&server, &alice, TV_PATH, false, video())
+        .await
+        .join_as(room)
+        .await;
+    let (mut b, b_id, _) = Conn::open_at(&server, &bob, TV_PATH, false, video())
+        .await
+        .join_as(room)
+        .await;
+    website_on(&mut a, &mut b, &mut m).await;
+    m.play().await;
+
+    // It is in the call under its own name, and the TV says which participant it is.
+    let tv = tv_until(&mut b, "the screen", |t| {
+        t.as_ref().is_some_and(|t| t.screen.is_some())
+    })
+    .await
+    .unwrap();
+    let screen = tv.screen.unwrap();
+    assert_eq!(tv.votes_needed, 2, "the TV itself has no vote");
+    b.until(
+        "the TV's share",
+        |m| matches!(m, ServerMsg::PeerShare { user_id, share: Some(_) } if *user_id == screen),
+    )
+    .await;
+    let peers = server.state.voice.peers(|_| true);
+    let peer = peers.iter().find(|p| p.user_id == screen).unwrap();
+    assert_eq!(peer.name, "Vesper TV");
+    b.send(&ClientMsg::Watch {
+        user_id: screen.clone(),
+        on: true,
+    });
+    assert_eq!(m.next().await, Some(ToTv::Watchers { count: 0 }));
+    assert_eq!(m.next().await, Some(ToTv::Watchers { count: 1 }));
+    wait_until("bob sees the TV", || {
+        m.client.send_video(1, 200);
+        !b.client.received_video().is_empty()
+    })
+    .await;
+    assert_eq!(m.client.remote_tracks(), 0, "it is offered nobody's voice");
+
+    // Bob has no remote: his input does not reach the machine, alice's does. No error answers dropped input, so a refused
+    // message after it says it was read.
+    let pass = || ClientMsg::TvPass {
+        user_id: b_id.clone(),
+    };
+    let key = |k: &str| TvInput::Key {
+        key: k.into(),
+        down: true,
+    };
+    b.send(&ClientMsg::TvInput { input: key("b") });
+    b.send(&pass());
+    refused(&mut b, ErrorCode::Forbidden).await;
+    a.send(&ClientMsg::TvInput {
+        input: TvInput::Move { x: 2., y: 0. },
+    });
+    a.send(&ClientMsg::TvInput { input: key("a") });
+    assert_eq!(m.next().await, Some(ToTv::Input { input: key("a") }));
+
+    // Passed on: keys alice still holds are let go, then only bob reaches it.
+    a.send(&pass());
+    assert_eq!(m.next().await, Some(ToTv::Release));
+    a.send(&ClientMsg::TvInput { input: key("a") });
+    a.send(&pass());
+    refused(&mut a, ErrorCode::Forbidden).await;
+    b.send(&ClientMsg::TvInput { input: key("b") });
+    assert_eq!(m.next().await, Some(ToTv::Input { input: key("b") }));
+
+    // The call empties: the machine is told to stop, and nobody is left in the room.
+    a.send(&ClientMsg::Leave);
+    b.send(&ClientMsg::Leave);
+    while m.next().await.expect("Close, not the end of the socket") != ToTv::Close {}
+    wait_until("an empty call", || {
+        server.state.voice.peers(|_| true).is_empty()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_tvs_token_opens_only_its_own_socket() {
+    let server = tv_server().await;
+    let status = async |token, path| http_status(tv_socket(&server, token, path).await);
+    assert_eq!(status(None, "/ws/tv").await, 401);
+    let wrong = "cd".repeat(32);
+    assert_eq!(status(Some(&wrong), "/ws/tv").await, 401);
+    assert_eq!(status(Some(TV_TOKEN), "/ws").await, 401, "not an account");
+    let alice = server.account("alice", Role::Owner).await;
+    let as_alice = connect_to(
+        server.addr,
+        "/ws/tv",
+        Some(&alice.cookie),
+        Some(ORIGIN),
+        false,
+    );
+    assert_eq!(http_status(as_alice.await), 401, "not even the owner");
+    let without = TestServer::new().await;
+    let closed = tv_socket(&without, Some(TV_TOKEN), "/ws/tv").await;
+    assert_eq!(http_status(closed), 404, "a server with no TV");
+
+    // A client's message ends its socket. Joining with nothing on is refused.
+    let mut m = Machine::connect(&server, &[]).await;
+    let typed = serde_json::to_string(&ClientMsg::Typing { room_id: 1 }).unwrap();
+    m.ws.send(Message::text(typed)).await.unwrap();
+    assert_eq!(m.next().await, None);
+    let mut m = Machine::connect(&server, &[]).await;
+    let offer = m.client.offer().to_string();
+    m.send(&FromTv::Join { offer }).await;
+    m.send(&FromTv::Ready { files: vec![] }).await; // a second one is not expected: the end of the socket
+    assert_eq!(m.next().await, None);
+    assert!(server.state.voice.peers(|_| true).is_empty());
+}
+
+#[tokio::test]
+async fn a_tv_whose_machine_goes_away_shows_nothing() {
+    let server = tv_server().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let (mut a, _) = in_call(&server, &alice, TV_PATH, room).await;
+    let (mut b, _) = in_call(&server, &bob, TV_PATH, room).await;
+    let mut m = Machine::connect(&server, &[]).await;
+    website_on(&mut a, &mut b, &mut m).await;
+    m.play().await;
+    tv_until(&mut a, "the screen", |t| {
+        t.as_ref().is_some_and(|t| t.screen.is_some())
+    })
+    .await;
+    drop(m);
+    let off = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.now.is_none() && !t.browser);
+    tv_until(&mut a, "nothing on", off).await;
+    assert_eq!(server.state.voice.peers(|_| true).len(), 2);
+}
+
+/// Alice and bob in a call with the TV's machine on screen.
+async fn tv_call(server: &TestServer) -> (Conn, Conn, Machine, String, Session) {
+    let room = general(server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let (mut a, a_id) = in_call(server, &alice, TV_PATH, room).await;
+    let (mut b, _) = in_call(server, &bob, TV_PATH, room).await;
+    let mut m = Machine::connect(server, &[]).await;
+    website_on(&mut a, &mut b, &mut m).await;
+    m.play().await;
+    tv_until(&mut a, "the screen", |t| {
+        t.as_ref().is_some_and(|t| t.screen.is_some())
+    })
+    .await;
+    (a, b, m, a_id, alice)
+}
+
+async fn until_closed(m: &mut Machine) {
+    while m.next().await.is_some() {}
+}
+
+/// A machine that does not keep up loses its socket and its place in the call, so people can start again.
+#[tokio::test]
+async fn a_tv_that_falls_behind_leaves_the_call() {
+    let server = tv_server().await;
+    let (mut a, _b, mut m, a_id, _) = tv_call(&server).await;
+    // Straight into the call's state and without a pause, so the socket's task sends nothing in between. Sessions are counted
+    // from 1, and only alice's own does something.
+    for session in (1..20).cycle().take(20 * 400) {
+        let input = TvInput::Move { x: 0.5, y: 0.5 };
+        server.state.voice.tv_input(&a_id, session, input);
+    }
+    until_closed(&mut m).await;
+    let off = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.now.is_none() && !t.browser);
+    tv_until(&mut a, "nothing on", off).await;
+    assert_eq!(
+        server.state.voice.peers(|_| true).len(),
+        2,
+        "it stays in the call"
+    );
+    // A new connection works as the first did.
+    let mut m = Machine::connect(&server, &[]).await;
+    tv_until(&mut a, "the browser is back", |t| {
+        t.as_ref().is_some_and(|t| t.browser)
+    })
+    .await;
+    // And a newer one ends that.
+    let _newer = Machine::connect(&server, &[]).await;
+    until_closed(&mut m).await;
+}
+
+/// Someone in the machine cannot use its socket to flood the people in the call, also not by connecting again and again.
+#[tokio::test]
+async fn a_tv_that_says_too_much_is_disconnected() {
+    let server = tv_server().await;
+    server.state.limits.freeze();
+    let (mut a, b, mut m, ..) = tv_call(&server).await;
+    let share = serde_json::to_string(&FromTv::Share {
+        fps: 30,
+        bitrate_kbps: 2000,
+    })
+    .unwrap();
+    for _ in 0..500 {
+        if m.ws.send(Message::text(share.clone())).await.is_err() {
+            break;
+        }
+    }
+    until_closed(&mut m).await;
+    let off = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.now.is_none() && !t.browser);
+    tv_until(&mut a, "nothing on", off).await;
+    let heard = |c: &Conn| {
+        c.types
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|t| *t == "peer_share")
+            .count()
+    };
+    assert!(
+        heard(&a) < 30 && heard(&b) < 30,
+        "{} {}",
+        heard(&a),
+        heard(&b)
+    );
+    let again = tv_socket(&server, Some(TV_TOKEN), "/ws/tv").await;
+    assert_eq!(http_status(again), 429);
+    server.state.limits.advance(Duration::from_secs(5));
+    Machine::connect(&server, &[]).await;
+}
+
+/// The room list changes for many reasons, a new DM too. The TV is no account, and stays.
+#[tokio::test]
+async fn a_new_dm_leaves_the_tv_in_the_call() {
+    let server = tv_server().await;
+    let (_a, _b, _m, _, alice) = tv_call(&server).await;
+    let carol = server.account("carol", Role::Member).await;
+    let before = server.state.voice.peers(|_| true).len();
+    let body = json!({ "user_id": carol.user.user_id });
+    let (status, ..) = server.call(post("/api/dms", body, &alice)).await;
+    assert!(status.is_success(), "{status}");
+    assert_eq!((before, server.state.voice.peers(|_| true).len()), (3, 3));
 }

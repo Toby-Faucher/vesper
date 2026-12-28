@@ -37,4 +37,8 @@ browser: boolean,
 /**
  * The video files the TV's browser can open.
  */
-files: Array<string>, };
+files: Array<string>, 
+/**
+ * While the TV's browser is in this call: its `user_id`, whose screen share is its picture and sound.
+ */
+screen: string | null, };

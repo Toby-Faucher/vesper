@@ -466,7 +466,7 @@ speech 6 and 12 dB over full scale and compares it with a hard clip.
 | `dsp-wasm` | `wasm`, uploaded as the `dsp` artifact, then `dsp-tests` |
 | `e2e` | the release server and `npm run e2e`, with the `dsp` artifact in `web/dist/dsp` and the Twemoji pictures (`scripts/fetch-twemoji.sh`, cached) |
 | `docker` | `docker build -f deploy/Dockerfile` (no push), then starts the image once and waits for `/health`. Skipped on a pull request that touches nothing the image builds from (below) |
-| `desktop`, `desktop-windows` | `scripts/check-desktop.sh` on Linux; clippy and the tests on Windows. Skipped on a pull request that touches nothing the desktop app builds from (below) |
+| `desktop`, `desktop-windows` | `scripts/check-desktop.sh` and `scripts/check-tv.sh` (the TV's program) on Linux; clippy and the tests on Windows. Skipped on a pull request that touches nothing the desktop app builds from (below) |
 | `changes` | decides whether `e2e`, `dsp-wasm`, `docker` and the desktop jobs run (below) |
 | `prune-caches` | on pushes to main, after the others: deletes all but the newest Actions cache of each kind (`scripts/prune-caches.py`) |
 

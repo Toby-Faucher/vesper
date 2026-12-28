@@ -1,0 +1,13 @@
+# Loads the wall before any guest starts, and looks every 2 s that it is still there: `nft flush ruleset` or a start of
+# nftables.service would take it away. If it cannot be loaded again this service fails, and that stops the TV's machine.
+[Unit]
+Description=The wall around the Vesper TV machine
+Before=pve-guests.service
+
+[Service]
+Type=exec
+ExecStartPre=/usr/sbin/nft -f /etc/vesper-tv/host-wall.nft
+ExecStart=/bin/sh -c 'while /usr/bin/sleep 2; do { /usr/sbin/nft list table bridge vesper_tv && /usr/sbin/nft list table inet vesper_tv && /usr/sbin/nft list table arp vesper_tv; } >/dev/null 2>&1 || /usr/sbin/nft -f /etc/vesper-tv/host-wall.nft || exit 1; done'
+
+[Install]
+WantedBy=multi-user.target

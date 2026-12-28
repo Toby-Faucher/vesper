@@ -121,6 +121,8 @@ pub(crate) struct Client {
     pub video: bool,
     /// The m-line of this client's share sound. With one, it can be offered others' share sound.
     pub sound: Option<Mid>,
+    /// It gets nobody's tracks (`SfuHandle::join_send_only`).
+    pub send_only: bool,
     /// The server says this client is sharing: its video is forwarded to its watchers.
     pub sharing: bool,
     /// The server says its share has sound: while it shares, that goes to its watchers too.
@@ -182,6 +184,7 @@ impl Client {
             rtc,
             video: false,
             sound: None,
+            send_only: false,
             sharing: false,
             sharing_sound: false,
             watching: HashSet::new(),
@@ -600,6 +603,9 @@ impl Client {
     }
 
     pub fn handle_track_open(&mut self, track_in: Weak<TrackIn>) {
+        if self.send_only {
+            return;
+        }
         // Video only for a client whose offer had video, and share sound only for one whose offer had that: an older
         // build has neither.
         let wanted = match track_in.upgrade().map(|t| t.role) {

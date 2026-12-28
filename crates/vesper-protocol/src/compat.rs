@@ -347,6 +347,11 @@ mod tests {
                 user_id: "b".repeat(32),
             },
             "tv_take" => ClientMsg::TvTake,
+            "tv_input" => ClientMsg::TvInput {
+                input: crate::TvInput::Nav {
+                    to: crate::TvNav::Back,
+                },
+            },
             "tv_set" => ClientMsg::TvSet {
                 playing: true,
                 position_ms: 0,
@@ -648,7 +653,7 @@ mod tests {
             .into_iter()
             .filter(|t| !v2::CLIENT_TYPES.contains(&t.as_str()))
             .collect();
-        let gated_client: [(&str, Feature); 11] = [
+        let gated_client: [(&str, Feature); 12] = [
             ("play_sound", Feature::Soundboard),
             ("tv_on", Feature::Tv),
             ("tv_off", Feature::Tv),
@@ -660,6 +665,7 @@ mod tests {
             ("tv_pass", Feature::Tv),
             ("tv_take", Feature::Tv),
             ("tv_set", Feature::Tv),
+            ("tv_input", Feature::Tv),
         ];
         assert_eq!(
             new_client,
