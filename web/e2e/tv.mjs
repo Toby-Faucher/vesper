@@ -63,6 +63,8 @@ try {
   await tv(a).getByLabel('Pass the remote to').selectOption({ label: 'bob' });
   await tv(a).getByRole('button', { name: 'Pass', exact: true }).click();
   await tv(b).getByText('You have the remote').waitFor();
+  // Her page hears of it on its own socket, so it may be a moment behind bob's.
+  await tv(a).getByText('bob has the remote').waitFor();
   assert.equal(await tv(a).getByRole('button', { name: 'Pause for everyone' }).count(), 0, 'alice has controls after passing');
   await tv(b).getByRole('button', { name: 'Pause for everyone' }).click();
   await tv(a).getByText('bob starts the countdown.').waitFor();
