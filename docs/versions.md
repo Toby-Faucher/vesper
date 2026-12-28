@@ -114,7 +114,7 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
   - **The TV's browser** (#369, #370, [ADR 0023](decisions/0023-tv-browser.md), [tv.md](tv.md)): websites and video files in one locked-down browser on a small virtual machine of the owner's. It joins the call as "Vesper TV" and shares its screen with sound, and whoever holds the remote uses it with their own mouse and keyboard. Off until the owner builds the machine and sets its token's hash. Streaming services with copy protection and YouTube are blocked in it.
   - **Desktop app** (#374): a line above the call tray while the TV is on, with what is on, who has the remote, the clock and the votes. The holder can play, pause, close and turn off. Suggesting, skipping and passing the remote stay in the browser, and the app cannot show YouTube's player.
   - **Fixes**: when the TV refuses something, the web app says why (#372). `deploy/compose.yaml` passes the TV's settings to the server, and two tests no longer fail by chance (#375).
-  - **Benchmark**: BENCH_LINE
+  - **Benchmark**: [v3.3.0](benchmarks/v3.3.0.md). It reads FAIL because the v3.2.0 report it compares against was taken on a busy machine. Run back to back on a quiet bawn, v3.3.0 has no regression against v3.2.0: see "Rechecked" at its end.
   - Not verified: YouTube with a real API key, with advertisements, or in Firefox or Safari; the TV's browser on Proxmox, over the internet, or with a heavy real website; a website or video file on the TV seen in the desktop app; the desktop TV line on Windows; a container started from the new compose file; a real call with real microphones and speakers; and a real 3.3.0 app against a real 3.2.0 server or the other way round.
 
 ## How a release is cut
