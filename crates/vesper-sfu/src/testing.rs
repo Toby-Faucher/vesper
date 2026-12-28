@@ -5,23 +5,25 @@
 //! [`FakeClient::accept_answer`], and answer each SFU renegotiation offer with
 //! [`FakeClient::accept_offer`]. Then [`FakeClient::send_audio`] and inspect
 //! [`FakeClient::received`]. [`FakeClient::with_video`] adds a VP8 track
-//! ([`FakeClient::send_video`], [`FakeClient::received_video`], keyframe requests both ways).
+//! ([`FakeClient::send_video`], [`FakeClient::received_video`], keyframe requests both ways), and
+//! [`FakeClient::with_share_sound`] a second Opus track on top ([`FakeClient::send_share_sound`]).
 
 pub mod link;
 
 use link::Link;
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::format::Codec;
 pub use str0m::media::MediaKind;
-use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaTime, Mid};
+use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaData, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::Extension;
 use str0m::rtp::dependency_descriptor::{
@@ -35,9 +37,8 @@ const FRAME: Duration = Duration::from_millis(20);
 const FRAME_TICKS: u64 = 960;
 /// 64 kbps * 20 ms.
 const PAYLOAD_LEN: usize = 160;
-/// Video frames go at 60 a second, on the 90 kHz video clock.
+/// Video frames go at about 60 a second.
 const VIDEO_FRAME: Duration = Duration::from_micros(16_667);
-const VIDEO_FRAME_TICKS: u64 = 1500;
 
 pub struct FakeClient {
     shared: Arc<Mutex<State>>,
@@ -49,6 +50,8 @@ pub struct FakeClient {
 struct State {
     rtc: Rtc,
     tag: u64,
+    /// Zero of the share's RTP times: they follow the clock, as a real capture's do.
+    epoch: Instant,
     send_mid: Mid,
     pending: Option<SdpPendingOffer>,
     /// DTLS is up (str0m's `Event::Connected`, once per session) and ICE is connected now.
@@ -69,6 +72,8 @@ struct State {
     /// A rebound socket's address that is not a local candidate yet: it becomes one at the next ICE restart, as a
     /// browser gathers candidates again only then.
     ungathered: Option<SocketAddr>,
+    /// The MSID stream id of each incoming m-line, from the SFU's offers.
+    streams: HashMap<Mid, String>,
     /// Every incoming m-line negotiated so far, in order (a recycled mid appears again).
     remote_tracks: Vec<(Mid, MediaKind)>,
     to_send: usize,
@@ -85,6 +90,10 @@ struct State {
     /// When each entry of `received_video` came out of str0m, same order.
     received_video_at: Vec<Instant>,
     video: Option<VideoOut>,
+    sound: Option<SoundOut>,
+    received_sound: Vec<Shown>,
+    /// [`Shown`] of each entry of `received_video`.
+    received_video_shown: Vec<Shown>,
     /// The download is this slow ([`FakeClient::set_download_kbps`]); none for loopback's own speed.
     download: Option<Link>,
     /// Keyframe requests (PLI or FIR) that arrived for the video we send.
@@ -98,22 +107,66 @@ struct VideoOut {
     bytes: usize,
     next_send: Instant,
     sent: u64,
+    /// How long a picture is under way before it is written: capture and encoding.
+    delay: Duration,
+    captured: Vec<Instant>,
     /// L1T3: each frame's temporal layer goes in a dependency descriptor, as the desktop client sends it.
     layers: Option<SharedStructure>,
+}
+
+/// The send side of [`FakeClient::with_share_sound`].
+struct SoundOut {
+    mid: Mid,
+    to_send: usize,
+    bytes: usize,
+    next_send: Instant,
+    captured: Vec<Instant>,
+}
+
+/// A frame of a share as a viewer got it.
+#[derive(Debug, Clone)]
+pub struct Shown {
+    pub payload: Vec<u8>,
+    /// Its number, from 0, in what the sender sent.
+    pub seq: usize,
+    /// When it was captured, as the SFU's sender reports say: what a browser lines picture and sound up by. `None` before
+    /// the first report.
+    pub captured: Option<SystemTime>,
+}
+
+/// What a [`FakeClient`] offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Voice,
+    Video,
+    ShareSound,
+    ShareSoundNoVoice,
 }
 
 impl FakeClient {
     /// Bind a loopback UDP socket and prepare an offer for one send-only Opus track.
     pub fn new() -> std::io::Result<Self> {
-        Self::build(false)
+        Self::build(Shape::Voice)
     }
 
     /// Like [`new`](Self::new), plus a send-only VP8 video track.
     pub fn with_video() -> std::io::Result<Self> {
-        Self::build(true)
+        Self::build(Shape::Video)
     }
 
-    fn build(video: bool) -> std::io::Result<Self> {
+    /// Like [`with_video`](Self::with_video), plus a second send-only Opus track after it: the share's sound.
+    pub fn with_share_sound() -> std::io::Result<Self> {
+        Self::build(Shape::ShareSound)
+    }
+
+    /// Like [`with_share_sound`](Self::with_share_sound), for a client with no microphone: its voice m-line is inactive.
+    pub fn with_share_sound_and_no_voice() -> std::io::Result<Self> {
+        Self::build(Shape::ShareSoundNoVoice)
+    }
+
+    fn build(shape: Shape) -> std::io::Result<Self> {
+        let video = shape != Shape::Voice;
+        let sound = matches!(shape, Shape::ShareSound | Shape::ShareSoundNoVoice);
         static TAG: AtomicU64 = AtomicU64::new(1);
         let socket = UdpSocket::bind("127.0.0.1:0")?;
         let addr = socket.local_addr()?;
@@ -129,20 +182,35 @@ impl FakeClient {
         let candidate = Candidate::host(addr, "udp").map_err(std::io::Error::other)?;
         rtc.add_local_candidate(candidate);
         let mut change = rtc.sdp_api();
-        let send_mid = change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+        let voice = if shape == Shape::ShareSoundNoVoice {
+            Direction::Inactive
+        } else {
+            Direction::SendOnly
+        };
+        let send_mid = change.add_media(MediaKind::Audio, voice, None, None, None);
         let video = video.then(|| VideoOut {
             mid: change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None),
             to_send: 0,
             bytes: 0,
             next_send: Instant::now(),
             sent: 0,
+            delay: Duration::ZERO,
+            captured: vec![],
             layers: None,
+        });
+        let sound = sound.then(|| SoundOut {
+            mid: change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None),
+            to_send: 0,
+            bytes: 0,
+            next_send: Instant::now(),
+            captured: vec![],
         });
         let (offer, pending) = change.apply().expect("adding media is a change");
 
         let shared = Arc::new(Mutex::new(State {
             rtc,
             tag: TAG.fetch_add(1, Ordering::Relaxed),
+            epoch: Instant::now(),
             send_mid,
             pending: Some(pending),
             dtls: false,
@@ -155,6 +223,7 @@ impl FakeClient {
             addr,
             rebind: None,
             ungathered: None,
+            streams: HashMap::new(),
             remote_tracks: vec![],
             to_send: 0,
             next_send: Instant::now(),
@@ -166,6 +235,9 @@ impl FakeClient {
             received_video: vec![],
             received_video_at: vec![],
             video,
+            sound,
+            received_sound: vec![],
+            received_video_shown: vec![],
             download: None,
             keyframe_requests: 0,
         }));
@@ -211,6 +283,7 @@ impl FakeClient {
             .map_err(|e| e.to_string())?;
         let restart = ufrag(sdp) != s.remote_ufrag;
         s.remote_ufrag = ufrag(sdp);
+        s.streams.extend(msids(sdp));
         // An ICE restart gathers again: a rebound socket's address becomes a candidate now. It is not in the answer
         // (no trickle), so the SFU learns it from the checks, as a peer-reflexive candidate.
         if restart && let Some(addr) = s.ungathered.take() {
@@ -262,6 +335,45 @@ impl FakeClient {
         video.bytes = bytes;
     }
 
+    /// How long each picture takes from capture to the wire: the sender's reports say it was captured that much before.
+    pub fn set_video_delay(&self, delay: Duration) {
+        let mut s = self.state();
+        s.video.as_mut().expect("client built with_video").delay = delay;
+    }
+
+    /// Queue `packets` stereo Opus packets of `bytes` bytes on the share's sound track, 20 ms apart. Every one is unique to
+    /// this client and packet. Panics without [`with_share_sound`](Self::with_share_sound).
+    pub fn send_share_sound(&self, packets: usize, bytes: usize) {
+        let mut s = self.state();
+        let sound = s.sound.as_mut().expect("client built with_share_sound");
+        sound.to_send += packets;
+        sound.bytes = bytes;
+    }
+
+    /// Share sound packets sent so far.
+    pub fn share_sound_sent(&self) -> usize {
+        self.state().sound.as_ref().map_or(0, |s| s.captured.len())
+    }
+
+    /// When each video frame and each share sound packet sent so far was captured.
+    pub fn captured(&self) -> (Vec<Instant>, Vec<Instant>) {
+        let s = self.state();
+        (
+            s.video.as_ref().map_or(vec![], |v| v.captured.clone()),
+            s.sound.as_ref().map_or(vec![], |v| v.captured.clone()),
+        )
+    }
+
+    /// Share sound received so far, from any sharer, in arrival order. Not in [`received`](Self::received).
+    pub fn received_share_sound(&self) -> Vec<Shown> {
+        self.state().received_sound.clone()
+    }
+
+    /// [`received_video`](Self::received_video) with each frame's capture time.
+    pub fn received_video_shown(&self) -> Vec<Shown> {
+        self.state().received_video_shown.clone()
+    }
+
     /// Send video in three temporal layers (L1T3: layers 0, 2, 1, 2 frame by frame), each frame's layer in a
     /// dependency descriptor as the desktop client marks it. The first frame is a keyframe, the others are not.
     pub fn set_video_layers(&self) {
@@ -284,6 +396,11 @@ impl FakeClient {
     /// Datagrams the squeezed download dropped so far.
     pub fn download_dropped(&self) -> u64 {
         self.state().download.as_ref().map_or(0, |l| l.dropped)
+    }
+
+    /// Bytes 1 to 9 of every payload this client sends.
+    pub fn tag(&self) -> [u8; 8] {
+        self.state().tag.to_be_bytes()
     }
 
     /// Audio payloads sent so far, in order.
@@ -511,8 +628,16 @@ impl State {
                     Event::MediaData(d) => {
                         // Latest entry for the mid: a stopped m-line can be recycled.
                         let track = self.remote_tracks.iter().rev().find(|(m, _)| *m == d.mid);
+                        let share = self
+                            .streams
+                            .get(&d.mid)
+                            .is_some_and(|s| s.ends_with("-share"));
                         match track {
+                            Some((_, MediaKind::Audio)) if share => {
+                                self.received_sound.push(shown(&d));
+                            }
                             Some((_, MediaKind::Video)) => {
+                                self.received_video_shown.push(shown(&d));
                                 self.received_video.push(d.data.to_vec());
                                 self.received_video_at.push(Instant::now());
                             }
@@ -532,6 +657,35 @@ impl State {
     fn maybe_send(&mut self) {
         self.maybe_send_audio();
         self.maybe_send_video();
+        self.maybe_send_sound();
+    }
+
+    fn maybe_send_sound(&mut self) {
+        let now = Instant::now();
+        let Some(sound) = self.sound.as_mut() else {
+            return;
+        };
+        if !self.connected || sound.to_send == 0 || now < sound.next_send {
+            return;
+        }
+        let Some(writer) = self.rtc.writer(sound.mid) else {
+            return;
+        };
+        let Some(pt) = writer.payload_params().next().map(|p| p.pt()) else {
+            return;
+        };
+        let seq = sound.captured.len() as u64;
+        // TOC 0xFC: CELT fullband 20 ms, stereo, one frame. Then the same tag as the other tracks.
+        let mut payload = vec![0xFC];
+        payload.extend_from_slice(&self.tag.to_be_bytes());
+        payload.extend_from_slice(&seq.to_be_bytes());
+        payload.resize(sound.bytes.max(payload.len()), (seq % 251) as u8);
+        let time = rtp_time(now, self.epoch, Frequency::FORTY_EIGHT_KHZ);
+        if writer.write(pt, now, time, payload).is_ok() {
+            sound.captured.push(now);
+            sound.to_send -= 1;
+            sound.next_send = now + FRAME;
+        }
     }
 
     fn maybe_send_video(&mut self) {
@@ -564,12 +718,14 @@ impl State {
         payload.extend_from_slice(&self.tag.to_be_bytes());
         payload.extend_from_slice(&seq.to_be_bytes());
         payload.resize(video.bytes.max(payload.len()), (seq % 251) as u8);
-        let time = MediaTime::new(seq * VIDEO_FRAME_TICKS, Frequency::NINETY_KHZ);
+        let captured = now.checked_sub(video.delay).unwrap_or(now);
+        let time = rtp_time(captured, self.epoch, Frequency::NINETY_KHZ);
         let writer = match &video.layers {
             Some(structure) => writer.user_extension_value(l1t3_descriptor(structure, seq)),
             None => writer,
         };
-        if writer.write(pt, now, time, payload).is_ok() {
+        if writer.write(pt, captured, time, payload).is_ok() {
+            video.captured.push(captured);
             video.sent += 1;
             video.to_send -= 1;
             video.next_send = now + VIDEO_FRAME;
@@ -651,6 +807,46 @@ pub fn l1t3_descriptor(structure: &SharedStructure, n: u64) -> DependencyDescrip
         d.attached_structure = Some(structure.clone());
     }
     d.serialize(Some(structure)).expect("a valid descriptor")
+}
+
+/// A received share frame, with the capture time its track's last sender report gives it.
+fn shown(d: &MediaData) -> Shown {
+    let captured = d.last_sender_info.map(|r| {
+        let ticks = (d.time.numer() as u32).wrapping_sub(r.rtp_time.numer() as u32) as i32;
+        let after =
+            Duration::from_secs_f64(f64::from(ticks.unsigned_abs()) / f64::from(d.time.denom()));
+        if ticks < 0 {
+            r.ntp_time - after
+        } else {
+            r.ntp_time + after
+        }
+    });
+    // After the first byte come the sender's tag and the number (`maybe_send_sound`).
+    let seq = d.data.get(9..17).and_then(|b| b.try_into().ok());
+    Shown {
+        payload: d.data.to_vec(),
+        seq: seq.map_or(usize::MAX, |b| u64::from_be_bytes(b) as usize),
+        captured,
+    }
+}
+
+/// The RTP time of a share frame captured at `at`. A second is added so a delayed first picture is not before zero.
+fn rtp_time(at: Instant, epoch: Instant, clock: Frequency) -> MediaTime {
+    let since = (at + Duration::from_secs(1)).saturating_duration_since(epoch);
+    MediaTime::new((since.as_secs_f64() * f64::from(clock.get())) as u64, clock)
+}
+
+/// The MSID stream id of each m-line of an SDP.
+fn msids(sdp: &str) -> Vec<(Mid, String)> {
+    let mut out: Vec<(Mid, String)> = vec![];
+    for block in sdp.split("\nm=").skip(1) {
+        let find = |p: &str| block.lines().find_map(|l| l.strip_prefix(p));
+        if let (Some(mid), Some(msid)) = (find("a=mid:"), find("a=msid:")) {
+            let stream = msid.split_whitespace().next().unwrap_or_default();
+            out.push((Mid::from(mid.trim_end()), stream.to_string()));
+        }
+    }
+    out
 }
 
 /// The first `a=ice-ufrag` of an SDP.

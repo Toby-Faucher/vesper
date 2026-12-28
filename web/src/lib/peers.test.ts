@@ -22,7 +22,7 @@ describe('applyPeerMsg', () => {
     expect(applyPeerMsg([a, b], m)).toEqual([a, { ...b, muted: true, deafened: true, force_muted: true }]);
   });
   it('peer_share sets the share; null clears it', () => {
-    const share = { fps: 60, bitrate_kbps: 8000 };
+    const share = { fps: 60, bitrate_kbps: 8000, sound: false };
     const on = applyPeerMsg([a, b], { type: 'peer_share', user_id: 'b', share });
     expect(on).toEqual([a, { ...b, share }]);
     expect(applyPeerMsg(on, { type: 'peer_share', user_id: 'b', share: null })).toEqual([a, b]);
@@ -44,7 +44,7 @@ describe('inRoom', () => {
 
 describe('sharersIn', () => {
   it('lists the sharers in my call room, not me and not other rooms', () => {
-    const share = { fps: 60, bitrate_kbps: 8000 };
+    const share = { fps: 60, bitrate_kbps: 8000, sound: false };
     const peers = [{ ...a, share }, b, { ...peer('c', 2), share }, { ...peer('me'), share }];
     expect(sharersIn(peers, 1, 'me')).toEqual(['a']);
     expect(sharersIn(peers, null, 'me')).toEqual([]);

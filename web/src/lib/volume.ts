@@ -1,5 +1,8 @@
 export const VOLUME_KEY = 'vesper.volumes';
 
+/** Where the volume of a person's share sound is kept, beside the volume of their voice (their id). */
+export const shareVolumeKey = (id: string) => `share:${id}`;
+
 /** The per-person volume slider's top, in percent. */
 export const MAX_VOLUME = 400;
 

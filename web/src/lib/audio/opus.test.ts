@@ -58,6 +58,13 @@ function check(out: string, pt: string) {
 }
 
 describe('tuneOpus', () => {
+  it('can tune one section as stereo and leave the others mono', () => {
+    const out = tuneOpus(multi, (lines) => (lines.includes('a=mid:2') ? { bitrateKbps: 128, dtx: false, fec: true, stereo: true } : o));
+    const fmtp = out.split('\r\n').filter((l) => l.startsWith('a=fmtp:111 '));
+    expect(fmtp[0]).toContain('stereo=0');
+    expect(fmtp[0]).toContain('usedtx=1');
+    for (const p of ['stereo=1', 'sprop-stereo=1', 'usedtx=0', 'maxaveragebitrate=128000']) expect(fmtp[1]).toContain(p);
+  });
   it('tunes a Chrome SDP', () => {
     const out = tuneOpus(chrome, o);
     check(out, '111');

@@ -20,6 +20,8 @@ use vesper_sfu::testing::{FakeClient, MediaKind};
 const PASS_PERCENT: f64 = 95.0;
 const PACKET_MS: u64 = 20;
 const VIDEO_FPS: u64 = 60;
+/// 20 ms at the 128 kbps a share's sound is sent at.
+const SHARE_SOUND_BYTES: usize = 320;
 
 /// Per-speaker verdict.
 #[derive(Debug, PartialEq)]
@@ -86,6 +88,8 @@ struct Args {
     /// With sharers, every speaker is built `with_video` (a viewer needs VP8). The first `sharers` speakers share a screen; everyone watches them.
     sharers: usize,
     share_mbps: u64,
+    /// Shares have sound: a stereo Opus track at 128 kbps, which everyone watching gets.
+    share_sound: bool,
     /// Sharers send three temporal layers (L1T3), each frame's layer in a dependency descriptor, as the desktop does.
     layers: bool,
     /// The last speaker's download is squeezed to this many kbps behind a 200 ms queue (0: not squeezed).
@@ -155,6 +159,7 @@ fn parse_args() -> Result<Args, String> {
     }
     Ok(Args {
         layers: opt("--layers", 0)? == 1,
+        share_sound: opt("--share-sound", 0)? == 1,
         squeeze_kbps,
         url: get("--url")?,
         origin: get("--origin")?,
@@ -308,8 +313,16 @@ async fn connect(
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     String,
 > {
-    let mut req = a
-        .url
+    let mut url = a.url.clone();
+    if a.share_sound {
+        let wire = vesper_protocol::compat::Wire::current();
+        url += &format!(
+            "?protocol={}&features={}",
+            wire.protocol(),
+            wire.features().query()
+        );
+    }
+    let mut req = url
         .as_str()
         .into_client_request()
         .map_err(|e| e.to_string())?;
@@ -528,7 +541,9 @@ async fn join(a: &Args, n: usize, video: bool) -> Result<Speaker, String> {
     let start = Instant::now();
     let ws = connect(a, n).await?;
     let client = Arc::new(
-        if video {
+        if video && a.share_sound {
+            FakeClient::with_share_sound()
+        } else if video {
             FakeClient::with_video()
         } else {
             FakeClient::new()
@@ -650,6 +665,7 @@ async fn run(a: Args) -> Result<bool, String> {
         s.send(&ClientMsg::ShareStart {
             fps: VIDEO_FPS as u8,
             bitrate_kbps: (a.share_mbps * 1000) as u32,
+            sound: a.share_sound,
         })
         .await?;
     }
@@ -697,6 +713,10 @@ async fn run(a: Args) -> Result<bool, String> {
     for s in speakers.iter().take(a.sharers) {
         s.client
             .send_video((a.seconds * VIDEO_FPS) as usize, frame_bytes);
+        if a.share_sound {
+            s.client
+                .send_share_sound((a.seconds * 1000 / PACKET_MS) as usize, SHARE_SOUND_BYTES);
+        }
     }
     tokio::time::sleep(Duration::from_secs(a.seconds)).await;
     let cpu_end = a.pid.and_then(cpu_ticks);
@@ -799,6 +819,16 @@ async fn run(a: Args) -> Result<bool, String> {
                 "    warning: speaker {i} sent only {} of {target} queued packets",
                 sent[i]
             );
+        }
+    }
+    if a.share_sound {
+        for (i, s) in speakers.iter().enumerate() {
+            let sent: usize = (speakers.iter().take(a.sharers).enumerate())
+                .filter(|(j, _)| *j != i)
+                .map(|(_, s)| s.client.share_sound_sent())
+                .sum();
+            let got = s.client.received_share_sound().len();
+            println!("viewer {i:>2}: {got} of {sent} share sound packets");
         }
     }
     // Frame rate and smoothness from the first sharer over the run's second half, once estimates have settled.

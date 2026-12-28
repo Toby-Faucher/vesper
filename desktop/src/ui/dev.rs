@@ -39,7 +39,7 @@
 //! - `VESPER_DEV_SHARE`: with VOICE, `<width>x<height>`: once in, shares moving colour bars of that size in place of
 //!   the screen (`voice::share::Pattern`), through the real encode and send path, at 60 fps and 8 Mbps. Ready once
 //!   the share is announced; the encoder runs when someone watches. `screen` in place of the size shares the real
-//!   screen, and `@sharp` or `@smooth` after either one takes that preset (`screen@smooth`), for the cost harness.
+//!   screen, `dialog` opens the share dialog and shares nothing, and `@sharp` or `@smooth` after either one takes that preset (`screen@smooth`), for the cost harness.
 //! - `VESPER_DEV_RING`: a username: a DM call from them rings once ready (not from the server: for motion frames).
 //!
 //! - `VESPER_DEV_FRAMES`: once a second on stderr, `VESPER_DEV_FRAMES` with the draws, the share pictures that came,
@@ -175,6 +175,8 @@ impl AudioDevices for FakeAudio {
 /// then the preset (sharp or not), if one was named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Share {
+    /// Open the share dialog instead.
+    dialog: bool,
     pattern: Option<(u32, u32)>,
     sharp: Option<bool>,
 }
@@ -186,14 +188,19 @@ impl Share {
 
     fn parse(v: &str) -> Option<Share> {
         let (what, preset) = v.split_once('@').map_or((v, None), |(a, b)| (a, Some(b)));
-        let pattern = if what == "screen" {
+        let dialog = what == "dialog";
+        let pattern = if dialog || what == "screen" {
             None
         } else {
             let (w, h) = what.split_once('x')?;
             Some((w.parse().ok()?, h.parse().ok()?))
         };
         let sharp = preset.map(|p| p == "sharp");
-        Some(Share { pattern, sharp })
+        Some(Share {
+            dialog,
+            pattern,
+            sharp,
+        })
     }
 
     /// The frame rate, bitrate, preference and size to share with.
@@ -619,6 +626,10 @@ impl Vesper {
                     && let Some(s) = self.dev.share =>
             {
                 self.dev.shared = true;
+                if s.dialog {
+                    self.open_share(cx);
+                    return;
+                }
                 let (fps, kbps, how) = s.how();
                 self.act(|m| m.share(fps, kbps, how, None), cx);
             }
@@ -626,7 +637,7 @@ impl Vesper {
                 if self.model.call.phase == Phase::Joined
                     && self.model.call.connected
                     && self.model.call.quality.is_some()
-                    && (self.dev.share.is_none()
+                    && (self.dev.share.is_none_or(|s| s.dialog)
                         || self.model.call.mine.is_some_and(|m| m.open))
                     && (!self.dev.links || {
                         let c = &self.model.call;

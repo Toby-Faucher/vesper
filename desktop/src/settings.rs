@@ -103,6 +103,8 @@ pub struct Settings {
     pub share_kbps: Option<u32>,
     pub share_sharp: bool,
     pub share_size: Size,
+    /// Share the sound too, where the system can.
+    pub share_sound: bool,
     /// 2 since the presets (v2.4); a file without it is older, and `clamped` moves its share choice to the preset.
     #[serde(default)]
     pub share_version: u32,
@@ -190,6 +192,7 @@ impl Default for Settings {
             share_kbps: None,
             share_sharp: true,
             share_size: Size::P1440,
+            share_sound: true,
             share_version: 2,
             share_layout: ShareLayout::Grid,
             // On, unlike the web: a desktop app needs no permission prompt first.
@@ -391,6 +394,7 @@ mod tests {
             share_kbps: Some(4_000),
             share_sharp: false,
             share_size: Size::Full,
+            share_sound: false,
             share_version: 2,
             share_layout: ShareLayout::Dock,
             notify_mentions: false,

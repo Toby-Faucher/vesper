@@ -181,6 +181,8 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   The voice tests (`desktop/tests/voice.rs`) run whole calls through that server's SFU with a sine for a microphone and a
   recorder for speakers, so no audio devices are needed either. The share test (`desktop/tests/share.rs`) has a fake sharer
   send VP8 made by `vp8-encoder` (a dev-dependency), so it needs no screen or video file.
+  A share's sound is a tone there. What the real capture takes on Linux is checked by hand with `desktop/scripts/share-sound-probe.sh`, on a
+  private PipeWire (needs `pipewire`, `wireplumber` and `pw-cli`; [what it checks](testing/latency.md#share-sound)).
   The chat tests (`desktop/tests/chat.rs`) run two clients through edits, deletes, reactions, replies, typing and files,
   with the files in a temp folder.
 - The app icon: `desktop/package/icons/<size>.png` and `desktop/package/windows/vesper.ico` are made from

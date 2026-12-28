@@ -3044,6 +3044,27 @@ fn the_meter_and_the_mic_test(cx: &mut TestAppContext) {
     );
 }
 
+/// Signed in and in a call alone, with the engine faked.
+fn in_voice(
+    view: &Entity<Vesper>,
+    cx: &mut VisualTestContext,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>,
+) {
+    signed_in(view, cx);
+    click(cx, "join-voice");
+    let ev = VoiceEvent::Offer("offer".into());
+    apply(view, cx, Event::Voice { call: 1, ev });
+    let joined = ServerMsg::Joined {
+        user_id: "a".into(),
+        answer: "answer".into(),
+        peers: vec![],
+        session: 0,
+        ice_restart: false,
+    };
+    apply(view, cx, Event::Server(Box::new(joined)));
+    drain(rx);
+}
+
 /// Share screen from the call bar: the dialog's choices go to the engine, share_start goes once the screen is open, and the
 /// card's Stop ends it. The engine is faked.
 #[gpui::test]
@@ -3111,7 +3132,8 @@ fn the_call_bar_shares_my_screen(cx: &mut TestAppContext) {
         drain(&mut rx).as_slice(),
         [Cmd::Signal(ClientMsg::ShareStart {
             fps: 30,
-            bitrate_kbps: 4_000
+            bitrate_kbps: 4_000,
+            sound: _
         })]
     );
     assert!(cx.debug_bounds("share-card").is_some());
@@ -3124,6 +3146,81 @@ fn the_call_bar_shares_my_screen(cx: &mut TestAppContext) {
         ]
     );
     view.read_with(cx, |v, _| assert!(v.model.call.mine.is_none()));
+}
+
+/// "Share sound" in the dialog, and in its place why there is none: here first the server's age, then what the system says.
+#[gpui::test]
+fn the_share_dialog_offers_sound_or_says_why_not(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    in_voice(&view, cx, &mut rx);
+    click(cx, "call-share");
+    assert!(cx.debug_bounds("share-no-sound").is_some());
+    view.read_with(cx, |v, _| {
+        let sound = v.send.as_ref().unwrap().sound;
+        assert_eq!(sound, Err(crate::model::NO_SHARE_SOUND));
+        assert!(v.model.settings.share_sound, "on until switched off");
+    });
+    assert!(cx.debug_bounds("share-sound").is_none());
+    // A server and a system that can (this machine may have no PipeWire, so it is set by hand).
+    view.update(cx, |v, cx| {
+        v.model.call.can_sound = true;
+        v.model.sound_support = Ok(());
+        v.send.as_mut().unwrap().sound = Ok(true);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let at = cx.debug_bounds("share-sound").expect("the switch");
+    let knob = gpui::point(at.right() - gpui::px(14.), at.top() + gpui::px(16.));
+    cx.simulate_click(knob, Modifiers::none());
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.send.as_ref().unwrap().sound, Ok(false));
+    });
+    click(cx, "share-go");
+    view.read_with(cx, |v, _| {
+        assert!(!v.model.settings.share_sound, "kept for next time");
+        assert!(v.model.call.mine.is_some_and(|m| !m.sound));
+    });
+}
+
+/// A share with sound has a mute and a volume of its own in its tile; one without has neither.
+#[gpui::test]
+fn a_share_with_sound_has_a_mute_and_a_volume(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    watching_bob(&view, cx, &mut rx);
+    assert!(cx.debug_bounds("share-mute-b").is_none());
+    let user_id = "b".to_string();
+    view.update(cx, |v, _| v.model.call.can_sound = true);
+    let share = Some(vesper_protocol::ShareInfo {
+        fps: 30,
+        bitrate_kbps: 4_000,
+        sound: true,
+    });
+    let msg = ServerMsg::PeerShare { user_id, share };
+    apply(&view, cx, Event::Server(Box::new(msg)));
+    drain(&mut rx);
+    let set = |cmds: &[Cmd]| {
+        cmds.iter().find_map(|c| match c {
+            Cmd::Voice(VoiceCmd::Volume { user_id, percent }) if user_id == "share:b" => {
+                Some(*percent)
+            }
+            _ => None,
+        })
+    };
+    let slider = cx.debug_bounds("share-volume-b").expect("the volume");
+    let tile = cx.debug_bounds("share-tile-b").expect("the tile");
+    assert!(inside(slider, tile));
+    click(cx, "share-mute-b");
+    assert_eq!(set(&drain(&mut rx)), Some(0.));
+    // The slider unmutes, at about the middle.
+    cx.simulate_click(slider.center(), Modifiers::none());
+    cx.run_until_parked();
+    let v = set(&drain(&mut rx)).expect("a new volume");
+    assert!((30. ..=70.).contains(&v), "{v}");
+    view.read_with(cx, |m, _| {
+        assert!(m.model.call.quiet.is_empty());
+        assert_eq!(m.model.volume("b"), 100., "bob's voice is left alone");
+    });
 }
 
 /// On Windows and X11 the share dialog lists the screens and windows (`capture::sources`, set here by hand): the

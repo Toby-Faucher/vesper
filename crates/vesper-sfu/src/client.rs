@@ -13,9 +13,11 @@ use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, warn};
 
+use crate::clock::ShareClock;
 use crate::keyframe::{KeyframeCounters, KeyframeLimiter, Verdict};
 use crate::layers::{Chooser, LayerFilter, LayerRates, LayerReader, Layered};
 use crate::meter::RateMeter;
+use crate::offer::Role;
 use crate::send::Writer;
 use crate::stats::{Counters, MediaDrop, classify};
 use crate::{SfuConfig, SfuEvent};
@@ -26,11 +28,22 @@ pub(crate) struct ClientId(u64);
 #[derive(Debug)]
 pub(crate) struct TrackIn {
     pub origin: ClientId,
-    /// The sender's user id: forwarded tracks carry it as their MSID stream id, which browsers
+    /// The sender's user id: forwarded tracks carry it in their MSID stream id (see [`stream_id`]), which browsers
     /// expose as `MediaStream.id` in `ontrack`.
     pub user: String,
     pub mid: Mid,
-    pub kind: MediaKind,
+    pub role: Role,
+}
+
+/// The MSID stream id `track` has for a viewer. Browsers play the tracks of one stream in sync, so for a viewer with share
+/// sound (`sound`) a screen and its sound are a stream of their own, apart from the voice. A viewer without it (an older
+/// build) knows a screen by the bare user id.
+fn stream_id(track: &TrackIn, sound: bool) -> String {
+    match track.role {
+        Role::Voice => track.user.clone(),
+        Role::Screen if !sound => track.user.clone(),
+        Role::Screen | Role::ShareSound => format!("{}-share", track.user),
+    }
 }
 
 #[derive(Debug)]
@@ -104,9 +117,13 @@ pub(crate) struct Client {
     pub rtc: Rtc,
     /// The client's offer had a video m-line, so it can be offered others' video.
     pub video: bool,
+    /// The m-line of this client's share sound. With one, it can be offered others' share sound.
+    pub sound: Option<Mid>,
     /// The server says this client is sharing: its video is forwarded to its watchers.
     pub sharing: bool,
-    /// User ids of the sharers whose video this client gets.
+    /// The server says its share has sound: while it shares, that goes to its watchers too.
+    pub sharing_sound: bool,
+    /// User ids of the sharers whose video (and share sound) this client gets.
     pub watching: HashSet<String>,
     events: UnboundedSender<SfuEvent>,
     /// Candidates this session was created with (see `local_addr_for`).
@@ -118,7 +135,7 @@ pub(crate) struct Client {
     held: bool,
     share_ceiling_bps: u64,
     share_ceiling_secs: u32,
-    /// Rate of the incoming video while sharing, and how many windows in a row were over the ceiling.
+    /// Rate of the incoming video and share sound while sharing, and how many windows in a row were over the ceiling.
     share_rate: RateMeter,
     over_ceiling: u32,
     /// The shared socket is IPv6 (dual-stack), so IPv4 peers need v4-mapped destinations.
@@ -140,6 +157,8 @@ pub(crate) struct Client {
     /// The temporal layer of each frame of this client's own video, and each layer's bitrate.
     layer_reader: LayerReader,
     layer_rates: LayerRates,
+    /// When this client's share frames were captured, for the viewers' lip sync.
+    share_clock: ShareClock,
 }
 
 impl Client {
@@ -160,7 +179,9 @@ impl Client {
             due: Instant::now(),
             rtc,
             video: false,
+            sound: None,
             sharing: false,
+            sharing_sound: false,
             watching: HashSet::new(),
             events,
             advertised,
@@ -182,6 +203,7 @@ impl Client {
             keyframe_counters: Arc::default(),
             layer_reader: LayerReader::default(),
             layer_rates: LayerRates::default(),
+            share_clock: ShareClock::default(),
         }
     }
 
@@ -321,53 +343,27 @@ impl Client {
                     }
                     Propagated::Noop
                 }
-                // The offer check allows one audio and one video m-line, so at most two of these.
+                // The offer check allows two audio m-lines and one video, so at most three of these. A client without a
+                // microphone may offer its voice m-line inactive: then it has no voice track, and the others get none.
                 Event::MediaAdded(m)
                     if matches!(m.direction, Direction::RecvOnly | Direction::SendRecv) =>
                 {
+                    let role = match m.kind {
+                        MediaKind::Video => Role::Screen,
+                        MediaKind::Audio if self.sound == Some(m.mid) => Role::ShareSound,
+                        MediaKind::Audio => Role::Voice,
+                    };
                     let track = Arc::new(TrackIn {
                         origin: self.id,
                         user: self.user.clone(),
                         mid: m.mid,
-                        kind: m.kind,
+                        role,
                     });
                     let weak = Arc::downgrade(&track);
                     self.tracks_in.push(track);
                     Propagated::TrackOpen(self.id, weak)
                 }
-                Event::MediaData(data) => {
-                    let video = self
-                        .tracks_in
-                        .iter()
-                        .any(|t| t.mid == data.mid && t.kind == MediaKind::Video);
-                    if video {
-                        // Read before the drop below: a dependency descriptor's structure rides on a keyframe, and
-                        // a keyframe dropped here (it beat the share's start to the SFU) must still teach the
-                        // reader the layers, or every later frame reads as unlayered until the next keyframe.
-                        let frame = self.layer_reader.read(&data);
-                        let sharing = self.sharing;
-                        if !self.share_within_ceiling(data.data.len(), data.network_time) {
-                            let why = if sharing {
-                                MediaDrop::OverCeiling
-                            } else {
-                                MediaDrop::NotSharing
-                            };
-                            stats.media_dropped(MediaKind::Video, why);
-                            return Propagated::Noop;
-                        }
-                        let layered = frame.map(|frame| {
-                            self.layer_rates
-                                .add(frame.layer, data.data.len(), data.network_time);
-                            Layered {
-                                frame,
-                                cumulative: self.layer_rates.cumulative(),
-                                top: self.layer_rates.top(),
-                            }
-                        });
-                        return Propagated::MediaData(self.id, data, layered);
-                    }
-                    Propagated::MediaData(self.id, data, None)
-                }
+                Event::MediaData(data) => self.media_in(data, stats),
                 // The viewer's receiver reports for a forwarded video track: its loss picks the layers it gets.
                 Event::MediaEgressStats(s) => {
                     if let Some(loss) = s.loss
@@ -383,7 +379,51 @@ impl Client {
         }
     }
 
-    /// Meter `bytes` of incoming video. False while not sharing, and from the moment the share
+    /// A frame this client sent. What belongs to a share stops here while the server says there is none.
+    fn media_in(&mut self, mut data: MediaData, stats: &Counters) -> Propagated {
+        let role = self
+            .tracks_in
+            .iter()
+            .find(|t| t.mid == data.mid)
+            .map_or(Role::Voice, |t| t.role);
+        if !role.shared() {
+            return Propagated::MediaData(self.id, data, None);
+        }
+        // Read before the drop below: a dependency descriptor's structure rides on a keyframe, and a keyframe dropped
+        // here (it beat the share's start to the SFU) must still teach the reader the layers, or every later frame reads
+        // as unlayered until the next keyframe.
+        let frame = (role == Role::Screen)
+            .then(|| self.layer_reader.read(&data))
+            .flatten();
+        let sharing = self.sharing && (role == Role::Screen || self.sharing_sound);
+        // The sound counts toward the ceiling too, so a client cannot send past it there.
+        if !sharing || !self.share_within_ceiling(data.data.len(), data.network_time) {
+            let why = if sharing {
+                MediaDrop::OverCeiling
+            } else {
+                MediaDrop::NotSharing
+            };
+            stats.media_dropped(role.kind(), why);
+            return Propagated::Noop;
+        }
+        let layered = frame.map(|frame| {
+            self.layer_rates
+                .add(frame.layer, data.data.len(), data.network_time);
+            Layered {
+                frame,
+                cumulative: self.layer_rates.cumulative(),
+                top: self.layer_rates.top(),
+            }
+        });
+        // From here on the frame's time is when it was captured, not when it came.
+        let report = data.last_sender_info.map(|r| (r.ntp_time, r.rtp_time));
+        data.network_time = self
+            .share_clock
+            .captured(role, data.time, report, data.network_time);
+        Propagated::MediaData(self.id, data, layered)
+    }
+
+    /// Meter `bytes` of incoming video or share sound. False while not sharing, and from the moment the share
     /// stays over the ceiling, which ends it and tells the client with `SfuEvent::ShareCut`.
     fn share_within_ceiling(&mut self, bytes: usize, now: Instant) -> bool {
         if !self.sharing {
@@ -402,6 +442,7 @@ impl Client {
         }
         warn!("client {} share cut at {bps} bit/s", self.user);
         self.sharing = false;
+        self.sharing_sound = false;
         self.over_ceiling = 0;
         let _ = self.events.send(SfuEvent::ShareCut);
         false
@@ -489,9 +530,9 @@ impl Client {
                         // str0m drops non-token chars (RFC 8830) and truncates to 64; user ids
                         // must stay within that to round-trip. Track id: str0m picks a random one.
                         let mid = change.add_media(
-                            track_in.kind,
+                            track_in.role.kind(),
                             Direction::SendOnly,
-                            Some(track_in.user.clone()),
+                            Some(stream_id(&track_in, self.sound.is_some())),
                             None,
                             None,
                         );
@@ -557,12 +598,14 @@ impl Client {
     }
 
     pub fn handle_track_open(&mut self, track_in: Weak<TrackIn>) {
-        // Video only for a client whose offer had video: an older build has none.
-        if !self.video
-            && track_in
-                .upgrade()
-                .is_some_and(|t| t.kind == MediaKind::Video)
-        {
+        // Video only for a client whose offer had video, and share sound only for one whose offer had that: an older
+        // build has neither.
+        let wanted = match track_in.upgrade().map(|t| t.role) {
+            None | Some(Role::Voice) => true,
+            Some(Role::Screen) => self.video,
+            Some(Role::ShareSound) => self.sound.is_some(),
+        };
+        if !wanted {
             return;
         }
         // A client joining while a TrackOpen is still queued subscribes from `tracks_in` at join
@@ -653,19 +696,19 @@ mod tests {
         Client::new(rtc, "r".into(), "b".into(), tx, vec![], false, &cfg)
     }
 
-    fn track(mid: &str, kind: MediaKind) -> Arc<TrackIn> {
+    fn track(mid: &str, role: Role) -> Arc<TrackIn> {
         Arc::new(TrackIn {
             origin: ClientId(u64::MAX),
             user: "a".into(),
             mid: Mid::from(mid),
-            kind,
+            role,
         })
     }
 
     #[test]
     fn track_open_is_idempotent() {
         let mut c = client();
-        let track = track("0", MediaKind::Audio);
+        let track = track("0", Role::Voice);
         // The join-time subscription and the queued TrackOpen deliver the same track.
         c.handle_track_open(Arc::downgrade(&track));
         c.handle_track_open(Arc::downgrade(&track));
@@ -675,13 +718,36 @@ mod tests {
     #[test]
     fn video_only_for_a_client_with_video() {
         let mut c = client();
-        let (audio, video) = (track("0", MediaKind::Audio), track("1", MediaKind::Video));
+        let (audio, video) = (track("0", Role::Voice), track("1", Role::Screen));
         c.handle_track_open(Arc::downgrade(&audio));
         c.handle_track_open(Arc::downgrade(&video));
         assert_eq!(c.tracks_out.len(), 1, "an audio-only client got video");
         c.video = true;
         c.handle_track_open(Arc::downgrade(&video));
         assert_eq!(c.tracks_out.len(), 2);
+    }
+
+    #[test]
+    fn share_sound_only_for_a_client_with_share_sound() {
+        let mut c = client();
+        c.video = true;
+        let (screen, sound) = (track("1", Role::Screen), track("2", Role::ShareSound));
+        c.handle_track_open(Arc::downgrade(&screen));
+        c.handle_track_open(Arc::downgrade(&sound));
+        assert_eq!(c.tracks_out.len(), 1, "an older client got share sound");
+        c.sound = Some(Mid::from("2"));
+        c.handle_track_open(Arc::downgrade(&sound));
+        assert_eq!(c.tracks_out.len(), 2);
+    }
+
+    /// Browsers sync the tracks of one stream: a share's picture and sound, and not the voice.
+    #[test]
+    fn a_share_is_a_stream_of_its_own_for_a_client_with_share_sound() {
+        let ids = |sound| {
+            [Role::Voice, Role::Screen, Role::ShareSound].map(|r| stream_id(&track("0", r), sound))
+        };
+        assert_eq!(ids(true), ["a", "a-share", "a-share"]);
+        assert_eq!(ids(false)[..2], ["a", "a"]);
     }
 
     #[test]

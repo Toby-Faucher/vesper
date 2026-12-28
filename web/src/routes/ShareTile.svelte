@@ -1,19 +1,22 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import * as I from '../lib/ui/icons';
-  import { eyeOff, maximize, mousePointerClick, pictureInPicture2, zoomIn } from '../lib/share/icons';
+  import { eyeOff, maximize, mousePointerClick, pictureInPicture2, volume2, volumeX, zoomIn } from '../lib/share/icons';
   import { session } from '../lib/session.svelte';
-  import { pointAt, voice } from '../lib/voice.svelte';
+  import { muteShare, pointAt, setShareVolume, voice } from '../lib/voice.svelte';
+  import { shareVolumeKey } from '../lib/volume';
   import { pictureBox, pointIn } from '../lib/share/geometry';
   import { figures } from '../lib/share/line';
   import { canPopOut, closePopOut, popOut } from '../lib/share/pip';
   import { shares } from '../lib/share/state.svelte';
   import { struggling, type RecvSample } from '../lib/share/struggle';
   import { avatarSlot } from '../lib/ui/avatar';
+  import { SOUND_MESSAGES as S } from '../lib/share/sound-messages';
   import { UI_MESSAGES as M } from '../lib/ui/messages';
   import Avatar from '../lib/ui/c/Avatar.svelte';
   import Icon from '../lib/ui/c/Icon.svelte';
   import IconButton from '../lib/ui/c/IconButton.svelte';
+  import Range from '../lib/ui/c/Range.svelte';
   // One share in the panel. With `onpick` it is a thumbnail in Focus: no controls, and a click makes it the big one.
   let { userId, onpick }: { userId: string; onpick?: () => void } = $props();
 
@@ -116,6 +119,10 @@
     shares.popped = userId;
     void popOut(stream, () => (shares.popped = null));
   }
+  // The share's own sound: a volume and a mute, apart from the person's voice (their card has that one).
+  const hasSound = $derived(!!session.state.voice.find((p) => p.user_id === userId)?.share?.sound);
+  const quiet = $derived(shares.quiet.has(userId));
+  const volume = $derived(voice.volumes[shareVolumeKey(userId)] ?? 100);
   const hide = () => (shares.hidden = new Set(shares.hidden).add(userId));
   // Speaking marks (state, never animated): the tile's edge turns accent and the name gets its bar.
   const speaking = $derived(voice.speaking.has(userId));
@@ -153,6 +160,11 @@
       <p class="flex items-center gap-1.5 rounded-md bg-app text-xs text-fg absolute top-2 left-2 px-2 py-1" style:max-width="calc(100% - 200px)" role="status"><span class="text-warn"><Icon d={I.warn} /></span>{M.shareStruggling(u.display_name)}</p>
     {/if}
     <div class="flex items-center gap-1.5 rounded-md bg-app text-xs text-fg hov absolute top-2 right-2 gap-0.5 p-0.5" role="toolbar" aria-label={M.shareControls}>
+      {#if hasSound}
+        <IconButton icon={quiet ? volumeX : volume2} label={S.mute} tip pressed={quiet} onclick={() => muteShare(userId, !quiet)} />
+        <span class="flex w-20 items-center pr-1.5"><Range min={0} max={100} value={quiet ? 0 : volume} aria-label={S.volume(u.display_name)} aria-valuetext="{quiet ? 0 : volume} %"
+          oninput={(e) => setShareVolume(userId, +e.currentTarget.value)} /></span>
+      {/if}
       <IconButton icon={mousePointerClick} label={M.sharePoint} tip pressed={pointing} onclick={() => (pointing = !pointing)} />
       <IconButton icon={zoomIn} label={M.shareZoom} tip pressed={!!zoom} onclick={() => (zoom = zoom ? null : { x: 0.5, y: 0.5 })} />
       <IconButton icon={maximize} label={M.shareFull} tip pressed={full} onclick={toggleFull} />

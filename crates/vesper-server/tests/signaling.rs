@@ -2357,7 +2357,11 @@ async fn ring_times_out() {
 }
 
 fn share_start(c: &Conn, fps: u8, bitrate_kbps: u32) {
-    c.send(&ClientMsg::ShareStart { fps, bitrate_kbps });
+    c.send(&ClientMsg::ShareStart {
+        fps,
+        bitrate_kbps,
+        sound: false,
+    });
 }
 
 fn is_share(m: &ServerMsg) -> bool {
@@ -2380,7 +2384,8 @@ async fn share_reaches_the_room() {
             user_id: a_id,
             share: Some(ShareInfo {
                 fps: 60,
-                bitrate_kbps: 8000
+                bitrate_kbps: 8000,
+                sound: false,
             })
         }
     );
@@ -2537,7 +2542,8 @@ async fn hello_lists_the_share() {
         p.share,
         Some(ShareInfo {
             fps: 60,
-            bitrate_kbps: 8000
+            bitrate_kbps: 8000,
+            sound: false,
         })
     );
 }
@@ -3057,7 +3063,7 @@ async fn restart_ice_needs_a_call() {
 
 // The protocol contract (ADR 0017): a desktop app from before 3.0 opens `/ws` with no protocol and must keep working.
 
-const V3_PATH: &str = "/ws?protocol=3&features=custom_emoji,polls,soundboard";
+const V3_PATH: &str = "/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound";
 
 fn hello_wire(c: &Conn) -> (u16, Vec<vesper_protocol::Feature>) {
     let ServerMsg::Hello {
@@ -3414,4 +3420,116 @@ async fn a_force_muted_user_cannot_play_clips() {
         )
     })
     .await;
+}
+
+/// A share with sound between two clients that have it, beside an older app in the same call. The share is told as one with
+/// sound; the watcher gets the sound, the older app the picture; a rejoin starts without a share.
+#[tokio::test]
+async fn a_share_with_sound_reaches_its_watchers_and_an_older_app_gets_the_picture() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let mut conns = vec![];
+    for (name, path, client) in [
+        ("alice", V3_PATH, FakeClient::with_share_sound()),
+        ("bob", V3_PATH, FakeClient::with_share_sound()),
+        ("carol", "/ws", FakeClient::with_video()),
+    ] {
+        let s = server.account(name, Role::Member).await;
+        let client = Arc::new(client.expect("fake client"));
+        let c = Conn::open_at(&server, &s, path, false, client).await;
+        conns.push(c.join_as(room).await);
+    }
+    let (mut c, _, _) = conns.pop().unwrap();
+    let (mut b, _, _) = conns.pop().unwrap();
+    let (a, a_id, _) = conns.pop().unwrap();
+    wait_until("media up", || {
+        [&a, &b, &c].iter().all(|c| c.client.is_connected()) && b.client.remote_tracks() == 5
+    })
+    .await;
+    let start = ClientMsg::ShareStart {
+        fps: 30,
+        bitrate_kbps: 2000,
+        sound: true,
+    };
+    a.send(&start);
+    let with_sound =
+        |m: &ServerMsg| matches!(m, ServerMsg::PeerShare { share: Some(s), .. } if s.sound);
+    for v in [&mut b, &mut c] {
+        v.until("a share with sound", with_sound).await;
+        v.send(&ClientMsg::Watch {
+            user_id: a_id.clone(),
+            on: true,
+        });
+    }
+    a.client.send_video(300, 1000);
+    a.client.send_share_sound(400, 320);
+    wait_until("bob gets both", || {
+        !b.client.received_video().is_empty() && b.client.received_share_sound().len() >= 20
+    })
+    .await;
+    wait_until("carol gets the picture", || {
+        !c.client.received_video().is_empty()
+    })
+    .await;
+    assert!(c.client.received_share_sound().is_empty());
+    assert!(c.client.received().is_empty(), "sound on a voice track");
+
+    // Sound off, picture on: the same share, told again.
+    a.send(&ClientMsg::ShareStart {
+        fps: 30,
+        bitrate_kbps: 2000,
+        sound: false,
+    });
+    let without =
+        |m: &ServerMsg| matches!(m, ServerMsg::PeerShare { share: Some(s), .. } if !s.sound);
+    b.until("the share without sound", without).await;
+    // A voice packet sent now arrives after whatever sound was still on its way.
+    let after_voice = async |n: usize| {
+        a.client.send_audio(n);
+        wait_until("bob hears alice's voice", || {
+            heard(&b.client, &a.client, 0) >= a.client.sent().len() && a.client.sent().len() >= n
+        })
+        .await;
+        b.client.received_share_sound().len()
+    };
+    let got = after_voice(1).await;
+    let sent = a.client.share_sound_sent();
+    wait_until("alice sends on", || {
+        a.client.share_sound_sent() >= sent + 10
+    })
+    .await;
+    assert_eq!(after_voice(2).await, got);
+}
+
+/// A client whose offer has no m-line for sound cannot say it shares some: the viewers would get a volume for silence.
+#[tokio::test]
+async fn a_share_has_no_sound_without_the_m_line() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let (a, _, _) = Conn::joined(&server, &alice, room).await;
+    let (mut b, _, _) = Conn::joined(&server, &bob, room).await;
+    a.send(&ClientMsg::ShareStart {
+        fps: 30,
+        bitrate_kbps: 2000,
+        sound: true,
+    });
+    let m = b.until("PeerShare", is_share).await;
+    assert_matches!(m, ServerMsg::PeerShare { share: Some(s), .. } if !s.sound);
+}
+
+/// Without the feature the offer with a second audio m-line is refused, as it was before share sound.
+#[tokio::test]
+async fn an_offer_with_share_sound_needs_the_feature() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    for path in ["/ws", "/ws?protocol=3&features=polls"] {
+        let client = Arc::new(FakeClient::with_share_sound().expect("fake client"));
+        let mut a = Conn::open_at(&server, &alice, path, false, client).await;
+        a.join(room);
+        a.expect_error(ErrorCode::BadMessage).await;
+    }
+    assert!(server.state.voice.peers(|_| true).is_empty());
 }

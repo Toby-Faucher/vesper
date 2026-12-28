@@ -16,7 +16,7 @@ async function load(storage: unknown) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-const DEFAULT = { fps: 15, kbps: null, prefer: 'sharp', size: '1440' };
+const DEFAULT = { fps: 15, kbps: null, prefer: 'sharp', size: '1440', sound: true };
 
 describe('share settings', () => {
   it('defaults when empty', async () => {
@@ -39,23 +39,25 @@ describe('share settings', () => {
     expect(await old({ fps: 60, kbps: 10_000, prefer: 'sharp' })).toEqual(DEFAULT);
     expect(await old({ fps: 30, kbps: 4_000, prefer: 'sharp' })).toEqual(DEFAULT);
     // Smooth keeps its frame rate; the size and bitrate are the preset's.
-    expect(await old({ fps: 30, kbps: 9_000, prefer: 'smooth' })).toEqual({ fps: 30, kbps: null, prefer: 'smooth', size: '1080' });
-    expect(await old({ fps: 60, kbps: 9_000, prefer: 'smooth' })).toEqual({ fps: 60, kbps: null, prefer: 'smooth', size: '1080' });
+    expect(await old({ fps: 30, kbps: 9_000, prefer: 'smooth' })).toEqual({ fps: 30, kbps: null, prefer: 'smooth', size: '1080', sound: true });
+    expect(await old({ fps: 60, kbps: 9_000, prefer: 'smooth' })).toEqual({ fps: 60, kbps: null, prefer: 'smooth', size: '1080', sound: true });
   });
   it('fills a bad field of a new setting from its preset', async () => {
     const p = await load(fakeStorage({ 'vesper.share': JSON.stringify({ v: 2, fps: 45, kbps: 99, prefer: 'smooth', size: '4k' }) }));
-    expect(p.loadShareSettings()).toEqual({ fps: 30, kbps: null, prefer: 'smooth', size: '1080' });
+    expect(p.loadShareSettings()).toEqual({ fps: 30, kbps: null, prefer: 'smooth', size: '1080', sound: true });
   });
   it('keeps a saved 60 fps for Smooth, which now starts at 30', async () => {
     const p = await load(fakeStorage({ 'vesper.share': JSON.stringify({ v: 2, fps: 60, kbps: null, prefer: 'smooth', size: '1080' }) }));
-    expect(p.loadShareSettings()).toEqual({ fps: 60, kbps: null, prefer: 'smooth', size: '1080' });
+    expect(p.loadShareSettings()).toEqual({ fps: 60, kbps: null, prefer: 'smooth', size: '1080', sound: true });
   });
   it('round-trips', async () => {
     const p = await load(fakeStorage());
-    p.saveShareSettings({ fps: 30, kbps: 4000, prefer: 'smooth', size: 'full' });
-    expect(p.loadShareSettings()).toEqual({ fps: 30, kbps: 4000, prefer: 'smooth', size: 'full' });
-    p.saveShareSettings({ fps: 5, kbps: null, prefer: 'sharp', size: '1080' });
-    expect(p.loadShareSettings()).toEqual({ fps: 5, kbps: null, prefer: 'sharp', size: '1080' });
+    p.saveShareSettings({ fps: 30, kbps: 4000, prefer: 'smooth', size: 'full', sound: true });
+    expect(p.loadShareSettings()).toEqual({ fps: 30, kbps: 4000, prefer: 'smooth', size: 'full', sound: true });
+    p.saveShareSettings({ fps: 5, kbps: null, prefer: 'sharp', size: '1080', sound: true });
+    expect(p.loadShareSettings()).toEqual({ fps: 5, kbps: null, prefer: 'sharp', size: '1080', sound: true });
+    p.saveShareSettings({ fps: 5, kbps: null, prefer: 'sharp', size: '1080', sound: false });
+    expect(p.loadShareSettings()).toMatchObject({ sound: false });
     p.saveLayout('dock');
     expect(p.loadLayout()).toBe('dock');
   });

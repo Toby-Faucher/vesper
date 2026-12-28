@@ -69,14 +69,31 @@ describe('syncWatches', () => {
     vi.useRealTimers();
   });
 
+  it('a share with sound goes on behind another tab until it is muted or hidden, and does not start there', () => {
+    const send = vi.fn();
+    Object.assign(shares, { shown: new Set(['a']), hidden: new Set(), quiet: new Set(), popped: null, panelOpen: true, tabVisible: false });
+    syncWatches(['a'], ['a'], send);
+    expect(send).not.toHaveBeenCalled(); // never on screen yet
+    shares.tabVisible = true;
+    syncWatches(['a'], ['a'], send);
+    expect(send).toHaveBeenLastCalledWith('a', true);
+    shares.tabVisible = false;
+    syncWatches(['a'], ['a'], send);
+    vi.advanceTimersByTime(WATCH_GRACE_MS * 2);
+    expect(send).toHaveBeenCalledOnce();
+    shares.quiet = new Set(['a']);
+    syncWatches(['a'], ['a'], send);
+    vi.advanceTimersByTime(WATCH_GRACE_MS);
+    expect(send).toHaveBeenLastCalledWith('a', false);
+  });
   it('a shown tile in a visible tab watches at once, and stops 10 s after it is gone', () => {
     const send = vi.fn();
     shares.shown = new Set(['a']);
-    syncWatches(['a'], send);
-    syncWatches(['a'], send);
+    syncWatches(['a'], [], send);
+    syncWatches(['a'], [], send);
     expect(send.mock.calls).toEqual([['a', true]]);
     shares.shown = new Set();
-    syncWatches(['a'], send);
+    syncWatches(['a'], [], send);
     vi.advanceTimersByTime(WATCH_GRACE_MS - 1);
     expect(send).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1);
@@ -85,31 +102,31 @@ describe('syncWatches', () => {
   it('a popped out share keeps watching with no tile', () => {
     const send = vi.fn();
     shares.popped = 'a';
-    syncWatches(['a'], send);
+    syncWatches(['a'], [], send);
     shares.tabVisible = false;
-    syncWatches(['a'], send);
+    syncWatches(['a'], [], send);
     vi.advanceTimersByTime(WATCH_GRACE_MS);
     expect(send.mock.calls).toEqual([['a', true]]);
   });
   it('a share that ended stops being watched after the grace', () => {
     const send = vi.fn();
     shares.shown = new Set(['a']);
-    syncWatches(['a'], send);
-    syncWatches([], send);
+    syncWatches(['a'], [], send);
+    syncWatches([], [], send);
     vi.advanceTimersByTime(WATCH_GRACE_MS);
     expect(send.mock.calls).toEqual([['a', true], ['a', false]]);
   });
   it('after a reset (a new join) it watches again, and a pending stop is dropped', () => {
     const send = vi.fn();
     shares.shown = new Set(['a']);
-    syncWatches(['a'], send);
+    syncWatches(['a'], [], send);
     shares.shown = new Set();
-    syncWatches(['a'], send);
+    syncWatches(['a'], [], send);
     resetWatches();
     vi.advanceTimersByTime(WATCH_GRACE_MS);
     expect(send.mock.calls).toEqual([['a', true]]);
     shares.shown = new Set(['a']);
-    syncWatches(['a'], send);
+    syncWatches(['a'], [], send);
     expect(send.mock.calls).toEqual([['a', true], ['a', true]]);
   });
 });
@@ -123,4 +140,5 @@ describe('tabCounts', () => {
     expect(tabCounts('hidden', true)).toBe(false);
     expect(tabCounts('hidden', false)).toBe(true);
   });
+
 });

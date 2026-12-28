@@ -1,6 +1,6 @@
 //! Sharing my screen from the call bar, as the web's `CallBar.svelte`, `ShareCard.svelte` and `ShareDialog.svelte`:
 //! the Share screen button (group rooms only), its dialog (Sharp or Smooth, then the frame rate, size and bitrate they
-//! set, each of which can be changed), and while sharing the card with the figures sent, the settings and Stop.
+//! set, each of which can be changed, and Share sound), and while sharing the card with the figures sent, the settings and Stop.
 //!
 //! On Windows and X11 the dialog also lists the screens and windows to share (the browser's own picker does that on
 //! the web, the system's on Wayland). The last choice is kept until the app quits.
@@ -23,6 +23,7 @@ use crate::model::{Model, Phase};
 use crate::settings::{MAX_KBPS, MIN_KBPS};
 use crate::voice::capture::{self, Choice, Source};
 use crate::voice::share::{FPS, PRESET_KBPS, Size, preset};
+use crate::voice::sound;
 
 /// The open share dialog: the choices so far. `edit`: the running share's settings, else a new share.
 pub struct Dialog {
@@ -36,6 +37,8 @@ pub struct Dialog {
     /// The screens and windows to choose from (none under Wayland, where the system asks), and the one chosen.
     pub(super) sources: Vec<Choice>,
     pub(super) pick: Option<Source>,
+    /// Share the sound too; or why it cannot be shared, said in the place of the switch.
+    pub(super) sound: Result<bool, &'static str>,
     _sub: Subscription,
 }
 
@@ -69,7 +72,11 @@ pub fn share_line(sent: Option<(u32, u32, f32, f32)>, watchers: u32) -> String {
 impl Vesper {
     /// Opens the dialog: for a new share with the last choice, or for the running one with its settings.
     pub(super) fn open_share(&mut self, cx: &mut Context<Self>) {
+        self.model.sound_support = sound::support();
+        let here = self.model.sound_here();
         let s = &self.model.settings;
+        let on = self.model.call.mine.map_or(s.share_sound, |m| m.sound);
+        let sound = here.map(|()| on);
         let own = s.share_kbps.is_some();
         let (edit, fps, kbps, sharp, size) = match self.model.call.mine {
             Some(m) => (true, m.fps, m.kbps, m.sharp, m.size),
@@ -104,6 +111,7 @@ impl Vesper {
             own,
             sources,
             pick,
+            sound,
             _sub: sub,
         });
         cx.notify();
@@ -120,13 +128,14 @@ impl Vesper {
         let Some(d) = self.send.take() else { return };
         self.page.select = None;
         let kbps = (d.kbps.read(cx).value().start().round() as u32).clamp(MIN_KBPS, MAX_KBPS);
-        let (fps, sharp, size, pick) = (d.fps, d.sharp, d.size, d.pick);
+        let (fps, sharp, size, pick, sound) = (d.fps, d.sharp, d.size, d.pick, d.sound);
         let saved = d.own.then_some(kbps);
         self.share_source = pick.or(self.share_source);
         self.change_settings(
             |s| {
                 (s.share_fps, s.share_kbps) = (u32::from(fps), saved);
                 (s.share_sharp, s.share_size) = (sharp, size);
+                s.share_sound = sound.unwrap_or(s.share_sound);
             },
             cx,
         );
@@ -196,7 +205,7 @@ impl Vesper {
     pub(super) fn share_dialog(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let d = self.send.as_ref()?;
         let (edit, fps, sharp, size, slider) = (d.edit, d.fps, d.sharp, d.size, d.kbps.clone());
-        let (sources, pick) = (d.sources.clone(), d.pick);
+        let (sources, pick, sound) = (d.sources.clone(), d.pick, d.sound);
         let kbps = slider.read(cx).value().start();
         let mbps: SharedString = format!("{} Mbps", (kbps / 100.).round() / 10.).into();
         let prefer = self.select(
@@ -304,6 +313,28 @@ impl Vesper {
                         .child(c::range(&slider, cx)),
                 ),
             )
+            .child(match sound {
+                Ok(on) => {
+                    let view = cx.entity().downgrade();
+                    div().debug_selector(|| "share-sound".into()).child(
+                        c::Switch::new("share-sound", "Share sound", on)
+                            .help(sound::HELP)
+                            .on_change(move |on, _, cx| {
+                                let _ = view.update(cx, |this, cx| {
+                                    if let Some(d) = this.send.as_mut() {
+                                        d.sound = Ok(on);
+                                    }
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                }
+                Err(why) => div()
+                    .debug_selector(|| "share-no-sound".into())
+                    .text_step(TEXT_XS)
+                    .text_color(t.fg_2)
+                    .child(why),
+            })
             .when(!edit && sources.is_empty(), |d| {
                 d.child(
                     div()

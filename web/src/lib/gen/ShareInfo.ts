@@ -3,4 +3,8 @@
 /**
  * A running screen share: the frame rate and video bitrate its sender chose.
  */
-export type ShareInfo = { fps: number, bitrate_kbps: number, };
+export type ShareInfo = { fps: number, bitrate_kbps: number, 
+/**
+ * The share has sound, which goes to its watchers with the picture. False from an older server.
+ */
+sound: boolean, };

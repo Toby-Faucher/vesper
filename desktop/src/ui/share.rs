@@ -14,10 +14,12 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Bounds, Context, Div, ElementId, ImageSource, InteractiveElement, MouseButton, ParentElement,
-    Pixels, Point, RenderImage, Size, StatefulInteractiveElement, Styled, Task, Window, canvas,
-    div, img, point, px, relative,
+    AppContext, Bounds, Context, Div, ElementId, Entity, ImageSource, InteractiveElement,
+    MouseButton, ParentElement, Pixels, Point, RenderImage, Size, StatefulInteractiveElement,
+    Styled, Subscription, Task, Window, canvas, div, img, point, px, relative,
 };
+
+use gpui_component::slider::{SliderEvent, SliderState};
 
 use super::Vesper;
 use super::c::{self, Avatar, Ellipsis};
@@ -25,7 +27,7 @@ use super::icons::icon;
 use super::motion;
 use super::popout::PopOut;
 use super::theme::{TEXT_XS, TextStepExt, Tokens, tokens};
-use crate::model::Phase;
+use crate::model::{Phase, SHARE_VOLUME_MAX};
 use crate::net::{Cmd, Event};
 use crate::settings::ShareLayout;
 use crate::voice::{Frame, VoiceCmd};
@@ -146,6 +148,8 @@ pub struct ShareView {
     stage: Rc<Cell<Size<Pixels>>>,
     row: Rc<Cell<Bounds<Pixels>>>,
     tiles: super::person::Anchors,
+    /// The volume of each share's sound, by user id.
+    sliders: HashMap<String, (Entity<SliderState>, Subscription)>,
     /// The size each share's pictures were asked for, in the call it was asked in.
     sent: (u64, HashMap<String, (u32, u32)>),
     /// Redraws when the next point marker goes.
@@ -171,6 +175,7 @@ impl Default for ShareView {
             stage: Rc::default(),
             row: Rc::default(),
             tiles: Rc::default(),
+            sliders: HashMap::new(),
             sent: (0, HashMap::new()),
             marker_timer: None,
             over: HashMap::new(),
@@ -270,6 +275,12 @@ impl Vesper {
             p.update(cx, |_, cx| cx.notify()); // a new picture of its share, maybe
         }
         let sharers: Vec<String> = self.model.sharers().into_iter().map(|(id, _)| id).collect();
+        for id in &sharers {
+            if self.model.share_has_sound(id) && !self.share.sliders.contains_key(id) {
+                let slider = self.share_slider(id, cx);
+                self.share.sliders.insert(id.clone(), slider);
+            }
+        }
         let c = &self.model.call;
         let shown: HashSet<String> = sharers.iter().filter(|id| c.shown(id)).cloned().collect();
         let gone: Vec<String> = (self.share.screens.keys())
@@ -308,6 +319,30 @@ impl Vesper {
         }
 
         self.sync_watch_timer(cx);
+    }
+
+    /// The slider of `id`'s share sound, from the volume saved for it.
+    fn share_slider(
+        &self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> (Entity<SliderState>, Subscription) {
+        let start = self.model.share_volume(id);
+        let state = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(SHARE_VOLUME_MAX)
+                .step(5.)
+                .default_value(start)
+        });
+        let user = id.to_string();
+        let sub = cx.subscribe(&state, move |this, _, e: &SliderEvent, cx| {
+            let SliderEvent::Change(v) = e;
+            let v = v.start();
+            this.act(|m| m.set_share_volume(&user, v, Instant::now()), cx);
+            this.save_settings_soon(cx);
+        });
+        (state, sub)
     }
 
     /// Keeps a timer for the next `watch off`. Also called with no draw, for a window that is not drawn.
@@ -1071,6 +1106,33 @@ impl Vesper {
                 id.to_string(),
             );
             let popped = c.popped.as_deref() == Some(id);
+            // The share's own sound: a mute and a volume, apart from the person's voice (their card has that one).
+            let quiet = c.quiet.contains(id);
+            let slider = (s.sliders.get(id)).filter(|_| self.model.share_has_sound(id));
+            let sound = slider.map(|(state, _)| {
+                let user = id.to_string();
+                let sel = format!("share-volume-{id}");
+                div()
+                    .flex()
+                    .items_center()
+                    .child(button(
+                        "mute",
+                        "Mute the sound of this screen",
+                        if quiet { "volumeX" } else { "volume2" },
+                        quiet,
+                        Box::new(move |this, _, cx| {
+                            this.act(|m| m.mute_share(&user, !quiet, Instant::now()), cx);
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .debug_selector(move || sel)
+                            .w(px(80.))
+                            .pr(px(8.))
+                            .when(quiet, |d| d.opacity(0.5))
+                            .child(c::range(state, cx)),
+                    )
+            });
             chip()
                 .id(ElementId::Name(format!("share-controls-{id}").into()))
                 .debug_selector({
@@ -1085,6 +1147,7 @@ impl Vesper {
                 .opacity(hov)
                 .occlude()
                 .when_some(on_hover[1].take(), |d, f| d.on_hover(f))
+                .children(sound)
                 .child(button(
                     "point",
                     "Point",

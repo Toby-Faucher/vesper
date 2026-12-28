@@ -1,5 +1,5 @@
 //! The microphone and speakers through cpal: the ones chosen in the settings by name, else the system defaults.
-//! Capture becomes 48 kHz mono; playback goes from 48 kHz mono to the device's own rate and channels.
+//! Capture becomes 48 kHz mono; playback goes from 48 kHz, mono or stereo (a share's sound), to the device's own rate and channels.
 //!
 //! A stream error that means the device is gone, or a microphone that stops giving samples, makes `alive` false; the
 //! engine then says so and opens the device again.
@@ -149,7 +149,7 @@ impl AudioDevices for Cpal {
             _stream: stream,
             queue,
             failed,
-            resampler: Resampler::new(RATE, cfg.sample_rate),
+            resamplers: [(); 2].map(|()| Resampler::new(RATE, cfg.sample_rate)),
             channels: usize::from(cfg.channels),
             // 200 ms of device samples: more means the engine runs ahead of the device, so the oldest go.
             cap: cfg.sample_rate as usize * usize::from(cfg.channels) / 5,
@@ -237,19 +237,47 @@ struct Output {
     _stream: Stream,
     queue: Queue,
     failed: Arc<AtomicBool>,
-    resampler: Resampler,
+    /// Left and right.
+    resamplers: [Resampler; 2],
     channels: usize,
     cap: usize,
 }
 
+impl Output {
+    fn play(&mut self, left: &[f32], right: &[f32]) {
+        let mut sides = [vec![], vec![]];
+        for ((r, from), to) in (self.resamplers.iter_mut().zip([left, right])).zip(&mut sides) {
+            r.run(from, |s| to.push(s));
+        }
+        let [left, right] = sides;
+        let mut q = self.queue.lock().expect("audio queue");
+        for (l, r) in left.into_iter().zip(right) {
+            spread(l, r, self.channels, &mut q);
+        }
+        let extra = q.len().saturating_sub(self.cap);
+        // Whole frames only: a part of one would swap the sides.
+        let extra = extra.next_multiple_of(self.channels.max(1)).min(q.len());
+        q.drain(..extra);
+    }
+}
+
+/// One frame for a device with `channels`: left and right in turn, or their mean on a mono one.
+fn spread(left: f32, right: f32, channels: usize, out: &mut VecDeque<f32>) {
+    if channels == 1 {
+        out.push_back((left + right) / 2.);
+    } else {
+        out.extend((0..channels).map(|i| if i % 2 == 0 { left } else { right }));
+    }
+}
+
 impl AudioOutput for Output {
     fn write(&mut self, samples: &[f32]) {
-        let mut q = self.queue.lock().expect("audio queue");
-        let ch = self.channels;
-        self.resampler
-            .run(samples, |s| q.extend(std::iter::repeat_n(s, ch)));
-        let extra = q.len().saturating_sub(self.cap);
-        q.drain(..extra);
+        self.play(samples, samples);
+    }
+
+    fn write_stereo(&mut self, samples: &[f32]) {
+        let side = |i: usize| -> Vec<f32> { samples.iter().skip(i).step_by(2).copied().collect() };
+        self.play(&side(0), &side(1));
     }
 
     fn alive(&self) -> bool {
@@ -294,6 +322,18 @@ impl Resampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_side_plays_on_its_own_channels() {
+        let frame = |channels| {
+            let mut q = VecDeque::new();
+            spread(0.25, 0.75, channels, &mut q);
+            Vec::from(q)
+        };
+        assert_eq!(frame(1), [0.5]);
+        assert_eq!(frame(2), [0.25, 0.75]);
+        assert_eq!(frame(4), [0.25, 0.75, 0.25, 0.75]);
+    }
 
     fn resample(from: u32, to: u32, input: &[f32], chunk: usize) -> Vec<f32> {
         let mut r = Resampler::new(from, to);

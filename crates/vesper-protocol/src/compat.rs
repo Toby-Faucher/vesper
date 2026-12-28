@@ -351,6 +351,61 @@ mod tests {
         assert!(w3.accept(&ask));
     }
 
+    /// `sound` is a field older clients ignore, and one they do not send. An offer with a second audio m-line needs the
+    /// feature: without it the server refuses the join as it always did.
+    #[test]
+    fn share_sound_needs_its_feature_only_in_the_offer() {
+        #[derive(serde::Deserialize)]
+        struct OldShareInfo {
+            fps: u8,
+            bitrate_kbps: u32,
+        }
+        let info = crate::ShareInfo {
+            fps: 30,
+            bitrate_kbps: 4_000,
+            sound: true,
+        };
+        let old: OldShareInfo =
+            serde_json::from_str(&serde_json::to_string(&info).unwrap()).unwrap();
+        assert_eq!((old.fps, old.bitrate_kbps), (30, 4_000));
+        let ClientMsg::ShareStart { sound, .. } =
+            serde_json::from_str(r#"{"type":"share_start","fps":30,"bitrate_kbps":4000}"#).unwrap()
+        else {
+            panic!("not share_start");
+        };
+        assert!(!sound);
+
+        let sdp = |lines: &[&str]| lines.join("\r\n");
+        let plain = sdp(&["v=0", "m=audio 9 X 111", "a=mid:0", "m=video 9 X 96"]);
+        let with = sdp(&[&plain, "m=audio 9 X 111", "a=mid:2"]);
+        let msgs = |offer: &str| {
+            [
+                ClientMsg::Join {
+                    room_id: 1,
+                    offer: offer.into(),
+                },
+                ClientMsg::Check {
+                    offer: offer.into(),
+                },
+            ]
+        };
+        let old = [
+            Wire::negotiate(None, None).unwrap(),
+            Wire::negotiate(Some("3"), Some("custom_emoji,polls,soundboard")).unwrap(),
+        ];
+        for w in old {
+            assert!(msgs(&plain).iter().all(|m| w.accept(m)), "{w:?}");
+            assert!(!msgs(&with).iter().any(|m| w.accept(m)), "{w:?}");
+        }
+        let new = Wire::negotiate(Some("3"), Some("share_sound")).unwrap();
+        assert!(
+            msgs(&with)
+                .iter()
+                .chain(&msgs(&plain))
+                .all(|m| new.accept(m))
+        );
+    }
+
     #[test]
     fn a_client_that_does_not_say_speaks_protocol_2_without_features() {
         let w = Wire::negotiate(None, Some("polls")).unwrap();
@@ -736,7 +791,7 @@ mod tests {
     #[test]
     fn features_round_trip_through_the_query() {
         let all = Features::all();
-        assert_eq!(all.query(), "custom_emoji,polls,soundboard");
+        assert_eq!(all.query(), "custom_emoji,polls,soundboard,share_sound");
         assert_eq!(Features::parse(&all.query()), all);
         assert_eq!(Features::parse(""), Features::NONE);
         let w = Wire::from_hello(3, &[Feature::Soundboard]);

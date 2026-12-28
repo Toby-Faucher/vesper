@@ -17,7 +17,7 @@ use crate::state::{AppState, Chat, RoomLog, merge_latest, merge_older};
 use crate::uploads::Tray;
 use crate::voice::capture::Source;
 use crate::voice::share::Size;
-use crate::voice::{Frame, Setup, ShareSetup, VoiceCmd, VoiceEvent};
+use crate::voice::{Frame, Setup, ShareSetup, VoiceCmd, VoiceEvent, share_key, sound};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -77,6 +77,11 @@ pub fn share_lowered(kbps: u32) -> String {
     )
 }
 
+/// The most a share's sound plays at, in percent: as it was sent, like the web's slider.
+pub const SHARE_VOLUME_MAX: f32 = 100.;
+/// In the share dialog, on a server from before share sound.
+pub const NO_SHARE_SOUND: &str = "This server is too old to carry a share's sound.";
+
 /// My own screen share, like the web's `shares.mine`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mine {
@@ -92,6 +97,8 @@ pub struct Mine {
     pub figures: Option<(u32, u32, f32, f32)>,
     /// The screen or window chosen in the share dialog.
     pub source: Option<Source>,
+    /// The share's sound goes with it.
+    pub sound: bool,
 }
 
 impl Mine {
@@ -103,6 +110,7 @@ impl Mine {
             size: self.size,
             active: self.watchers > 0,
             source: self.source,
+            sound: self.sound,
         }
     }
 
@@ -110,6 +118,7 @@ impl Mine {
         Cmd::Signal(ClientMsg::ShareStart {
             fps: self.fps,
             bitrate_kbps: self.kbps,
+            sound: self.sound,
         })
     }
 }
@@ -237,6 +246,12 @@ pub struct Call {
     pub popped: Option<String>,
     /// Why the watched share went away.
     pub share_notice: String,
+    /// This call can send a share's sound and get others' (the server had `share_sound` when it started).
+    pub can_sound: bool,
+    /// Sharers whose share's sound I muted, for this call.
+    pub quiet: HashSet<String>,
+    /// The volume the engine plays each share's sound at, where it is not the one in the settings.
+    share_volumes: HashMap<String, f32>,
     /// My own share, from Start sharing until it ends.
     pub mine: Option<Mine>,
     /// My share before the last `share_start` (`Some(None)`: it started one), to put back if the server refuses it.
@@ -289,6 +304,9 @@ impl Default for Call {
             seen: HashMap::new(),
             popped: None,
             share_notice: String::new(),
+            can_sound: false,
+            quiet: HashSet::new(),
+            share_volumes: HashMap::new(),
             mine: None,
             before: None,
             cut_at: None,
@@ -432,6 +450,8 @@ pub struct Model {
     /// The features the server picked for this socket (`hello.features`, ADR 0017). Show a feature only while it is
     /// here: a server that does not serve it (an older one) leaves it out.
     pub features: Features,
+    /// Whether this system can share sound (`sound::support`), asked when the share dialog opens.
+    pub sound_support: Result<(), &'static str>,
     /// The group's own emoji (feature `custom_emoji`), by name: `GET /api/emoji` after a hello that has the feature,
     /// then each `emoji_changed`. Empty without the feature.
     pub emoji: Vec<CustomEmoji>,
@@ -589,6 +609,7 @@ impl Default for Model {
             saved: None,
             retry_at: None,
             features: Features::NONE,
+            sound_support: Ok(()),
             emoji: vec![],
             emoji_adders: EmojiAdders::Members,
             emoji_max: vesper_protocol::EMOJI_MAX as u32,
@@ -1066,6 +1087,70 @@ impl Model {
         vec![Cmd::Signal(ClientMsg::Point { user_id, x, y })]
     }
 
+    /// `user`'s share has sound.
+    pub fn share_has_sound(&self, user: &str) -> bool {
+        self.call.can_sound
+            && self
+                .state
+                .voice
+                .iter()
+                .any(|p| p.user_id == user && p.share.is_some_and(|s| s.sound))
+    }
+
+    /// The volume of `user`'s share sound in percent, apart from the one of their voice.
+    pub fn share_volume(&self, user: &str) -> f32 {
+        self.volume(&share_key(user))
+    }
+
+    /// Sets it, and unmutes: whoever moves the slider wants to hear it.
+    pub fn set_share_volume(&mut self, user: &str, percent: f32, now: Instant) -> Vec<Cmd> {
+        self.settings
+            .volumes
+            .insert(share_key(user), percent.clamp(0.0, SHARE_VOLUME_MAX));
+        self.mute_share(user, false, now)
+    }
+
+    /// Mutes or unmutes `user`'s share sound, for this call.
+    pub fn mute_share(&mut self, user: &str, on: bool, now: Instant) -> Vec<Cmd> {
+        if on {
+            self.call.quiet.insert(user.into());
+        } else {
+            self.call.quiet.remove(user);
+        }
+        self.sync_watches(now)
+    }
+
+    /// `user`'s share is heard: it has sound, is not hidden or muted, and its volume is up.
+    fn hears_share(&self, user: &str) -> bool {
+        self.share_has_sound(user)
+            && self.call.wanted(user)
+            && !self.call.quiet.contains(user)
+            && self.share_volume(user) > 0.
+    }
+
+    /// Tells the engine each share's volume when it changed: 0 while muted, and as soon as the share is hidden (its
+    /// `watch off` waits for the grace).
+    fn sync_share_volumes(&mut self) -> Vec<Cmd> {
+        if self.call.phase != Phase::Joined {
+            return vec![];
+        }
+        let mut cmds = vec![];
+        for (id, _) in self.sharers() {
+            if !self.share_has_sound(&id) {
+                continue;
+            }
+            let set = self.share_volume(&id);
+            let percent = if self.hears_share(&id) { set } else { 0. };
+            let last = self.call.share_volumes.insert(id.clone(), percent);
+            // The engine starts a call with the volumes in the settings.
+            if last.map_or(percent != set, |l| l != percent) {
+                let user_id = share_key(&id);
+                cmds.push(Cmd::Voice(VoiceCmd::Volume { user_id, percent }));
+            }
+        }
+        cmds
+    }
+
     /// The view tells whether the share view is on screen.
     pub fn set_share_visible(&mut self, visible: bool, now: Instant) -> Vec<Cmd> {
         if self.call.share_visible == visible {
@@ -1076,20 +1161,28 @@ impl Model {
     }
 
     /// Sends `watch` on or off for each sharer, like the web's `syncWatches`: on as soon as the share has a tile in
-    /// the open panel and the view is on screen, or is popped out, off only `WATCH_GRACE` after that stops. The engine is told too, so it decodes only
-    /// what is watched. A share that ended keeps its gate, so the off still goes out.
+    /// the open panel and the view is on screen, or is popped out, or is heard (a share goes on playing behind a game or
+    /// another room until it is hidden or muted), off only `WATCH_GRACE` after that stops. The engine is told too, so it
+    /// decodes only what is watched. A share that ended keeps its gate, so the off still goes out.
     pub fn sync_watches(&mut self, now: Instant) -> Vec<Cmd> {
         let sharing: HashSet<String> = self.sharers().into_iter().map(|(id, _)| id).collect();
+        let heard: HashSet<String> = (sharing.iter())
+            .filter(|id| self.hears_share(id))
+            .cloned()
+            .collect();
         let c = &mut self.call;
         if c.popped.as_ref().is_some_and(|p| !sharing.contains(p)) {
             c.popped = None; // that share ended: its window closes
         }
         let ids: HashSet<String> = sharing.iter().chain(c.gates.keys()).cloned().collect();
-        let mut cmds = vec![];
+        let mut cmds = self.sync_share_volumes();
+        let c = &mut self.call;
         for id in ids {
             let popped = c.popped.as_ref() == Some(&id);
+            // Sound keeps a watch going, but starts none: a share is on screen first.
+            let heard = heard.contains(&id) && c.gates.get(&id).is_some_and(|g| g.on);
             let want = c.phase == Phase::Joined
-                && (popped || c.share_visible && c.shown(&id))
+                && (popped || c.share_visible && c.shown(&id) || heard)
                 && sharing.contains(&id);
             let g = c.gates.entry(id.clone()).or_default();
             let on = if want && !g.on {
@@ -1383,6 +1476,14 @@ impl Model {
                 }
                 None => vec![],
             },
+            VoiceEvent::ShareSoundLost => match c.mine.as_mut() {
+                Some(m) => {
+                    m.sound = false;
+                    c.error = sound::LOST.into();
+                    vec![m.start_msg()]
+                }
+                None => vec![],
+            },
             VoiceEvent::ShareFigures {
                 width,
                 height,
@@ -1414,7 +1515,7 @@ impl Model {
     }
 
     /// Share my screen (the share dialog's Start sharing), or change the running share's settings (its Save).
-    /// The first opens the screen; `share_start` goes once it is open.
+    /// The first opens the screen; `share_start` goes once it is open. The sound follows the setting, where it can.
     pub fn share(
         &mut self,
         fps: u8,
@@ -1422,6 +1523,7 @@ impl Model {
         (sharp, size): (bool, Size),
         source: Option<Source>,
     ) -> Vec<Cmd> {
+        let sound = self.settings.share_sound && self.sound_here().is_ok();
         let c = &mut self.call;
         if c.phase != Phase::Joined {
             return vec![];
@@ -1437,6 +1539,7 @@ impl Model {
                     open: false,
                     figures: None,
                     source,
+                    sound,
                 };
                 (c.mine, c.error) = (Some(m), String::new());
                 vec![Cmd::Voice(VoiceCmd::Share(Some(m.setup())))]
@@ -1449,11 +1552,21 @@ impl Model {
                     kbps,
                     sharp,
                     size,
+                    sound,
                     ..m
                 };
                 c.mine = Some(m);
                 vec![m.start_msg(), Cmd::Voice(VoiceCmd::Share(Some(m.setup())))]
             }
+        }
+    }
+
+    /// Whether my share can have sound, else why not, for the share dialog.
+    pub fn sound_here(&self) -> Result<(), &'static str> {
+        if self.call.can_sound {
+            self.sound_support
+        } else {
+            Err(NO_SHARE_SOUND)
         }
     }
 
@@ -1586,6 +1699,7 @@ impl Model {
         self.call.end(""); // a new call starts unmuted; the server sends a force mute again if it holds
         let c = &mut self.call;
         (c.phase, c.room, c.id) = (Phase::Starting, Some(room), c.id + 1);
+        c.can_sound = self.features.has(Feature::ShareSound);
         let s = &self.settings;
         if !s.echo_cancel && !c.headphones_seen {
             (c.headphones, c.headphones_seen) = (true, true);
@@ -1600,6 +1714,7 @@ impl Model {
                 input: s.input_device.clone(),
                 output: s.output_device.clone(),
                 gate_db: Some(s.gate_db as f32),
+                share_sound: c.can_sound,
             },
         }));
         if !self.live() {
@@ -2398,6 +2513,13 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
+    /// The same commands, by what they print: `Cmd` has no equality.
+    macro_rules! same {
+        ($a:expr, $b:expr $(,)?) => {
+            assert_eq!(format!("{:?}", $a), format!("{:?}", $b))
+        };
+    }
+
     use super::*;
     use crate::state::tests::{hello, msg};
     use std::assert_matches;
@@ -3753,6 +3875,7 @@ mod tests {
 
     fn share(m: &mut Model, user: &str, on: bool) -> Vec<Cmd> {
         let share = on.then_some(vesper_protocol::ShareInfo {
+            sound: false,
             fps: 60,
             bitrate_kbps: 8000,
         });
@@ -3918,18 +4041,95 @@ mod tests {
         assert!(m.call.struggling.is_empty());
     }
 
+    /// Someone else's share with sound: its own volume and mute, silent as soon as it is hidden, and heard on behind another
+    /// room or a game until then.
+    #[test]
+    fn a_shares_sound_has_its_own_volume_and_keeps_the_watch() {
+        let (mut m, t) = (in_call(), Instant::now());
+        m.call.can_sound = true;
+        let share = |m: &mut Model, sound| {
+            let share = Some(vesper_protocol::ShareInfo {
+                fps: 30,
+                bitrate_kbps: 4000,
+                sound,
+            });
+            let user_id = "b".into();
+            server(m, ServerMsg::PeerShare { user_id, share })
+        };
+        let volumes = |cmds: &[Cmd]| -> Vec<f32> {
+            cmds.iter()
+                .filter_map(|c| match c {
+                    Cmd::Voice(VoiceCmd::Volume { user_id, percent }) => {
+                        assert_eq!(user_id, "share:b");
+                        Some(*percent)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(volumes(&share(&mut m, false)).is_empty());
+        assert!(!m.share_has_sound("b"));
+        assert!(volumes(&share(&mut m, true)).is_empty(), "the engine knows");
+        assert!(m.share_has_sound("b"));
+        // Never on screen yet: its sound alone starts no watch.
+        assert!(watches(&m.sync_watches(t)).is_empty());
+        assert_eq!(watches(&m.set_share_visible(true, t)), [("b".into(), true)]);
+        // Another room, or behind a game: it plays on.
+        let later = t + WATCH_GRACE * 3;
+        assert!(m.set_share_visible(false, t).is_empty());
+        assert!(watches(&m.sync_watches(later)).is_empty());
+        assert_eq!(volumes(&m.set_share_volume("b", 40., later)), [40.]);
+        assert_eq!(m.volume("b"), 100., "the voice keeps its own");
+        assert_eq!(volumes(&m.mute_share("b", true, later)), [0.]);
+        assert_eq!(
+            watches(&m.sync_watches(later + WATCH_GRACE)),
+            [("b".into(), false)]
+        );
+        assert_eq!(volumes(&m.set_share_volume("b", 300., later)), [100.]);
+        assert!(!m.call.quiet.contains("b"), "the slider unmutes");
+        // Hidden: silent at once.
+        assert_eq!(volumes(&m.hide_share("b", true, later)), [0.]);
+        assert_eq!(volumes(&m.hide_share("b", false, later)), [100.]);
+    }
+
+    /// Share sound follows the setting, the server and the system, and a capture that stops leaves the picture shared.
+    #[test]
+    fn my_share_has_sound_where_it_can() {
+        let start = |sound| {
+            Cmd::Signal(ClientMsg::ShareStart {
+                fps: 30,
+                bitrate_kbps: 4000,
+                sound,
+            })
+        };
+        let share = |m: &mut Model| {
+            m.share(30, 4000, (true, Size::P1440), None);
+            voice(m, VoiceEvent::ShareOpen)
+        };
+        let mut m = in_call();
+        assert_eq!(m.sound_here(), Err(NO_SHARE_SOUND), "an older server");
+        same!(share(&mut m), [start(false)]);
+        let mut m = in_call();
+        m.call.can_sound = true;
+        m.sound_support = Err("not here");
+        assert_eq!(m.sound_here(), Err("not here"));
+        same!(share(&mut m), [start(false)]);
+        let mut m = in_call();
+        m.call.can_sound = true;
+        same!(share(&mut m), [start(true)]);
+        same!(voice(&mut m, VoiceEvent::ShareSoundLost), [start(false)]);
+        assert_eq!(m.call.error, sound::LOST);
+        assert!(m.call.mine.is_some_and(|m| m.open && !m.sound));
+    }
+
     /// My own share, like the web's `startShare`, `onShareMsg` and `shareRefused`.
     #[test]
     fn my_share_starts_once_open_follows_its_watchers_and_ends() {
         // Cmd has no PartialEq: compare what it prints.
-        macro_rules! same {
-            ($a:expr, $b:expr $(,)?) => {
-                assert_eq!(format!("{:?}", $a), format!("{:?}", $b))
-            };
-        }
         let mut m = in_call();
         let me = m.state.my_id().to_string();
         let setup = |active| ShareSetup {
+            sound: false,
             fps: 30,
             kbps: 4000,
             size: Size::P1440,
@@ -3937,6 +4137,7 @@ mod tests {
             source: Some(Source::Window(7)),
         };
         let start = ClientMsg::ShareStart {
+            sound: false,
             fps: 30,
             bitrate_kbps: 4000,
         };
@@ -3960,11 +4161,13 @@ mod tests {
         let granted = ServerMsg::PeerShare {
             user_id: me.clone(),
             share: Some(vesper_protocol::ShareInfo {
+                sound: false,
                 fps: 30,
                 bitrate_kbps: 2500,
             }),
         };
         let lowered = ShareSetup {
+            sound: false,
             kbps: 2500,
             ..setup(true)
         };

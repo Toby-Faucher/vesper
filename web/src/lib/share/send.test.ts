@@ -72,22 +72,37 @@ describe('capture', () => {
   for (const name of ['NotAllowedError', 'AbortError']) {
     it(`returns null when the picker is cancelled (${name})`, async () => {
       display(async () => { throw new DOMException('x', name); });
-      expect(await capture(60, 'sharp')).toBeNull();
+      expect(await capture(60, 'sharp', false)).toBeNull();
     });
   }
   it('throws other errors', async () => {
     display(async () => { throw new DOMException('x', 'NotReadableError'); });
-    await expect(capture(60, 'sharp')).rejects.toThrow('x');
+    await expect(capture(60, 'sharp', false)).rejects.toThrow('x');
+  });
+  it('takes the sound that came along only when the call cannot be in it', async () => {
+    const pick = (surface: string) => {
+      const sound = { stop: vi.fn(), contentHint: '', getSettings: () => ({}) };
+      const gdm = display(async () => ({ getVideoTracks: () => [{ getSettings: () => ({ displaySurface: surface }) }], getAudioTracks: () => [sound] }));
+      vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia: gdm, getSupportedConstraints: () => ({ suppressLocalAudioPlayback: true }) } });
+      return { sound, gdm };
+    };
+    const tab = pick('browser');
+    expect((await capture(30, 'smooth', true))?.sound).toBe(tab.sound);
+    expect(tab.gdm).toHaveBeenCalledWith(expect.objectContaining({ audio: expect.objectContaining({ echoCancellation: false }) }));
+    expect(tab.sound.contentHint).toBe('music');
+    const screen = pick('monitor');
+    expect((await capture(30, 'smooth', true))?.sound).toBeNull();
+    expect(screen.sound.stop).toHaveBeenCalled();
   });
   it('asks for video only at the frame rate, and sets the content hint where the track has one', async () => {
     const hinted = { contentHint: '' };
     const gdm = display(async () => ({ getVideoTracks: () => [hinted] }));
-    expect(await capture(30, 'smooth')).toBe(hinted);
+    expect(await capture(30, 'smooth', false)).toEqual({ track: hinted, sound: null });
     expect(gdm).toHaveBeenCalledWith({ video: { frameRate: 30 }, audio: false });
     expect(hinted.contentHint).toBe('motion');
     const plain = {};
     display(async () => ({ getVideoTracks: () => [plain] }));
-    expect(await capture(60, 'sharp')).toBe(plain);
+    expect(await capture(60, 'sharp', false)).toEqual({ track: plain, sound: null });
     expect('contentHint' in plain).toBe(false);
   });
 });

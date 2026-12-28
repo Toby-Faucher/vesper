@@ -57,6 +57,12 @@ pub fn mix_into(out: &mut [f32], src: &[f32], gain: f32) {
     }
 }
 
+/// Left and right in turn to one channel: their mean.
+pub fn to_mono(stereo: &[f32]) -> Vec<f32> {
+    let (frames, _) = stereo.as_chunks::<2>();
+    frames.iter().map(|[l, r]| (l + r) / 2.).collect()
+}
+
 /// A peak limiter at -3 dBFS after the volumes, like the web's compressor: it cuts at once, so no sample goes over the
 /// ceiling, and lets go over about 50 ms.
 #[derive(Debug)]

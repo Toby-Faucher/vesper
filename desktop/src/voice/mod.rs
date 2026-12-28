@@ -18,6 +18,7 @@ pub mod layers;
 pub mod mix;
 pub mod ptt;
 pub mod share;
+pub mod sound;
 pub mod video;
 
 use std::collections::HashMap;
@@ -30,6 +31,11 @@ pub use share::ShareSetup;
 pub use video::Frame;
 
 use crate::settings::Denoise;
+
+/// Where the volume of `user_id`'s share sound is kept, beside the one of their voice (the web's `shareVolumeKey`).
+pub fn share_key(user_id: &str) -> String {
+    format!("share:{user_id}")
+}
 
 /// Opus at 48 kHz, mono, 20 ms frames.
 pub const RATE: u32 = 48_000;
@@ -49,6 +55,10 @@ pub trait AudioInput {
 pub trait AudioOutput {
     /// Queues `samples` to play after what is queued.
     fn write(&mut self, samples: &[f32]);
+    /// The same with a left and a right sample in turn: while a watched share has sound.
+    fn write_stereo(&mut self, samples: &[f32]) {
+        self.write(&mix::to_mono(samples));
+    }
     /// False once the device is gone.
     fn alive(&self) -> bool {
         true
@@ -65,6 +75,10 @@ pub trait AudioDevices: Send + Sync {
     fn screen(&self, source: Option<capture::Source>) -> share::OpenScreen {
         Box::new(move |fps| capture::open(fps, source))
     }
+    /// The sound of my share: what the other programs play, or a test tone.
+    fn share_sound(&self) -> Box<dyn sound::ShareSound> {
+        sound::open()
+    }
 }
 
 /// How a call starts, from the settings.
@@ -80,6 +94,8 @@ pub struct Setup {
     pub output: Option<String>,
     /// The level marker in dBFS: the noise gate opens above it. `None`: the gate's own -50.
     pub gate_db: Option<f32>,
+    /// The server takes share sound (`share_sound`): the offer has an m-line for mine, and others' comes in.
+    pub share_sound: bool,
 }
 
 /// From the model to the call engine (through the network thread).
@@ -103,7 +119,7 @@ pub enum VoiceCmd {
     Meter(bool),
     /// The mic test: play what is sent on the speakers too.
     Hear(bool),
-    /// 0 to 400 percent.
+    /// 0 to 400 percent. A share's sound has one of its own, under [`share_key`].
     Volume {
         user_id: String,
         percent: f32,
@@ -176,6 +192,8 @@ pub enum VoiceEvent {
         fps: f32,
         kbps: f32,
     },
+    /// My share's sound stopped on its own; the picture goes on.
+    ShareSoundLost,
     /// My share ended here: the picker was cancelled (empty) or the capture failed (a sentence for the user).
     ShareEnded(String),
     /// The call cannot go on. The text is for the user.

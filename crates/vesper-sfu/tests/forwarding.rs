@@ -92,25 +92,33 @@ impl Ctx {
 
     /// Join like the server will: send the offer, apply the answer, then answer every SFU offer.
     async fn join(&self, room: &str, user: &str) -> Peer {
-        self.join_with(room, user, true, false).await
+        self.join_with(room, user, true, FakeClient::new()).await
     }
 
     /// Like `join`, with a send-only VP8 video m-line next to the audio one.
     async fn join_video(&self, room: &str, user: &str) -> Peer {
-        self.join_with(room, user, true, true).await
+        self.join_with(room, user, true, FakeClient::with_video())
+            .await
+    }
+
+    /// Like `join_video`, with a second audio m-line for the share's sound.
+    async fn join_sound(&self, room: &str, user: &str) -> Peer {
+        self.join_with(room, user, true, FakeClient::with_share_sound())
+            .await
     }
 
     /// Like `join`, but never answers SFU offers (they are still logged).
     async fn join_silent(&self, room: &str, user: &str) -> Peer {
-        self.join_with(room, user, false, false).await
+        self.join_with(room, user, false, FakeClient::new()).await
     }
 
-    async fn join_with(&self, room: &str, user: &str, answer: bool, video: bool) -> Peer {
-        let client = if video {
-            FakeClient::with_video()
-        } else {
-            FakeClient::new()
-        };
+    async fn join_with(
+        &self,
+        room: &str,
+        user: &str,
+        answer: bool,
+        client: std::io::Result<FakeClient>,
+    ) -> Peer {
         let client = Arc::new(client.expect("fake client"));
         let ok = self
             .h
@@ -441,6 +449,7 @@ async fn hostile_offers_are_rejected() {
     for (name, sdp) in [
         ("audio + video", offer(&[audio, video], false)),
         ("video + audio", offer(&[video, audio], false)),
+        ("voice, screen, sound", offer(&[audio, video, audio], false)),
     ] {
         t.h.join("r".into(), "fine".into(), sdp)
             .await
@@ -450,6 +459,13 @@ async fn hostile_offers_are_rejected() {
         ("50 audio m-lines", offer(&[audio; 50], false)),
         ("audio + two video", offer(&[audio, video, video], false)),
         ("video only", offer(&[video], false)),
+        ("two audio, no video", offer(&[audio, audio], false)),
+        (
+            "three audio + video",
+            offer(&[audio, video, audio, audio], false),
+        ),
+        ("two of each", offer(&[audio, video, audio, video], false)),
+        ("sound + data channel", offer(&[audio, video, audio], true)),
         ("audio + data channel", offer(&[audio], true)),
     ] {
         let err = t.h.join("r".into(), "evil".into(), sdp).await.unwrap_err();
@@ -1127,4 +1143,301 @@ async fn a_squeezed_viewer_gets_fewer_layers_and_the_others_every_frame() {
     );
     // A step up to the top layer is tried now and then, and costs some loss until it is taken back.
     assert!(c_dropped <= 800, "the squeezed link dropped {c_dropped}");
+}
+
+/// Share sound packets in `viewer`'s that `from` sent.
+fn share_heard(viewer: &Peer, from: &Peer) -> usize {
+    let tag = from.client.tag();
+    let got = viewer.client.received_share_sound();
+    got.iter().filter(|p| p.payload[1..9] == tag[..]).count()
+}
+
+/// Waits until a voice packet `from` sends now has reached `to`: whatever was on its way between them before has arrived too.
+async fn flushed(t: &Ctx, from: &Peer, to: &Peer) {
+    let before = heard(&to.client.received(), &from.client);
+    from.client.send_audio(5);
+    t.wait_until("a voice packet after it", CONNECT, || {
+        heard(&to.client.received(), &from.client) >= before + 3
+    })
+    .await;
+}
+
+/// Everyone gets the track, and only the people watching get what is on it. It is not part of anyone's voice.
+#[tokio::test(flavor = "multi_thread")]
+async fn share_sound_reaches_only_watchers() {
+    let t = Ctx::loopback();
+    let a = t.join_sound("r", "a").await;
+    let b = t.join_sound("r", "b").await;
+    let c = t.join_sound("r", "c").await;
+    for p in [&a, &b, &c] {
+        t.ready(p, 6).await; // two voices, two screens and their sound
+    }
+    t.h.watch("b", "a", true);
+    // Not sharing, then a share without sound: nothing goes out.
+    a.client.send_share_sound(10, 320);
+    t.wait_until("sent 10", CONNECT, || a.client.share_sound_sent() == 10)
+        .await;
+    t.h.set_sharing("a", true);
+    a.client.send_share_sound(10, 320);
+    a.client.send_video(20, 1200);
+    t.wait_until("b got video", CONNECT, || {
+        b.client.received_video().len() >= 15
+    })
+    .await;
+    t.wait_until("sent 20", CONNECT, || a.client.share_sound_sent() == 20)
+        .await;
+    assert!(b.client.received_share_sound().is_empty());
+
+    t.h.set_share_sound("a", true);
+    a.client.send_share_sound(50, 320);
+    t.wait_until("b got sound", CONNECT, || share_heard(&b, &a) >= 45)
+        .await;
+    assert!(
+        c.client.received_share_sound().is_empty(),
+        "c does not watch"
+    );
+    assert!(a.client.received_share_sound().is_empty(), "a got its own");
+    let voice = b.client.received();
+    assert!(voice.is_empty(), "share sound on the voice track");
+
+    // The share ends: so does its sound.
+    t.h.set_sharing("a", false);
+    t.h.set_share_sound("a", false);
+    flushed(&t, &a, &b).await;
+    let got = share_heard(&b, &a);
+    a.client.send_share_sound(20, 320);
+    t.wait_until("sent 90", CONNECT, || a.client.share_sound_sent() == 90)
+        .await;
+    flushed(&t, &a, &b).await;
+    assert_eq!(share_heard(&b, &a), got);
+}
+
+/// A rejoin starts without a share, and a new share has its sound again.
+#[tokio::test(flavor = "multi_thread")]
+async fn share_sound_comes_back_after_a_rejoin() {
+    let t = Ctx::loopback();
+    let a = t.join_sound("r", "a").await;
+    let b = t.join_sound("r", "b").await;
+    t.ready(&a, 3).await;
+    t.ready(&b, 3).await;
+    t.h.watch("b", "a", true);
+    let share = |on| {
+        t.h.set_sharing("a", on);
+        t.h.set_share_sound("a", on);
+    };
+    share(true);
+    a.client.send_share_sound(30, 320);
+    t.wait_until("b got sound", CONNECT, || share_heard(&b, &a) >= 25)
+        .await;
+
+    let a2 = t.join_sound("r", "a").await;
+    t.wait_until("a closed", CONNECT, || a.closed()).await;
+    t.wait_until("a2 connected", CONNECT, || a2.client.is_connected())
+        .await;
+    t.wait_until("b has a2's tracks", CONNECT, || {
+        b.client.remote_tracks() == 6
+    })
+    .await;
+    a2.client.send_share_sound(10, 320);
+    t.wait_until("sent 10", CONNECT, || a2.client.share_sound_sent() == 10)
+        .await;
+    flushed(&t, &a2, &b).await;
+    assert_eq!(
+        share_heard(&b, &a2),
+        0,
+        "the old share's state carried over"
+    );
+    share(true);
+    a2.client.send_share_sound(30, 320);
+    t.wait_until("b got a2's sound", CONNECT, || share_heard(&b, &a2) >= 25)
+        .await;
+}
+
+/// An older client (voice and screen) and an audio-only one talk, share and watch as before beside a client that shares
+/// with sound, and are offered no second audio track of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn older_clients_are_offered_no_share_sound() {
+    use str0m::media::MediaKind;
+
+    let t = Ctx::loopback();
+    let voice = t.join("r", "voice").await;
+    let a = t.join_sound("r", "a").await;
+    let old = t.join_video("r", "old").await;
+    t.ready(&a, 3).await; // two voices and old's screen
+    t.ready(&voice, 2).await;
+    t.ready(&old, 3).await;
+    assert_eq!(voice.client.remote_tracks_of(MediaKind::Video), 0);
+    assert_eq!(old.client.remote_tracks_of(MediaKind::Audio), 2);
+    for sdp in voice.offers().iter().chain(&old.offers()) {
+        assert!(
+            !sdp.contains("-share"),
+            "an older client knows no such id:\n{sdp}"
+        );
+    }
+    t.h.set_sharing("a", true);
+    t.h.set_share_sound("a", true);
+    t.h.watch("old", "a", true);
+    t.h.watch("voice", "a", true);
+    a.client.send_audio(40);
+    a.client.send_share_sound(40, 320);
+    a.client.send_video(60, 1200);
+    for p in [&voice, &old] {
+        t.wait_until("heard a", CONNECT, || {
+            heard(&p.client.received(), &a.client) >= 35
+        })
+        .await;
+        let got = p.client.received();
+        assert_eq!(heard(&got, &a.client), got.len(), "more than a's voice");
+        assert!(p.client.received_share_sound().is_empty());
+    }
+    t.wait_until("old got video", CONNECT, || {
+        old.client.received_video().len() >= 50
+    })
+    .await;
+    // And the other way: a watches old's share.
+    t.h.set_sharing("old", true);
+    t.h.watch("a", "old", true);
+    old.client.send_video(60, 1200);
+    t.wait_until("a got video", CONNECT, || {
+        a.client.received_video().len() >= 50
+    })
+    .await;
+}
+
+/// A participant with no microphone (its voice m-line is inactive) shares a screen with sound. The others are offered no
+/// voice of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_without_a_voice_shares_with_sound() {
+    use str0m::media::MediaKind;
+
+    let t = Ctx::loopback();
+    let tv = t
+        .join_with("r", "tv", true, FakeClient::with_share_sound_and_no_voice())
+        .await;
+    let b = t.join_sound("r", "b").await;
+    t.ready(&tv, 3).await;
+    t.ready(&b, 2).await;
+    assert_eq!(b.client.remote_tracks_of(MediaKind::Audio), 1);
+    t.h.set_sharing("tv", true);
+    t.h.set_share_sound("tv", true);
+    t.h.watch("b", "tv", true);
+    tv.client.send_share_sound(50, 320);
+    tv.client.send_video(60, 1200);
+    t.wait_until("b got both", CONNECT, || {
+        b.client.received_share_sound().len() >= 45 && b.client.received_video().len() >= 50
+    })
+    .await;
+    b.client.send_audio(30);
+    t.wait_until("tv hears b", CONNECT, || {
+        heard(&tv.client.received(), &b.client) >= 25
+    })
+    .await;
+}
+
+/// Otherwise a muted person could talk through their share.
+#[tokio::test(flavor = "multi_thread")]
+async fn force_mute_silences_share_sound() {
+    let t = Ctx::loopback();
+    let a = t.join_sound("r", "a").await;
+    let b = t.join_sound("r", "b").await;
+    t.ready(&a, 3).await;
+    t.ready(&b, 3).await;
+    t.h.set_sharing("a", true);
+    t.h.set_share_sound("a", true);
+    t.h.watch("b", "a", true);
+    t.h.set_muted("a", true);
+    a.client.send_share_sound(30, 320);
+    a.client.send_video(60, 1200);
+    t.wait_until("b got video", CONNECT, || {
+        b.client.received_video().len() >= 50
+    })
+    .await;
+    t.wait_until("sent 30", CONNECT, || a.client.share_sound_sent() == 30)
+        .await;
+    // The video went out beside it, so the sound would be there by now.
+    assert!(b.client.received_share_sound().is_empty());
+}
+
+/// Sound sent past the share ceiling cuts the share, as video does.
+#[tokio::test(flavor = "multi_thread")]
+async fn share_sound_counts_toward_the_ceiling() {
+    let t = Ctx::new(SfuConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        share_ceiling_bps: 200_000,
+        share_ceiling_secs: 1,
+        ..Default::default()
+    });
+    t.h.set_advertised(vec![t.h.local_addr()]);
+    let a = t.join_sound("r", "a").await;
+    let b = t.join_sound("r", "b").await;
+    t.ready(&a, 3).await;
+    t.ready(&b, 3).await;
+    t.h.set_sharing("a", true);
+    t.h.set_share_sound("a", true);
+    t.h.watch("b", "a", true);
+    a.client.send_share_sound(150, 1_000); // 400 kbit/s
+    t.wait_until("a's share cut", CONNECT, || a.share_cuts() == 1)
+        .await;
+    flushed(&t, &a, &b).await;
+    let (sent, got) = (
+        a.client.share_sound_sent(),
+        b.client.received_share_sound().len(),
+    );
+    assert!(got > 0, "b got nothing before the cut");
+    t.wait_until("a sends on", CONNECT, || {
+        a.client.share_sound_sent() >= sent + 20
+    })
+    .await;
+    flushed(&t, &a, &b).await;
+    assert_eq!(b.client.received_share_sound().len(), got);
+}
+
+/// Lip sync. A picture is 80 ms under way (capture, encoding) before it goes out, sound none. A browser shows the two by the
+/// capture times in the SFU's sender reports, so those must agree with the sharer's. With the arrival times in their place
+/// the picture would be placed 80 ms late.
+#[tokio::test(flavor = "multi_thread")]
+async fn picture_and_sound_keep_the_sharers_timing() {
+    let t = Ctx::loopback();
+    let a = t.join_sound("r", "a").await;
+    let b = t.join_sound("r", "b").await;
+    t.ready(&a, 3).await;
+    t.ready(&b, 3).await;
+    t.h.set_sharing("a", true);
+    t.h.set_share_sound("a", true);
+    t.h.watch("b", "a", true);
+    a.client.set_video_delay(Duration::from_millis(80));
+    // Both ends report about once a second: long enough for the sharer's first reports to reach the SFU and its next to
+    // reach the viewer.
+    a.client.send_video(480, 1_200);
+    a.client.send_share_sound(400, 320);
+    t.wait_until("b got both", Duration::from_secs(20), || {
+        b.client.received_share_sound().len() >= 390 && b.client.received_video().len() >= 470
+    })
+    .await;
+    // How far each frame's time at the viewer is from its capture, on one arbitrary zero for both tracks.
+    let (now, wall) = (Instant::now(), std::time::SystemTime::now());
+    let (video_at, sound_at) = a.client.captured();
+    let off = |shown: &[vesper_sfu::testing::Shown], at: &[Instant]| {
+        let last = &shown[shown.len() - 50..];
+        let mut ms: Vec<f64> = last
+            .iter()
+            .map(|s| {
+                let captured = wall - (now - at[s.seq]);
+                let got = s.captured.expect("a sender report by now");
+                match got.duration_since(captured) {
+                    Ok(d) => d.as_secs_f64() * 1e3,
+                    Err(e) => -e.duration().as_secs_f64() * 1e3,
+                }
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        ms[ms.len() / 2]
+    };
+    let video = off(&b.client.received_video_shown(), &video_at);
+    let sound = off(&b.client.received_share_sound(), &sound_at);
+    println!("picture {video:.1} ms, sound {sound:.1} ms from the capture");
+    assert!(
+        (video - sound).abs() < 15.0,
+        "picture {video:.1} ms, sound {sound:.1} ms from the capture"
+    );
 }
