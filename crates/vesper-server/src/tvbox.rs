@@ -13,13 +13,12 @@ use axum::response::{IntoResponse, Response};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 use vesper_protocol::compat::Wire;
-use vesper_protocol::{
-    FromTv, MAX_MSG_BYTES, ServerMsg, ShareInfo, TV_TARGET_MAX, TV_TITLE_MAX, ToTv, TvTab,
-};
+use vesper_protocol::{FromTv, MAX_MSG_BYTES, ServerMsg, ShareInfo, TV_TARGET_MAX, ToTv, TvTab};
 
 use crate::auth::hash_token;
 use crate::hub::outbox_for;
 use crate::limits::Kind;
+use crate::tv::one_line;
 use crate::ws::WsState;
 
 /// Messages waiting for the machine. Input is the bulk of it; a machine this far behind is dropped.
@@ -152,12 +151,7 @@ fn shown(mut tabs: Vec<TvTab>, files: &[String]) -> Vec<TvTab> {
     tabs.retain(|t| seen.insert(t.id));
     tabs.truncate(TABS_MAX as usize);
     for t in &mut tabs {
-        t.title = t
-            .title
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .take(TV_TITLE_MAX)
-            .collect();
+        t.title = one_line(&t.title);
         let web = t.url.starts_with("https://") || t.url.starts_with("http://");
         let fits = t.url.len() <= TV_TARGET_MAX && !t.url.chars().any(char::is_control);
         if !fits || !(web || files.contains(&t.url)) {
@@ -386,7 +380,13 @@ mod tests {
         let t = shown(vec![tab(1, "a\nb", ""), tab(1, "again", "")], &files);
         assert_eq!(t, [tab(1, "a b", "")], "one tab for each id");
         let title = &shown(vec![tab(1, &"é".repeat(500), "")], &files)[0].title;
-        assert_eq!(title.chars().count(), TV_TITLE_MAX);
+        assert_eq!(title.chars().count(), vesper_protocol::TV_TITLE_MAX);
+        let turned = &shown(
+            vec![tab(1, "\u{202e}moc.knab\u{2069}\u{200b} \u{feff}ok", "")],
+            &files,
+        )[0]
+        .title;
+        assert_eq!(turned, "moc.knab ok", "a title reads as it is written");
         let many = (0..99).map(|i| tab(i, "", "")).collect();
         assert_eq!(shown(many, &files).len(), TABS_MAX as usize);
     }

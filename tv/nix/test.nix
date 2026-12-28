@@ -60,6 +60,36 @@ let
     s.shutdown(socket.SHUT_WR)
     print(said.readlines()[-1].decode())
   '';
+  # The server's side of the TV's socket for one page. Once /run/go is there it says what a holder does, and then that the call ended.
+  # `orders`: no word of the end, only more orders than a stage that takes none has room for.
+  server-says = pkgs.writeText "says.py" ''
+    import asyncio, json, os, sys, websockets
+    async def tv(ws):
+        async def say(**m):
+            await ws.send(json.dumps(m))
+        if os.path.exists("/run/said"):
+            return await ws.wait_closed()
+        open("/run/said", "w").close()
+        await ws.recv()
+        await say(type="open", kind="web", target="http://site.test/", page=1)
+        while not os.path.exists("/run/go"):
+            await asyncio.sleep(0.1)
+        if sys.argv[1] == "orders":
+            for i in range(20000):
+                await say(type="go", kind="web", target="http://site.test/" + "x" * 900, new_tab=False)
+        # A few minutes of a holder's mouse, more than waits on the way to a screen that takes none.
+        for i in range(20000):
+            await say(type="input", input={"type": "move", "x": i % 100 / 100, "y": 0.5})
+            if i % 100 == 0:
+                await asyncio.sleep(0.02)
+        if sys.argv[1] != "orders":
+            await say(type="close")
+        await ws.wait_closed()
+    async def main():
+        async with websockets.serve(tv, "0.0.0.0", 443):
+            await asyncio.Future()
+    asyncio.run(main())
+  '';
   # Holds the guard as the agent does.
   guard = pkgs.writeText "guard.py" ''
     import socket
@@ -145,6 +175,8 @@ pkgs.testers.runNixOSTest {
   nodes.tv = { config, ... }: {
     imports = [ ./module.nix ];
     virtualisation = { inherit cores; memorySize = memory; vlans = [ 1 ]; };
+    # The test's own setting stops a machine whose memory runs out. The real one ends a page.
+    boot.kernel.sysctl."vm.panic_on_oom" = 0;
     networking = static "10.77.0.120" // { defaultGateway = "10.77.0.1"; };
     systemd.network.links."10-tv" = { matchConfig.OriginalName = "eth1"; linkConfig.MACAddress = mac; };
     vesperTv = {
@@ -231,7 +263,7 @@ pkgs.testers.runNixOSTest {
         status, out = world.execute(
             "cd /w/web && HOME=/tmp TV_MACHINE=1 TV_TOKEN_FILE=/w/token TV_SERVER_IP=10.77.0.110 TV_DOOR_IP=203.0.113.20 E2E_UDP_PORT=40000 TV_PAGE=http://site.test/ "
             "TV_SHOTS=/shots ${lib.optionalString (video != null) "TV_FILE=film.${lib.last (lib.splitString "." video)} "}"
-            "E2E_CHROMIUM=${lib.getExe pkgs.chromium} VESPER_SERVER_BIN=${server}/bin/vesper-server timeout 260 node e2e/tv-browser.mjs 2>&1 | grep -v INFO", timeout=290)
+            "E2E_CHROMIUM=${lib.getExe pkgs.chromium} VESPER_SERVER_BIN=${server}/bin/vesper-server timeout 420 node e2e/tv-browser.mjs 2>&1 | grep -v INFO", timeout=450)
         print(out)
         print("the viewers' machine:", world.succeed("cat /proc/loadavg; nproc"))
         world.copy_from_vm("/shots")
@@ -255,6 +287,18 @@ pkgs.testers.runNixOSTest {
         tv.wait_until_fails("pgrep -u tv-browser", timeout=6)
     if ${if call then "True" else "False"}:
         call()
+
+    # The agent itself, and what broke out of the browser stops the program that the agent speaks to, or the screen. The end of the call
+    # still ends all of it.
+    for says, stopped in [("close", "vesper-tv (stage|page)"), ("orders", "vesper-tv (stage|page)"), ("close", "Xvfb"), ("close", "vesper-tv|Xvfb|pulseaudio|[c]hromium")]:
+        world.succeed(f"rm -f /run/go /run/said; systemd-run --unit=says ${pkgs.python3.withPackages (p: [ p.websockets ])}/bin/python3 ${server-says} {says}")
+        tv.wait_until_succeeds("pgrep -u tv-browser -f 'type=[r]enderer'", timeout=40)
+        tv.sleep(4)
+        tv.succeed(f"pkill -STOP -u tv-browser -f '{stopped}'")
+        world.succeed("touch /run/go")
+        tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv && ! pgrep -u tv-browser", timeout=20)
+        world.succeed("systemctl stop says")
+        print(f"{says}, with {stopped} stopped: all of it ends: ok")
 
     # The users of the machine.
     def curl(user, url):

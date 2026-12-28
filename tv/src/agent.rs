@@ -1,7 +1,7 @@
 //! The side with the token: it waits for the server, has the stage open what won the vote, and sends the picture and sound
 //! to the call. It runs no page, and it takes orders from the server only.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Read, Write};
 use std::net::SocketAddr;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -19,7 +19,7 @@ use crate::guard::{Guard, within};
 use crate::input::Queue;
 use crate::rtc::{Link, Out, ticks};
 use crate::screen::Screen;
-use crate::tabs::TABS;
+use crate::tabs::{TABS, capped};
 use crate::{FPS, shared_dir, videos_dir};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -30,6 +30,10 @@ const VIDEO: [&str; 6] = ["mp4", "m4v", "webm", "mkv", "mov", "ogv"];
 const TOGETHER: usize = 64;
 /// The least between two lists of the browser's tabs.
 const TELL: Duration = Duration::from_millis(300);
+/// The most the stage takes to read an order, the server to take a message, and a page to come up. This thread is what ends the
+/// browser's side, and what broke out of the browser can stop the stage: so it never waits for either without an end.
+const TAKES: Duration = Duration::from_secs(5);
+const UP: Duration = Duration::from_secs(20);
 /// Encoded again this many times after the last change, so a still page gets sharp.
 const SHARPEN: u32 = 15;
 
@@ -104,8 +108,6 @@ fn files() -> Vec<String> {
 struct Stage {
     _guard: Guard,
     ask: UnixStream,
-    /// What it says, until the page is open.
-    answers: Option<BufReader<UnixStream>>,
     /// The browser's tabs, as it last said.
     tabs: watch::Receiver<Vec<TvTab>>,
 }
@@ -125,12 +127,14 @@ impl Stage {
         let ask = within("the stage did not start", || {
             UnixStream::connect(dir.join("stage")).ok()
         })?;
-        ask.set_read_timeout(Some(Duration::from_secs(20)))?;
-        let answers = Some(BufReader::new(ask.try_clone()?));
+        Stage::new(guard, ask)
+    }
+
+    fn new(guard: Guard, ask: UnixStream) -> Result<Stage, Error> {
+        ask.set_write_timeout(Some(TAKES))?;
         Ok(Stage {
             _guard: guard,
             ask,
-            answers,
             tabs: watch::channel(vec![]).1,
         })
     }
@@ -143,13 +147,21 @@ impl Stage {
     /// Opens the page and waits until the screen is up.
     fn open(&mut self, m: &ToTv) -> Result<(), Error> {
         self.tell(m)?;
-        let mut answers = self.answers.take().ok_or("the stage has a page")?;
-        let mut line = String::new();
-        answers.read_line(&mut line)?;
-        if line.trim() != "ready" {
-            return Err(format!("the stage said {:?}", line.trim()).into());
+        // A byte at a time, so one that says little by little does not get more time.
+        let (until, mut said) = (Instant::now() + UP, vec![]);
+        while said.last() != Some(&b'\n') {
+            let left = until.saturating_duration_since(Instant::now());
+            // A time of zero is refused: then it is over too.
+            self.ask.set_read_timeout(Some(left))?;
+            let mut b = [0];
+            self.ask.read_exact(&mut b)?;
+            said.push(b[0]);
+        }
+        if said != b"ready\n" {
+            return Err(format!("the stage said {:?}", String::from_utf8_lossy(&said)).into());
         }
         self.ask.set_read_timeout(None)?;
+        let mut answers = BufReader::new(self.ask.try_clone()?);
         let (tx, rx) = watch::channel(vec![]);
         self.tabs = rx;
         std::thread::spawn(move || {
@@ -158,7 +170,7 @@ impl Stage {
                 let Ok(tabs) = serde_json::from_slice(&line) else {
                     break;
                 };
-                if tx.send(tabs).is_err() {
+                if tx.send(capped(tabs)).is_err() {
                     break;
                 }
             }
@@ -227,7 +239,7 @@ impl Show {
         Ok(Show {
             link,
             knobs,
-            hands: Queue::start()?,
+            hands: Queue::start(),
             shared: false,
         })
     }
@@ -334,6 +346,16 @@ impl Stats {
     }
 }
 
+/// Tells the server. A line that takes nothing for a while is as good as gone.
+async fn say<S>(ws: &mut S, m: &FromTv) -> Result<(), Error>
+where
+    S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+{
+    let m = Message::text(serde_json::to_string(m)?);
+    tokio::time::timeout(TAKES, ws.send(m)).await??;
+    Ok(())
+}
+
 /// One connection to the server, until it ends.
 async fn session(cfg: &Config) -> Result<(), Error> {
     let mut req = cfg.url.as_str().into_client_request()?;
@@ -352,12 +374,11 @@ async fn session(cfg: &Config) -> Result<(), Error> {
         .next()
         .ok_or("VESPER_TV_SERVER has no address")?;
     let (mut ws, _) = tokio_tungstenite::connect_async(req).await?;
-    let send = |m: &FromTv| serde_json::to_string(m).map(Message::text);
     let ready = FromTv::Ready {
         files: files(),
         tabs: TABS as u32,
     };
-    ws.send(send(&ready)?).await?;
+    say(&mut ws, &ready).await?;
     eprintln!("vesper-tv: connected");
 
     let mut stage: Option<Stage> = None;
@@ -395,7 +416,7 @@ async fn session(cfg: &Config) -> Result<(), Error> {
                     {
                         told = Instant::now();
                         let tabs = s.tabs.borrow_and_update().clone();
-                        ws.send(send(&FromTv::Tabs { page, tabs })?).await?;
+                        say(&mut ws, &FromTv::Tabs { page, tabs }).await?;
                     }
                     let Some(s) = &mut show else { continue };
                     if s.hands.closed() {
@@ -407,10 +428,10 @@ async fn session(cfg: &Config) -> Result<(), Error> {
                         let s = Show::start(server, rate)?;
                         let offer = s.link.offer.clone();
                         show = Some(s);
-                        ws.send(send(&FromTv::Join { offer })?).await?;
+                        say(&mut ws, &FromTv::Join { offer }).await?;
                     } else if !s.shared && s.link.connected.load(Ordering::Acquire) {
                         s.shared = true;
-                        ws.send(send(&FromTv::Share { fps: FPS, bitrate_kbps: cfg.kbps })?).await?;
+                        say(&mut ws, &FromTv::Share { fps: FPS, bitrate_kbps: cfg.kbps }).await?;
                     }
                     continue;
                 }
@@ -433,8 +454,10 @@ async fn session(cfg: &Config) -> Result<(), Error> {
             ToTv::Release | ToTv::Open { .. } | ToTv::Go { .. } | ToTv::Tab { .. } | ToTv::Close
         ) {
             inputs.clear();
-            if let Some(s) = &show {
-                s.hands.release();
+            if let Some(s) = &show
+                && !s.hands.release()
+            {
+                return Err("the screen takes no input".into());
             }
         }
         match order {
@@ -450,7 +473,7 @@ async fn session(cfg: &Config) -> Result<(), Error> {
                 let s = Show::start(server, rate)?;
                 let offer = s.link.offer.clone();
                 show = Some(s);
-                ws.send(send(&FromTv::Join { offer })?).await?;
+                say(&mut ws, &FromTv::Join { offer }).await?;
             }
             m @ (ToTv::Go { .. } | ToTv::Tab { .. }) => {
                 if let Some(s) = &mut stage {
@@ -514,6 +537,54 @@ mod tests {
             nearer(sdp, to),
             sdp.replace("203.0.113.9 40000", "10.0.0.5 40001")
         );
+    }
+
+    fn within(most: Duration, f: impl FnOnce() + Send + 'static) {
+        let (tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            f();
+            let _ = tx.send(());
+        });
+        done.recv_timeout(most).expect("the agent hangs");
+    }
+
+    /// What broke out of the browser stops the stage while the holder goes on: the orders pile up, and the agent, which ends all of it,
+    /// must come out of that.
+    #[test]
+    fn a_stopped_stage_does_not_stop_the_agent() {
+        within(3 * TAKES, || {
+            let (ours, _theirs) = UnixStream::pair().unwrap();
+            let mut s = Stage::new(Guard::hold(&[]).unwrap(), ours).unwrap();
+            let m = ToTv::Go {
+                kind: vesper_protocol::TvKind::Web,
+                target: "https://example.com/".into(),
+                new_tab: false,
+            };
+            while s.tell(&m).is_ok() {}
+        });
+    }
+
+    #[test]
+    fn a_stage_that_never_ends_its_line_does_not_either() {
+        within(UP + TAKES, || {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            let mut s = Stage::new(Guard::hold(&[]).unwrap(), ours).unwrap();
+            let (_tx, never) = std::sync::mpsc::channel::<()>();
+            std::thread::spawn(move || {
+                while (&theirs).write_all(b"r").is_ok() {
+                    let _ = never.recv_timeout(Duration::from_millis(500));
+                }
+            });
+            let m = ToTv::Open {
+                kind: vesper_protocol::TvKind::Web,
+                target: "https://example.com/".into(),
+                page: Some(1),
+            };
+            let e = s.open(&m).unwrap_err();
+            let kind = e.downcast_ref().map(std::io::Error::kind);
+            use std::io::ErrorKind::{InvalidInput, WouldBlock};
+            assert!(matches!(kind, Some(WouldBlock | InvalidInput)), "{e}");
+        });
     }
 
     /// The stage reads what the agent passes on: the two share the server's own messages.

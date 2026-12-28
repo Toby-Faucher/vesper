@@ -37,7 +37,9 @@ The person with the remote has tabs, back, forward, reload and one address bar a
 file plays it, a YouTube link goes to YouTube's own player, and words are looked for on DuckDuckGo. With the picture in focus Ctrl+L
 goes to the bar, Ctrl+R reloads, and Alt with an arrow goes back or forward. Ctrl+T and Ctrl+W stay with the person's own browser.
 
-Five tabs at most. Tabs that are not shown are frozen and silent, and a video in one stays paused when it is shown again. All of it is
+Words that look like an address at home or a password are refused, not looked for.
+
+Five tabs at most. Tabs that are not shown are frozen, and Chromium mutes them, and a video in one stays paused when it is shown again. All of it is
 gone when the browser closes. A machine whose CD is from before tabs goes on without them: rebuild the CD to get them.
 
 ## The two walls
@@ -110,7 +112,7 @@ forgets everything.
 
 `tv/nix/test.nix` runs the same script against the real machine, beside a small world of a home network, a tailnet address, a metadata
 address and a public site, with the wall outside on a bridge between them. Then it tries to get out: as the browser's user, as the
-agent, and as root with the inside wall gone, also with frames made by hand. It checks that a page's service leaves nothing behind, also when all programs of the browser's user are frozen. It takes the outside wall away at the end to show that the wall is what stopped it.
+agent, and as root with the inside wall gone, also with frames made by hand. It checks that a page's service leaves nothing behind, also when all programs of the browser's user are frozen: with stand-ins for the agent, and with the agent itself against a stand-in for the server. It takes the outside wall away at the end to show that the wall is what stopped it.
 The command is at its top. It needs KVM and is not in CI. `scripts/check-tv.sh` (CI: the desktop job) checks the program alone.
 
 `tv/nix/image-test.nix` starts the CD image with a seed disk, as in "Set it up", and checks that it reaches its server with the token.
@@ -142,6 +144,9 @@ IMDb's "are you human" page as the sixth). With a limit of 620 MB the kernel end
 Checked in that test: a page's user, the agent, and root with the inside wall gone reach no home, tailnet, metadata or host address, nor the home's own public one,
 and all of those answer once the outside wall is taken away. Files outside the video folder, Chromium's own pages and YouTube do not open,
 and a download leaves no file. The same holds for what the address bar is told to open, and no more than five tabs come up.
+Windows, links, back and forward from a page get to nothing blocked either: YouTube, Netflix, a home address as a plain number, inside an IPv6 address and behind a public name,
+files, Chromium's own pages, and `data:`. 25 pages of 400 MB, five at a time, do not end the TV (at the most 1724 MB used and 246 MB left; the kernel ended two of them). A page cannot be heard behind another tab with a small window (picture-in-picture),
+a named window, or by being busy without end, also in a frame of another site; and an address of 300 KB ends nothing.
 
 Not checked: a real graphics-heavy website, a film over 60 seconds, Firefox and the desktop app as viewers of the TV, viewers over the
 internet, and all of it on Proxmox.

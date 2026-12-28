@@ -362,6 +362,9 @@ impl TvSet {
             return Ok((TvKind::File, text.into()));
         }
         if !is_address(text) {
+            if is_private(text) {
+                return Err(NOT_A_SITE);
+            }
             return Ok((TvKind::Web, format!("{SEARCH}{}", encode(text, false))));
         }
         let target = encode(text, true);
@@ -392,16 +395,17 @@ impl TvSet {
             return false;
         }
         self.tabs = tabs;
-        if let (Some(now), Some(t)) = (&mut self.now, self.tabs.iter().find(|t| t.active))
-            && !t.url.is_empty()
-        {
-            now.kind = if t.url.contains("://") {
+        if let (Some(now), Some(t)) = (&mut self.now, self.tabs.iter().find(|t| t.active)) {
+            // No address: a page that has none yet, or one that cannot be told. The last one is no longer true either way.
+            now.kind = if t.url.is_empty() || t.url.contains("://") {
                 TvKind::Web
             } else {
                 TvKind::File
             };
             now.target = t.url.clone();
-            now.title = if t.title.is_empty() { &t.url } else { &t.title }
+            let name = [&t.title, &t.url].into_iter().find(|s| !s.is_empty());
+            now.title = name
+                .map_or("Website", |s| s.as_str())
                 .chars()
                 .take(TV_TITLE_MAX)
                 .collect();
@@ -535,12 +539,7 @@ impl TvSet {
             return Err(LONG_LINK);
         }
         let target = target.trim();
-        // One line: line breaks and other control characters become spaces.
-        let title: String = title
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .take(TV_TITLE_MAX)
-            .collect();
+        let title = one_line(title);
         let title = title.trim();
         match kind {
             TvKind::Youtube if !self.services.youtube => Err(YOUTUBE_OFF),
@@ -580,6 +579,27 @@ impl TvSet {
             }
         }
     }
+}
+
+/// A title as everyone sees it: line breaks and other control characters become spaces, and what cannot be seen goes. That also turns
+/// text around, so a page could be called something else than it reads.
+pub fn one_line(title: &str) -> String {
+    let unseen = |c: char| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+    };
+    title
+        .chars()
+        .filter(|c| !unseen(*c))
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .take(TV_TITLE_MAX)
+        .collect()
 }
 
 /// More than half of the call.
@@ -635,6 +655,28 @@ fn is_address(text: &str) -> bool {
         && (last.bytes().all(|b| !b.is_ascii_digit()) && last.len() > 1
             || last.starts_with("xn--")
             || host.parse::<std::net::Ipv4Addr>().is_ok())
+}
+
+/// Whether `text`, which is no address the TV opens, looks like one of someone's own: a name at home with a port, a password before
+/// an `@`, a slash too few. It is refused in words, as a search would tell a stranger.
+fn is_private(text: &str) -> bool {
+    if text.contains(char::is_whitespace) {
+        return false;
+    }
+    let low = text.to_ascii_lowercase();
+    let local = low
+        .strip_prefix("localhost")
+        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric()));
+    let port = |rest: &str| {
+        let port = rest.split(['/', '?', '#']).next().unwrap_or("");
+        !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+    };
+    let after = low.split_once(':').map(|(_, rest)| rest);
+    local
+        || low.starts_with('[')
+        || low.starts_with("http:")
+        || low.starts_with("https:")
+        || after.is_some_and(|rest| rest.contains('@') || port(rest))
 }
 
 /// `text` with percent codes for what an address cannot hold, or, unless it is an `address`, for all but letters and digits.
@@ -828,6 +870,25 @@ mod tests {
         ] {
             assert_eq!(meant(words), web(&format!("{SEARCH}{q}")), "{words}");
         }
+        for word in ["localhosting", "AC/DC", "note:this", "c:"] {
+            assert!(meant(word).1.starts_with(SEARCH), "{word}");
+        }
+        // Someone's own: never a search.
+        for private in [
+            "localhost",
+            "localhost:8123/?token=abc",
+            "LOCALHOST/x",
+            "nas:5000/photos",
+            "nas:5000?x",
+            "me:word@example.com/x",
+            "me:wo/rd@example.com",
+            "https:/example.com/secret",
+            "HTTP:example.com",
+            "[::1]/x",
+            "[fd00::1]:8080",
+        ] {
+            assert_eq!(tv.meant(private), Err(NOT_A_SITE), "{private}");
+        }
         assert_eq!(tv.meant("  "), Err(NOTHING_TYPED));
         assert_eq!(tv.meant(&"x".repeat(1001)), Err(LONG_LINK));
     }
@@ -988,6 +1049,27 @@ mod tests {
             Ok(Did::Changed)
         );
         assert!(tv.in_browser().is_none() && tv.orders().is_empty());
+    }
+
+    /// A link goes from a site the call trusts to an address that is too long to tell: the site's name does not stay.
+    #[test]
+    fn what_is_on_never_keeps_an_address_that_is_over() {
+        let t = Instant::now();
+        let mut tv = TvSet::new("a", 1, all(), t);
+        go(&mut tv, "a", "bank.example", false).unwrap();
+        tv.set_tabs(vec![TvTab {
+            title: "Bank".into(),
+            ..tab(1, "https://bank.example/", true)
+        }]);
+        tv.set_tabs(vec![TvTab {
+            title: String::new(),
+            ..tab(1, "", true)
+        }]);
+        let on = tv.state(1, t).now.unwrap();
+        assert_eq!(
+            (on.kind, on.target.as_str(), on.title.as_str()),
+            (TvKind::Web, "", "Website")
+        );
     }
 
     const FOUR: [&str; 4] = ["a", "b", "c", "d"];

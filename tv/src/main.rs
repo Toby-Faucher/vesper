@@ -1,6 +1,7 @@
 //! The TV's own machine (ADR 0023, docs/tv.md). Two programs in one, for two users of that machine: the browser's user
 //! never sees the token, and the token's user runs no page.
 
+mod above;
 mod agent;
 mod encode;
 mod guard;

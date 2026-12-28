@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process_group};
 use vesper_protocol::{ToTv, TvKind};
 
+use crate::above::Above;
 use crate::tabs::Tabs;
 use crate::{DISPLAY, HEIGHT, WIDTH, shared_dir, videos_dir};
 
@@ -100,8 +101,8 @@ pub fn line(from: &mut impl BufRead) -> Option<Vec<u8>> {
 const UP: &str = "up";
 /// The least between two lists of the tabs.
 const TELL: Duration = Duration::from_millis(100);
-/// How often Chromium is asked for the tabs' titles.
-const NAMES: Duration = Duration::from_millis(500);
+/// How often Chromium is asked for the tabs' titles, and told again which one is in front.
+const TICK: Duration = Duration::from_millis(500);
 /// The most a page takes to end, or to start.
 const PAGE: Duration = Duration::from_secs(8);
 
@@ -250,14 +251,17 @@ pub fn page() -> Result<(), String> {
     std::thread::spawn(move || read_orders(asks, &orders));
     std::thread::spawn(move || read_browser(from_browser, &tx));
     let videos = format!("file://{}/", videos_dir().display());
+    let above = Above::open().map_err(|e| e.to_string())?;
     let mut tabs = Tabs::start();
     let mut told = vec![];
     let mut tell_at = Instant::now();
     let mut ask_at = Instant::now();
     while !chromium.ended() {
         if Instant::now() >= ask_at {
-            tabs.ask_names();
-            ask_at = Instant::now() + NAMES;
+            // Without a screen there is no browser either.
+            above.close().map_err(|e| e.to_string())?;
+            tabs.tick();
+            ask_at = Instant::now() + TICK;
         }
         for m in tabs.out.drain(..) {
             // A pipe that broke is a Chromium that ended.
@@ -340,6 +344,8 @@ fn browser(url: &str, profile: &Path) -> Command {
             "--hide-crash-restore-bubble",
             "--disable-gpu",
             "--disable-smooth-scrolling",
+            // A window that a page fills itself and that stays in front of every tab (`above.rs` has the other kind).
+            "--disable-features=DocumentPictureInPictureAPI",
             "--autoplay-policy=no-user-gesture-required",
             "--window-position=0,0",
             "--ozone-platform=x11",

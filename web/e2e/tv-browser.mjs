@@ -4,6 +4,7 @@
 //
 // The TV's machine is started here (Linux: Xvfb, pulseaudio, parec and chromium on PATH, and the built tv/ program), or with
 // TV_MACHINE=1 is one that connects by itself: tv/nix/test.nix, which gives it the token and the address.
+// TV_ONLY=attack leaves out the other steps with tabs.
 // TV_OLD=1: the machine's program is one from before tabs (3.3.0).
 // Needs dist/ and a server like the other tests. TV_SHOTS=<dir> saves pictures and the frames of a recording. Run: node e2e/tv-browser.mjs
 import assert from 'node:assert/strict';
@@ -14,9 +15,10 @@ import { connect, createServer as createTcp } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hostile } from './fixtures/tv-hostile.mjs';
 import { browser, cli, cspViolations, openRoom, ORIGIN, signup, sleep, startServer, track, until } from './lib.mjs';
 
-const { TV_MACHINE, TV_OLD, TV_PAGE, TV_SHOTS, TV_BIN = fileURLToPath(new URL('../../tv/target/release/vesper-tv', import.meta.url)) } = process.env;
+const { TV_MACHINE, TV_OLD, TV_ONLY, TV_PAGE, TV_SHOTS, TV_BIN = fileURLToPath(new URL('../../tv/target/release/vesper-tv', import.meta.url)) } = process.env;
 const FILE = process.env.TV_FILE; // a video in the TV's folder, for example Big Buck Bunny
 const shot = async (page, name) => TV_SHOTS && page.screenshot({ path: `${TV_SHOTS}/${name}.png` });
 const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
@@ -30,7 +32,12 @@ const links = `<!doctype html><title>Links</title><style>body { margin: 0; backg
 <a href="/two" target="_blank">A link</a><button style="left: 640px" onclick="open('/three', '', 'width=500,height=400')">A window</button>
 <button style="left: 1280px" onclick="for (let i = 0; i < 30; i++) open('/many' + i, '', 'width=500,height=400')">Many</button>`;
 const plain = (path) => `<!doctype html><title>Page ${path}</title><body style="background: #261; color: #fff; font: 80px sans-serif">${path}</body>`;
+const reached = []; // whom the TV's browser asked, and for what
+const elsewhere = () => (TV_MACHINE ? 'http://203.0.113.10' : `http://localhost:${site.address().port}`); // the same server under another name
 const site = createServer((req, res) => {
+  reached.push(req.headers.host + req.url);
+  const bad = hostile[req.url.split('?')[0]];
+  if (bad) return res.writeHead(200, { 'content-type': 'text/html' }).end(bad.replace("src = '/", `src = '${elsewhere()}/`));
   if (req.url === '/time') return res.end(String(Date.now()));
   if (req.method !== 'POST') return res.writeHead(200, { 'content-type': 'text/html' }).end(req.url === '/' ? html : req.url === '/links' ? links : plain(req.url));
   let body = '';
@@ -379,6 +386,128 @@ try {
     assert.ok((await watch(b, 3)).tones.length >= 2, 'it is heard again');
     console.log('back on the first tab, it goes on: ok');
   };
+  // Pages that try to be heard behind another tab, to be taken for another page, or to end the TV.
+  const loud = (p) => p.evaluate(async () => {
+    const out = window.__out.find((x) => x.ctx.state === 'running');
+    const an = new AnalyserNode(out.ctx, { fftSize: 2048 });
+    window.__skip = true;
+    out.an.connect(an);
+    const b = new Float32Array(an.fftSize);
+    let most = 0;
+    for (const t0 = performance.now(); performance.now() - t0 < 1200; await new Promise((r) => setTimeout(r, 20))) {
+      an.getFloatTimeDomainData(b);
+      most = Math.max(most, ...b.map(Math.abs));
+    }
+    return most > 0.05;
+  });
+  const show = async (name) => { await tabs.getByRole('button', { name, exact: true }).click(); await front(name); };
+  const only = async (name) => {
+    await until('the others are closed', 15000, async () => {
+      const all = await names();
+      const i = all.findIndex((n) => n !== name);
+      // One that is closing already may go before the click.
+      if (i >= 0) await tabs.getByRole('button', { name: /^Close / }).nth(i).click({ timeout: 1000 }).catch(() => {});
+      await sleep(200);
+      return all.length === 1;
+    });
+    await front(name);
+  };
+  const press1 = async (x = 300) => { await b.mouse.click(...(await spot(b, x, 300))); await sleep(1200); };
+  const attack = async () => {
+    await only('Links');
+    for (const [path, title] of [['pip', 'Video'], ['pip-frame', 'Framed'], ['doc-pip', 'Document'], ['busy', 'Busy'], ['busy-frame', 'Holds busy']]) {
+      await add(page + path);
+      await front(title);
+      await until(`${path} is heard in front`, 5000, () => loud(b));
+      if (/pip/.test(path)) await press1();
+      const now = (await names()).at(-1);
+      await show('Links');
+      await sleep(1500);
+      assert.equal(await loud(b), false, `${path} is heard behind another tab`);
+      await tabs.getByRole('button', { name: `Close ${now}`, exact: true }).click();
+    }
+    console.log('small windows and busy pages are silent behind another tab: ok');
+    await only('Links');
+    await add(`${page}named`);
+    await front('Named');
+    await sleep(500);
+    await press1();
+    await front('Noise');
+    await show('Named');
+    await sleep(1500);
+    assert.equal(await loud(b), false, 'a named window is heard behind another tab');
+    await press1();
+    await front('Noise');
+    assert.equal(await address(b).inputValue(), `${page}noise`, 'the field names the page on the screen');
+    await until('it is heard in front', 4000, () => loud(b));
+    await show('Links');
+    await sleep(1500);
+    assert.equal(await loud(b), false, 'a named window that came back is heard behind another tab');
+    console.log('a named window comes to the front and the field says so, and is silent behind: ok');
+    await only('Links');
+    await add(`${page}long`);
+    await front('Long');
+    await sleep(4000);
+    await front('Long');
+    assert.equal((await names()).length, 2, 'the browser was started again');
+    assert.equal(await address(b).inputValue(), page, 'of an address without end the site is left');
+    console.log('an address without end ends nothing: ok');
+    await only('Links');
+  };
+  // Behind the machine's walls and the browser's policy: there each of these addresses is answered by the server here.
+  const blocked = async () => {
+    const no = ['http://youtube.com/no', 'http://www.netflix.com/no', 'http://10.77.0.1/no', 'http://172818433/no', 'http://[::ffff:10.77.0.1]/no', 'http://inside.test/no', 'file:///etc/passwd', 'chrome://version/', 'data:text/html,<title>no</title>'];
+    const to = async (url, x) => {
+      await address(b).fill(`${page}to?${encodeURIComponent(url)}`);
+      await b.keyboard.press('Enter');
+      await front('To');
+      await sleep(400);
+      await press1(x);
+    };
+    // Not at the cap, which would close a window too.
+    const one = async () => {
+      for (let n; (n = (await names()).length) > 1; ) {
+        await tabs.getByRole('button', { name: /^Close / }).last().click();
+        await until('one tab less', 5000, async () => (await names()).length < n);
+      }
+    };
+    for (const url of no) {
+      await one();
+      await to(url, 300);
+      await to(url, 1000);
+    }
+    await one();
+    await to('http://youtube.com/no', 1000);
+    await tv(b).getByRole('button', { name: 'Back' }).click();
+    await front('To');
+    await tv(b).getByRole('button', { name: 'Forward' }).click();
+    await sleep(1500);
+    await address(b).fill('http://[::ffff:10.77.0.1]/no');
+    await b.keyboard.press('Enter');
+    await sleep(1500);
+    assert.deepEqual(reached.filter((r) => r.endsWith('/no')), [], 'a page gets to what is blocked');
+    for (const x of [300, 1000]) await to(`${page}yes${x}`, x);
+    assert.equal(reached.filter((r) => /\/yes/.test(r)).length, 2, 'these buttons go nowhere: this proves nothing');
+    console.log('windows, links, back and forward to what is blocked: ok');
+    // More memory than the browser may have, in every tab, and one more window with each press.
+    await address(b).fill(`${page}heavy`);
+    await b.keyboard.press('Enter');
+    for (let i = 0; i < 12; i++) {
+      await press1(); // one more window, if the page is still there
+      const more = tv(b).getByRole('button', { name: 'New tab' });
+      if (await more.count()) await more.click();
+      await address(b).fill(`${page}heavy`);
+      await b.keyboard.press('Enter');
+      await sleep(1000);
+    }
+    const n = reached.filter((r) => r.endsWith('/heavy')).length;
+    assert.ok(n > 5, `only ${n} heavy pages were opened: this proves nothing`);
+    await address(b).fill(page);
+    await b.keyboard.press('Enter');
+    await front('TV test page');
+    await until('the TV is seen again', 15000, async () => (await watch(b, 1)).ages.length > 5);
+    console.log(`${n} pages of 400 MB do not end the TV: ok`);
+  };
   if (TV_OLD) {
     // A machine from before tabs: the address bar opens each page in place of the last.
     assert.equal(await tabs.count(), 0);
@@ -391,7 +520,12 @@ try {
     await tv(b).getByRole('button', { name: /^Close "/ }).click();
     await tv(b).getByText('Nothing is on.').waitFor();
     console.log('a machine from before tabs: ok');
-  } else await steer();
+  } else {
+    if (TV_ONLY !== 'attack') await steer();
+    else await add(`${page}links`).then(() => front('Links'));
+    await attack();
+    if (TV_MACHINE) await blocked();
+  }
 
   if (FILE) {
     const cut = await record(b, 'recording-film');

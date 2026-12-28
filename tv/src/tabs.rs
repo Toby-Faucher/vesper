@@ -1,12 +1,12 @@
 //! The tabs of one Chromium, steered over its DevTools pipe (ADR 0024). Pure state: what Chromium says comes in, what it is
 //! told goes to `out`, and `stage.rs` has the pipe. Every page target is a tab, whoever opened it: the address bar, a link or a
 //! script. A window of its own is made as big as the screen, so it is a tab like any other. One is on the screen; the others are
-//! frozen, which also ends their sound.
+//! frozen, and muted by Chromium itself: a page that is busy without end takes no word, not that it is frozen either.
 
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
-use vesper_protocol::{TvTab, TvTabTo};
+use vesper_protocol::{TV_TARGET_MAX, TV_TITLE_MAX, TvTab, TvTabTo};
 
 /// Most tabs of one browser. The machine has 2 GB: `docs/tv.md` has what each number of them took.
 pub const TABS: usize = 5;
@@ -21,6 +21,19 @@ struct Tab {
     url: String,
     frozen: bool,
     crashed: bool,
+    /// Whether it is on the screen was asked and not answered yet, and how often in a row it said yes while another one should be.
+    asking: bool,
+    seen: u8,
+}
+
+/// The connection to [`WORKER`].
+struct Worker {
+    target: String,
+    session: Option<String>,
+    /// It muted what it was told to, at least once.
+    works: bool,
+    /// Asked this often since it last answered.
+    asked: u8,
 }
 
 /// What an answer of Chromium's is for.
@@ -28,6 +41,12 @@ enum Asked {
     Session(String),
     Window,
     Shown,
+    /// The way to [`WORKER`].
+    Worker,
+    Hushed,
+    /// Whether a tab is seen, in two steps.
+    World(String),
+    Seen(String),
     Created,
     Names,
 }
@@ -36,6 +55,7 @@ enum Asked {
 pub struct Tabs {
     tabs: Vec<Tab>,
     shown: Option<String>,
+    worker: Option<Worker>,
     /// Where to go once the tab on the screen can be told.
     then: Option<String>,
     asked: HashMap<u64, Asked>,
@@ -56,20 +76,150 @@ fn is_page(info: &Value) -> Option<bool> {
     (!url.is_empty() || info["openerId"].is_string()).then_some(true)
 }
 
+/// A worker of an extension that is a part of Chromium and is always there. An extension may mute tabs, which nothing else can, and
+/// the policy lets in no other one. Only the DevTools pipe gets to it.
+const WORKER: &str = "chrome-extension://nkeimhogjdpnpccoofpliimaahmaaome/";
+/// Asked this often without an answer, it is taken for one that gives none.
+const PATIENCE: u8 = 6;
+const HUSH: &str = "(async () => {
+    const front = await chrome.windows.getLastFocused();
+    for (const t of await chrome.tabs.query({})) {
+        const muted = !(t.active && t.windowId === front.id);
+        if (t.mutedInfo.muted !== muted) await chrome.tabs.update(t.id, { muted });
+    }
+})()";
+
+/// What Chromium tells of. A page can have any number of frames, and each would be told.
+fn kinds() -> Value {
+    json!([{ "type": "page" }, { "type": "service_worker" }])
+}
+
+/// Where a page is, as the call is told. A page can make its own address as long as it likes (`history.replaceState`), and what goes
+/// to the server has a limit: of one that is too long only the site is left, or nothing.
+fn short(url: &str) -> String {
+    if url.len() <= TV_TARGET_MAX {
+        return url.into();
+    }
+    let site = url.split_once("://").and_then(|(scheme, rest)| {
+        let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+        matches!(scheme, "http" | "https").then(|| format!("{scheme}://{host}/"))
+    });
+    site.filter(|s| s.len() <= TV_TARGET_MAX)
+        .unwrap_or_default()
+}
+
+/// The tabs as the page's side said them, held to the limits again: something that broke out of the browser could have said them.
+pub fn capped(mut tabs: Vec<TvTab>) -> Vec<TvTab> {
+    tabs.truncate(TABS);
+    for t in &mut tabs {
+        t.title = t.title.chars().take(TV_TITLE_MAX).collect();
+        t.url = short(&t.url);
+    }
+    tabs
+}
+
 impl Tabs {
     pub fn start() -> Tabs {
         let mut t = Tabs::default();
         t.tell(
             None,
             "Target.setDiscoverTargets",
-            json!({ "discover": true }),
+            json!({ "discover": true, "filter": kinds() }),
         );
         t
     }
 
-    /// Asks what the tabs are called. Chromium says by itself when a page has another address, not another title.
-    pub fn ask_names(&mut self) {
-        self.ask("Target.getTargets", json!({}), Asked::Names);
+    /// What is due twice a second. Chromium says by itself when a page has another address, not another title. And it does not say
+    /// when a page brings a tab back to the front by the window's name, which also ends that tab's freeze. So each is asked whether it
+    /// is seen, and the hidden ones are frozen again, whatever is known of them.
+    pub fn tick(&mut self) {
+        self.ask(
+            None,
+            "Target.getTargets",
+            json!({ "filter": kinds() }),
+            Asked::Names,
+        );
+        self.hush();
+        if self.tabs.len() < 2 {
+            return;
+        }
+        for i in 0..self.tabs.len() {
+            let t = &mut self.tabs[i];
+            if let (Some(s), false) = (t.session.clone(), t.asking) {
+                t.asking = true;
+                let target = t.target.clone();
+                // A world of its own: the page cannot change what `document` says there. The frame of a page has the page's name.
+                self.ask(
+                    Some(&s),
+                    "Page.createIsolatedWorld",
+                    json!({ "frameId": target, "worldName": "tv" }),
+                    Asked::World(target),
+                );
+            }
+        }
+    }
+
+    fn find_worker(&mut self, info: &Value) {
+        let ours = info["url"].as_str().is_some_and(|u| u.starts_with(WORKER));
+        if let (true, None, Some(t)) = (ours, &self.worker, info["targetId"].as_str()) {
+            self.worker = Some(Worker {
+                target: t.into(),
+                session: None,
+                works: false,
+                asked: 0,
+            });
+            let of = json!({ "targetId": t, "flatten": true });
+            self.ask(None, "Target.attachToTarget", of, Asked::Worker);
+        }
+    }
+
+    /// Has Chromium mute every tab but the one in front.
+    fn hush(&mut self) {
+        let Some(w) = &mut self.worker else { return };
+        if let Some(s) = w.session.clone() {
+            w.asked += 1;
+            // One that was there before it was ready never answers. The next look at what there is finds it again.
+            if w.asked > PATIENCE {
+                self.worker = None;
+                self.tell(None, "Target.detachFromTarget", json!({ "sessionId": s }));
+                return;
+            }
+            self.ask(
+                Some(&s),
+                "Runtime.evaluate",
+                json!({ "expression": HUSH, "awaitPromise": true }),
+                Asked::Hushed,
+            );
+        }
+    }
+
+    /// Most tabs there can be now. Without a way to mute them there is no tab behind another.
+    fn most(&self) -> usize {
+        match &self.worker {
+            Some(w) if w.works => TABS,
+            _ => 1,
+        }
+    }
+
+    /// Whether `target` says it is seen. One that Chromium put in front by itself becomes the shown one, so the call is told the truth.
+    /// Only the second time in a row: while tabs change, an answer can be from before.
+    fn seen(&mut self, target: &str, visible: bool) {
+        let shown = self.shown.as_deref() == Some(target);
+        if shown && visible {
+            self.tabs.iter_mut().for_each(|t| t.seen = 0);
+        }
+        let Some(i) = self.at(target) else { return };
+        self.tabs[i].asking = false;
+        if !shown {
+            self.tabs[i].seen = if visible { self.tabs[i].seen + 1 } else { 0 };
+            if self.tabs[i].seen > 1 {
+                self.show(target.into());
+            } else if !visible {
+                // Whatever is known of it: Chromium may have woken it.
+                self.tabs[i].frozen = false;
+                self.freeze(i, true);
+            }
+        }
     }
 
     fn tell(&mut self, session: Option<&str>, method: &str, params: Value) -> u64 {
@@ -82,8 +232,8 @@ impl Tabs {
         self.sent
     }
 
-    fn ask(&mut self, method: &str, params: Value, why: Asked) {
-        let id = self.tell(None, method, params);
+    fn ask(&mut self, session: Option<&str>, method: &str, params: Value, why: Asked) {
+        let id = self.tell(session, method, params);
         self.asked.insert(id, why);
     }
 
@@ -94,21 +244,24 @@ impl Tabs {
     /// The tabs for the people in the call. `videos` is the folder's address, which its files are shown without.
     pub fn list(&self, videos: &str) -> Vec<TvTab> {
         let file = |url: &str| url.strip_prefix(videos).map(plain);
-        self.tabs
-            .iter()
-            .map(|t| TvTab {
-                id: t.id,
-                title: t.title.clone(),
-                url: file(&t.url).unwrap_or_else(|| t.url.clone()),
-                active: self.shown.as_deref() == Some(&t.target),
-            })
-            .collect()
+        let tabs = self.tabs.iter().map(|t| TvTab {
+            id: t.id,
+            title: t.title.clone(),
+            url: file(&t.url).unwrap_or_else(|| t.url.clone()),
+            active: self.shown.as_deref() == Some(&t.target),
+        });
+        capped(tabs.collect())
     }
 
     /// Go to `url`, which the caller has checked: in a tab of its own, or in the one on the screen.
     pub fn go(&mut self, url: String, new_tab: bool) {
-        if new_tab && self.tabs.len() < TABS {
-            self.ask("Target.createTarget", json!({ "url": url }), Asked::Created);
+        if new_tab && self.tabs.len() < self.most() {
+            self.ask(
+                None,
+                "Target.createTarget",
+                json!({ "url": url }),
+                Asked::Created,
+            );
             return;
         }
         self.then = Some(url);
@@ -148,9 +301,12 @@ impl Tabs {
         {
             self.tell(Some(&s), "Page.reload", json!({}));
         }
+        self.tabs[i].asking = false;
+        self.tabs.iter_mut().for_each(|t| t.seen = 0);
         self.shown = Some(target.clone());
         // The others are frozen once it is in front: a page that is seen cannot be.
         self.ask(
+            None,
             "Target.activateTarget",
             json!({ "targetId": target }),
             Asked::Shown,
@@ -187,7 +343,7 @@ impl Tabs {
         if self.at(&target).is_some() {
             return self.name(info);
         }
-        if self.tabs.len() >= TABS {
+        if self.tabs.len() >= self.most() {
             self.tell(None, "Target.closeTarget", json!({ "targetId": target }));
             // It came up in front.
             if let Some(shown) = self.shown.clone() {
@@ -204,15 +360,18 @@ impl Tabs {
             url: String::new(),
             frozen: false,
             crashed: false,
+            asking: false,
+            seen: 0,
         });
         self.name(info);
         let of = json!({ "targetId": target });
         self.ask(
+            None,
             "Target.attachToTarget",
             json!({ "targetId": target, "flatten": true }),
             Asked::Session(target.clone()),
         );
-        self.ask("Browser.getWindowForTarget", of, Asked::Window);
+        self.ask(None, "Browser.getWindowForTarget", of, Asked::Window);
         self.show(target);
     }
 
@@ -223,11 +382,12 @@ impl Tabs {
             return;
         };
         let text = |k: &str| info[k].as_str().unwrap_or("").to_string();
-        t.url = text("url");
+        let url = text("url");
         // Until a page has a title, Chromium gives a part of its address as one.
         t.title = Some(text("title"))
-            .filter(|title| !(title.contains('.') && t.url.contains(title.as_str())))
+            .filter(|title| !(title.contains('.') && url.contains(title.as_str())))
             .unwrap_or_default();
+        t.url = url;
     }
 
     /// Takes one message of Chromium's.
@@ -242,7 +402,10 @@ impl Tabs {
         let target = p["targetId"].as_str();
         match m["method"].as_str().unwrap_or("") {
             "Target.targetCreated" | "Target.targetInfoChanged" => {
-                if is_page(&p["targetInfo"]) == Some(true) {
+                let info = &p["targetInfo"];
+                if info["type"] == "service_worker" {
+                    self.find_worker(info);
+                } else if is_page(&p["targetInfo"]) == Some(true) {
                     self.add(&p["targetInfo"]);
                 } else {
                     // One that was a page and is one of Chromium's own now keeps its place.
@@ -255,6 +418,9 @@ impl Tabs {
                 }
             }
             "Target.targetDestroyed" => {
+                if self.worker.as_ref().map(|w| w.target.as_str()) == target {
+                    self.worker = None;
+                }
                 let Some(i) = target.and_then(|t| self.at(t)) else {
                     return;
                 };
@@ -294,9 +460,40 @@ impl Tabs {
                     );
                 }
             }
-            Asked::Shown => self.freeze_others(),
+            Asked::Shown => {
+                self.hush();
+                self.freeze_others();
+            }
+            Asked::Worker => {
+                if let Some(w) = &mut self.worker {
+                    w.session = result["sessionId"].as_str().map(String::from);
+                }
+            }
+            Asked::Hushed => {
+                if let Some(w) = &mut self.worker {
+                    w.asked = 0;
+                    w.works = result["result"].is_object() && result["exceptionDetails"].is_null();
+                }
+            }
+            Asked::World(target) => {
+                let world = result["executionContextId"].as_i64();
+                let session = self.at(&target).and_then(|i| self.tabs[i].session.clone());
+                match (world, session) {
+                    (Some(world), Some(s)) => self.ask(
+                        Some(&s),
+                        "Runtime.evaluate",
+                        json!({ "contextId": world, "expression": "document.visibilityState" }),
+                        Asked::Seen(target),
+                    ),
+                    _ => self.seen(&target, false),
+                }
+            }
+            Asked::Seen(target) => {
+                self.seen(&target, result["result"]["value"] == "visible");
+            }
             Asked::Names => {
                 for info in result["targetInfos"].as_array().into_iter().flatten() {
+                    self.find_worker(info);
                     self.name(info);
                 }
             }
@@ -342,15 +539,26 @@ mod tests {
         pages: Vec<String>,
         front: String,
         frozen: Vec<String>,
+        muted: Vec<String>,
         made: usize,
+        /// It has no worker that mutes tabs.
+        bare: bool,
     }
 
     impl Fake {
         fn new() -> Fake {
+            Fake::with(Tabs::start(), false)
+        }
+
+        fn with(tabs: Tabs, bare: bool) -> Fake {
             let mut f = Fake {
-                tabs: Tabs::start(),
+                tabs,
+                bare,
                 ..Fake::default()
             };
+            f.run();
+            f.tabs.tick();
+            f.run();
             f.open("https://first.example/", None);
             f
         }
@@ -375,6 +583,7 @@ mod tests {
         fn close(&mut self, t: &str) {
             self.pages.retain(|p| p != t);
             self.frozen.retain(|p| p != t);
+            self.muted.retain(|p| p != t);
             self.say("Target.targetDestroyed", json!({ "targetId": t }));
         }
 
@@ -387,6 +596,30 @@ mod tests {
                     let of = m["sessionId"].as_str().unwrap_or("").replace("S-", "");
                     let mut answer = json!({});
                     match method.as_str() {
+                        "Target.setDiscoverTargets" if !self.bare => {
+                            let url = format!("{WORKER}thunk.js");
+                            let info =
+                                json!({ "targetId": "W", "type": "service_worker", "url": url });
+                            let m = json!({ "targetInfo": info });
+                            self.tabs
+                                .hear(&json!({ "method": "Target.targetCreated", "params": m }));
+                        }
+                        "Page.createIsolatedWorld" => {
+                            answer = json!({ "executionContextId": 7 });
+                        }
+                        "Runtime.evaluate" if of == "W" => {
+                            self.muted = self.pages.clone();
+                            self.muted.retain(|p| *p != self.front);
+                            answer = json!({ "result": { "type": "undefined" } });
+                        }
+                        "Runtime.evaluate" => {
+                            let seen = if of == self.front {
+                                "visible"
+                            } else {
+                                "hidden"
+                            };
+                            answer = json!({ "result": { "value": seen } });
+                        }
                         "Target.attachToTarget" => {
                             answer = json!({ "sessionId": format!("S-{t}") });
                         }
@@ -397,8 +630,8 @@ mod tests {
                         "Target.activateTarget" => self.front = t.clone(),
                         "Page.setWebLifecycleState" => {
                             self.frozen.retain(|f| *f != of);
-                            if p["state"] == "frozen" {
-                                assert_ne!(of, self.front, "a page in front does not freeze");
+                            // One that is seen does not freeze.
+                            if p["state"] == "frozen" && of != self.front {
                                 self.frozen.push(of.clone());
                             }
                         }
@@ -428,6 +661,8 @@ mod tests {
             assert_eq!(self.tabs.shown.as_ref(), Some(&self.front));
             assert_eq!(l.len(), self.pages.len());
             assert_eq!(self.frozen.len() + 1, self.pages.len(), "{:?}", self.frozen);
+            assert_eq!(self.muted.len() + 1, self.pages.len(), "{:?}", self.muted);
+            assert!(!self.muted.contains(&self.front));
         }
     }
 
@@ -448,8 +683,9 @@ mod tests {
             ]
         );
         assert_eq!(f.tabs.list("")[1].title, "", "an address is no title");
-        f.tabs.ask_names();
-        let id = f.tabs.out.pop().unwrap()["id"].clone();
+        f.tabs.tick();
+        let id = f.tabs.out[0]["id"].clone();
+        f.tabs.out.clear();
         let info = json!({ "targetId": two, "url": "https://two.example/", "title": "Two" });
         f.tabs
             .hear(&json!({ "id": id, "result": { "targetInfos": [info] } }));
@@ -509,6 +745,7 @@ mod tests {
             ("page", "devtools://devtools/x"),
             ("page", ""),
             ("service_worker", "https://first.example/w.js"),
+            ("service_worker", "chrome-extension://other/w.js"),
             ("iframe", "https://ads.example/"),
         ] {
             let info = json!({ "targetId": "X", "type": kind, "url": url, "title": "" });
@@ -522,11 +759,7 @@ mod tests {
         let mut t = Tabs::start();
         t.go("https://a.example/".into(), false);
         assert_eq!(t.out.len(), 1, "there is no tab to tell");
-        let mut f = Fake {
-            tabs: t,
-            ..Fake::default()
-        };
-        f.open("https://first.example/", None);
+        let mut f = Fake::with(t, false);
         let went = |f: &Fake, m: &str| f.told.iter().filter(|(t, _)| t == m).count();
         assert_eq!(went(&f, "Page.navigate"), 1);
         f.open("https://b.example/", None);
@@ -536,6 +769,116 @@ mod tests {
         f.run();
         assert_eq!(went(&f, "Page.reload"), 1);
         f.sound();
+    }
+
+    /// `open(address, name)` a second time: Chromium wakes that tab and puts it in front, and tells nobody.
+    #[test]
+    fn a_tab_that_comes_to_the_front_by_itself_is_the_shown_one() {
+        let mut f = Fake::new();
+        let two = f.open("https://two.example/", Some("T1"));
+        f.tabs.tab(1, TvTabTo::Show);
+        f.run();
+        f.front = two.clone();
+        f.frozen.clear();
+        f.muted.clear();
+        f.tabs.tick();
+        f.run();
+        assert!(f.list()[0].2, "one answer can be from before");
+        assert_eq!(f.muted, ["T1"], "but the sound is right at once");
+        f.tabs.tick();
+        f.run();
+        assert!(f.list()[1].2);
+        f.sound();
+        // One that only woke up is frozen again.
+        f.frozen.clear();
+        f.tabs.tick();
+        f.run();
+        f.sound();
+        assert_eq!(f.front, two);
+        // Not put in front again for that: it would close a list that is open on the page.
+        let shows = |f: &Fake| {
+            f.told
+                .iter()
+                .filter(|(m, _)| m == "Target.activateTarget")
+                .count()
+        };
+        let before = shows(&f);
+        f.tabs.tick();
+        f.run();
+        assert_eq!(shows(&f), before);
+    }
+
+    #[test]
+    fn without_a_way_to_mute_them_there_is_one_tab() {
+        let mut f = Fake::with(Tabs::start(), true);
+        f.open("https://two.example/", Some("T1"));
+        f.tabs.go("https://three.example/".into(), true);
+        f.run();
+        assert_eq!((f.list().len(), f.pages.len()), (1, 1));
+        assert_eq!(f.told.last().unwrap().0, "Page.navigate");
+        // One that does not answer is let go of, and found again.
+        let mut f = Fake::new();
+        f.tabs.worker.as_mut().unwrap().works = false;
+        for _ in 0..PATIENCE {
+            f.tabs.hush();
+        }
+        f.tabs.out.clear();
+        f.open("https://two.example/", Some("T1"));
+        assert!(f.tabs.worker.is_none());
+        assert_eq!(f.pages.len(), 1);
+        let info = json!({ "targetId": "W", "type": "service_worker", "url": format!("{WORKER}thunk.js") });
+        f.say("Target.targetInfoChanged", json!({ "targetInfo": info }));
+        f.tabs.tick();
+        f.run();
+        f.open("https://two.example/", Some("T1"));
+        assert_eq!(f.pages.len(), 2);
+    }
+
+    /// The server hangs up on a message over its limit, and the stage takes a longer line for a page that ended.
+    #[test]
+    fn a_page_cannot_say_more_than_the_server_takes() {
+        let mut f = Fake::new();
+        for _ in 1..TABS {
+            f.open("https://more.example/", None);
+        }
+        let long = "\u{1}".repeat(300_000);
+        for i in 1..=TABS {
+            let url = format!("https://user:word@site.example/?{long}");
+            let info =
+                json!({ "targetId": format!("T{i}"), "type": "page", "url": url, "title": long });
+            f.say("Target.targetInfoChanged", json!({ "targetInfo": info }));
+        }
+        let list = f.tabs.list("file:///videos/");
+        assert_eq!(
+            list[0].url, "https://site.example/",
+            "where it is stays true"
+        );
+        let text = serde_json::to_string(&list).unwrap();
+        assert!(
+            text.len() < vesper_protocol::MAX_MSG_BYTES / 4,
+            "{}",
+            text.len()
+        );
+        for (url, is) in [
+            (format!("https://{}/", "h".repeat(2000)), ""),
+            (format!("data:text/html,{long}"), ""),
+            (format!("file:///videos/{long}"), ""),
+            (format!("https://a.example/{}", "x".repeat(900)), "="),
+        ] {
+            assert_eq!(short(&url), if is == "=" { &url } else { is });
+        }
+        // The same from something that is no Chromium any more.
+        let bad = TvTab {
+            id: 1,
+            title: long.clone(),
+            url: long,
+            active: true,
+        };
+        let bad = capped(vec![bad; 1000]);
+        assert_eq!(
+            (bad.len(), bad[0].title.chars().count(), bad[0].url.len()),
+            (TABS, TV_TITLE_MAX, 0)
+        );
     }
 
     #[test]

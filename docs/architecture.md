@@ -797,7 +797,7 @@ Alt+1; both pages start it; Admin > Sounds lists it), and on the desktop `sounds
   From the holder it opens at once, from anyone else it is a suggestion. An address of the holder's counts as an ordinary message for the limit below; a
   YouTube link counts as a suggestion.
 - Tabs: `tv_tab { tab, to }` (`show` or `close`, holder). `Tv.tabs` has them while the browser is on, `Tv.tabs_max` is how many the machine takes.
-  `Tv.now` follows the tab on the screen. What wins a vote opens as a new tab.
+  `Tv.now` follows the tab on the screen; its `target` is empty while that has no address that can be told. What wins a vote opens as a new tab.
 - The remote: `tv_pass { user_id }` (holder), `tv_take` (when free, or a moderator), `tv_close` and
   `tv_set { playing, position_ms }` (holder). `Voice::tv` checks the holder for each message. When the holder leaves, it is free.
 - The clock (`TvClock`) is relative to when it was sent, so clients need no server time. A `countdown` card counts in 3 s each
@@ -816,7 +816,7 @@ Alt+1; both pages start it; Admin > Sounds lists it), and on the desktop `sounds
   enters the call as the participant "Vesper TV" on a send-only SFU session (`SfuHandle::join_send_only`: it is offered nobody's
   tracks). Then `share` starts an ordinary share with sound. `Tv.screen` is its `user_id`, so the web app shows that share in the
   TV's panel (`TvScreen.svelte`) and not among the shared screens. In a browser that runs, `go` and `tab` steer it and the machine answers with
-  `tabs`, at most every 300 ms. `open` numbers the browser (`page`) and `tabs` says the number back; what is over the limit or about an earlier one is dropped. There is one machine, so one call at a time has it.
+  `tabs`, at most every 300 ms, held to the limits of `tv.rs` there and here. `open` numbers the browser (`page`) and `tabs` says the number back; what is over the limit or about an earlier one is dropped. There is one machine, so one call at a time has it.
 - `tv_input { input }` (a move, a button, a wheel step, a key, back, forward, reload, close page) goes to the machine only from the
   holder, checked for each message (`Voice::tv_input`). Anything else is dropped without an error. It has a budget of its own: 90 a
   second. When the remote changes hands the machine gets `release` and lets go of every key and button, and input
