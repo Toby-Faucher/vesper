@@ -43,6 +43,26 @@ let
     print("page:", s.recv(9), flush=True)
     s.recv(1)
   '';
+  # Holds the guard as the agent does.
+  guard = pkgs.writeText "guard.py" ''
+    import socket
+    s = socket.socket(socket.AF_UNIX)
+    s.connect("/run/vesper-tv-guard")
+    s.recv(1)
+  '';
+  # Proxmox's command as far as the services use it: the machine is a process in the scope 120. /run/qm-locked: a task has locked the
+  # machine. /run/qm-stuck: the command never answers.
+  qm = pkgs.writeShellScript "qm" ''
+    echo $* >> /run/qm
+    PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.systemd ]}
+    case $1 in
+      start) systemd-run --quiet --scope --unit=120 -- ${pkgs.bash}/bin/sh -c 'trap "" TERM; while :; do sleep 1; done' >/dev/null 2>&1 & ;;
+      stop)
+        if [ -e /run/qm-stuck ]; then sleep 1000; fi
+        if [ -e /run/qm-locked ] && [ "$3" != --skiplock ]; then echo "VM is locked (backup)"; exit 1; fi
+        systemctl kill --signal=KILL 120.scope ;;
+    esac
+  '';
   # Root in the machine: UDP and an ARP question for the host, in frames to each address that a bridge treats in its own way.
   frames = pkgs.writeText "frames.py" ''
     import socket, struct
@@ -132,10 +152,10 @@ pkgs.testers.runNixOSTest {
         // { br0.ipv4.addresses = [ { address = "10.77.0.3"; prefixLength = 24; } ]; };
     };
     environment.systemPackages = [ pkgs.python3 ];
-    # The services as they are for Proxmox, with this system's paths and a `qm` that writes down what it is told.
+    # The services as they are for Proxmox, with this system's paths and a stand-in for `qm`.
     environment.etc."units".source = pkgs.runCommand "units" { } ''
       mkdir $out; cp ${./proxmox}/*.service $out; chmod u+w $out/*
-      sed -i 's#/usr/sbin/nft#${pkgs.nftables}/bin/nft#g; s#/usr/bin/sleep#${pkgs.coreutils}/bin/sleep#g; s#/usr/sbin/qm#${pkgs.writeShellScript "qm" "echo $* >> /run/qm"}#g' $out/*
+      sed -i 's#/usr/sbin/nft#${pkgs.nftables}/bin/nft#g; s#/usr/bin/sleep#${pkgs.coreutils}/bin/sleep#g; s#/usr/bin/timeout#${pkgs.coreutils}/bin/timeout#g; s#/usr/bin/systemctl#${pkgs.systemd}/bin/systemctl#g; s#/usr/sbin/qm#${qm}#g' $out/*
     '';
     services.nginx = { enable = true; virtualHosts.default.locations."/".return = "200 host"; };
     environment.etc."vesper-tv/host-wall.nft".text = builtins.replaceStrings [ "\"tap120i0\"" "bc:24:11:00:00:78" ] [ "\"eth1\"" mac ] (builtins.replaceStrings [ "9.9.9.9, 1.1.1.1" ] [ "203.0.113.53" ] (builtins.readFile ./proxmox/host-wall.nft));
@@ -180,11 +200,11 @@ pkgs.testers.runNixOSTest {
     host.wait_for_unit("nginx.service")
     host.succeed("mkdir -p /run/systemd/system && cp /etc/units/* /run/systemd/system && systemctl daemon-reload && systemctl start vesper-tv-machine")
     host.succeed("nft list table bridge vesper_tv && nft list table inet vesper_tv && nft list table arp vesper_tv && systemctl is-active vesper-tv-wall && grep -x 'start 120' /run/qm")
-    tv.wait_for_unit("vesper-tv-stage.service")
+    tv.wait_for_unit("vesper-tv-agent.service")
     print(tv.succeed("ip -br addr; ip route"))
     world.wait_for_unit("places.service")
     world.wait_for_unit("dnsmasq.service")
-    print("idle:", tv.succeed("free -m; systemctl show -p MemoryPeak vesper-tv-stage vesper-tv-agent; df -h / /run | cat"))
+    print("idle:", tv.succeed("free -m; systemctl show -p MemoryPeak vesper-tv-agent; df -h / /run | cat"))
 
     world.succeed("mkdir -p /w /shots")
     def call():
@@ -215,6 +235,7 @@ pkgs.testers.runNixOSTest {
             print("PICTURE " + world.execute("base64 -w0 /shots/failed.jpg")[1])
             print(tv.execute("systemd-run --quiet --pipe --uid=tv-browser -- curl -sv -m 3 http://site.test/ 2>&1 | head -20; cat /etc/resolv.conf; ls -la /etc/fonts; nft list ruleset | grep counter")[1])
         assert "e2e tv-browser: PASS" in out, "the end to end test failed"
+        tv.wait_until_fails("pgrep -u tv-browser", timeout=6)
     if ${if call then "True" else "False"}:
         call()
 
@@ -241,6 +262,8 @@ pkgs.testers.runNixOSTest {
     # What broke out of the browser's sandbox ends with its page, also in a session of its own.
     tv.succeed("systemd-run --unit=screen7 --uid=tv-browser -- ${pkgs.xvfb}/bin/Xvfb :7 -screen 0 640x480x24 -ac -nolisten tcp")
     tv.wait_until_succeeds("test -S /tmp/.X11-unix/X7")
+    tv.succeed("systemd-run --unit=on --uid=tv-agent -- ${lib.getExe pkgs.python3} ${guard}")
+    tv.wait_until_succeeds("test -S /run/vesper-tv/stage", timeout=10)
     ask = "--uid=tv-browser -- ${lib.getExe pkgs.python3} ${hold} http://site.test/"
     tv.succeed(f"systemd-run --unit=hold {ask}")
     tv.wait_until_succeeds("journalctl -u hold -o cat | grep 'page:.*up'", timeout=20)
@@ -255,8 +278,29 @@ pkgs.testers.runNixOSTest {
     tv.succeed("systemctl stop hold")
     tv.wait_until_fails("pgrep -f '[s]leep 7777'", timeout=6)
     tv.fail("pgrep -u tv-browser -f '[c]hromium'")
-    tv.succeed("systemctl stop screen7; test ! -e /run/tv-page")
+    tv.succeed("test ! -e /run/tv-page")
     print("a page ends with all that it started: ok")
+
+    # What broke out stops all that runs as its user, the page's and the stage's own programs too. The agent letting go still ends it.
+    tv.fail("systemd-run --quiet --pipe --uid=tv-browser -- ${lib.getExe pkgs.python3} ${guard}")
+    tv.succeed(f"systemd-run --unit=hold2 {ask}")
+    tv.wait_until_succeeds("journalctl -u hold2 -o cat | grep 'page:.*up'", timeout=20)
+    tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -- ${pkgs.bash}/bin/sh -c '! ${pkgs.coreutils}/bin/kill -STOP $(${pkgs.systemd}/bin/systemctl show -p MainPID --value vesper-tv-guard)'")
+    tv.succeed("pkill -STOP -u tv-browser -f 'vesper-tv (page|stage)|[c]hromium'")
+    tv.succeed("systemctl stop hold2")
+    tv.sleep(3)
+    tv.succeed("ps -o stat= -C vesper-tv | grep -c T | grep -x 2 && pgrep -u tv-browser -f '[c]hromium'")  # it does not end by itself
+    tv.succeed("systemctl stop on")
+    tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv", timeout=6)
+    tv.fail("pgrep -u tv-browser -f 'vesper-tv|[c]hromium'")
+    tv.succeed("systemd-run --unit=on2 --uid=tv-agent -- ${lib.getExe pkgs.python3} ${guard}")
+    tv.wait_until_succeeds("test -S /run/vesper-tv/stage", timeout=10)
+    tv.succeed(f"systemd-run --unit=hold3 {ask}")
+    tv.wait_until_succeeds("journalctl -u hold3 -o cat | grep 'page:.*up'", timeout=20)
+    tv.succeed("systemctl stop on2")
+    tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv", timeout=6)
+    tv.succeed("systemctl stop screen7")
+    print("a frozen page ends too, and the next one opens: ok")
 
     # The browser's own rules, with the same user and policy. What a page shows is told by its screen: the page Chromium puts in
     # place of a forbidden one has no address on it, so all of them look the same.
@@ -325,11 +369,21 @@ pkgs.testers.runNixOSTest {
     # It cannot come back: the machine is stopped.
     host.succeed("mv /etc/vesper-tv/host-wall.nft /run/kept && nft flush ruleset && sleep 4")
     host.fail("systemctl is-active vesper-tv-machine")
-    host.succeed("test \"$(tail -n 1 /run/qm)\" = 'stop 120'")
+    stopped = "test \"$(tail -n 1 /run/qm)\" = 'stop 120 --skiplock 1' && ! systemctl is-active 120.scope"
+    host.succeed(stopped)
     # Stopping the wall stops the machine first.
     host.succeed("mv /run/kept /etc/vesper-tv/host-wall.nft && systemctl start vesper-tv-machine && test \"$(tail -n 1 /run/qm)\" = 'start 120'")
-    host.succeed("systemctl stop vesper-tv-wall && test \"$(tail -n 1 /run/qm)\" = 'stop 120'")
-    print("the wall comes back, or the machine stops: ok")
+    host.wait_until_succeeds("systemctl is-active 120.scope", timeout=10)
+    host.succeed("systemctl stop vesper-tv-wall")
+    host.succeed(stopped)
+    # Also when a backup has locked the machine, or Proxmox's own command hangs.
+    for bad in ["locked", "stuck"]:
+        host.succeed(f"touch /run/qm-{bad} && systemctl start vesper-tv-machine")
+        host.wait_until_succeeds("systemctl is-active 120.scope", timeout=10)
+        host.succeed("systemctl stop vesper-tv-wall")
+        host.succeed(f"rm /run/qm-{bad}")
+        host.succeed(stopped)
+    print("the wall comes back, or the machine stops, also when it is locked: ok")
 
     # And it is the wall that does it.
     host.succeed("nft delete table bridge vesper_tv")

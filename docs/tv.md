@@ -15,16 +15,19 @@ person with the remote -- tv_input --> server -- /ws/tv --> agent -- XTEST --> X
 everyone who watches  <-- share, VP8 and Opus -- server <-- UDP -- agent <-- screen and sound --'
 ```
 
-`tv/` is one program with three roles, for two users of the machine:
+`tv/` is one program with four roles, for two users of the machine:
 
 - `vesper-tv stage`, user `tv-browser`: the X screen (Xvfb) and the sound server. It runs nothing while no page is on.
 - `vesper-tv page`, user `tv-browser`: one Chromium with an empty profile in memory. In the machine each page is a systemd service of its
   own, one at a time. When the page closes, systemd ends everything that it started, also what got out of Chromium's sandbox, and
   deletes its profile and its `/tmp`.
+- `vesper-tv guard`, user `tv-agent`: lasts as long as the agent's connection to it. The two services above are bound to it, so systemd kills
+  them when the agent lets go: at the end of each page, and when the agent ends. That holds when code that got out of the sandbox has
+  stopped all the programs of its user. The next page starts once nothing of the last one is left.
 - `vesper-tv agent`, user `tv-agent`: has the token, talks to the server, encodes the screen and gives the input to X. It never runs a
   page, and the browser's user can read neither its token nor its memory.
 
-`tv/nix/module.nix` is the whole machine as a NixOS module: the two services, the browser's policy (`tv/policy.json`), and the
+`tv/nix/module.nix` is the whole machine as a NixOS module: the services, the browser's policy (`tv/policy.json`), and the
 firewall. `tv/nix/image.nix` makes a CD image of it.
 
 ## The two walls
@@ -61,10 +64,14 @@ Not done yet; written for a host with `vmbr0` and the Vesper server in another V
 
 1. Put the filled-in `host-wall.nft` in `/etc/vesper-tv/`, and the two services of `tv/nix/proxmox/` in `/etc/systemd/system/` (they say
    machine 120). The machine itself has `onboot 0`.
-2. `systemctl enable --now vesper-tv-wall`, create the machine, then `systemctl enable --now vesper-tv-machine`.
+2. Keep the machine out of the host's backup jobs: a job for "all" guests takes new ones too. There is nothing on it to keep, and a backup
+   locks it.
+3. `systemctl enable --now vesper-tv-wall`, create the machine, then `systemctl enable --now vesper-tv-machine`.
 
 `vesper-tv-wall` loads the rules before any guest starts and looks every 2 seconds that all three tables are still there, because `nft flush ruleset`
 or a start of `nftables.service` takes them away. If it cannot load them again, it fails, and the machine is stopped with it.
+The stop ignores a lock on the machine, and if Proxmox's own command fails or hangs, systemd kills the machine's process. Tested with a stand-in
+for that command, not on Proxmox.
 Stopping it stops the machine too. The rules match by the port's name, so they hold when the machine restarts and its port is made anew.
 
 **The home's own public address** answers from inside the home as well: it is the router, with its login page. It can change, so the
@@ -79,7 +86,7 @@ that sends with an unusual first TTL. Check it from inside the machine when the 
 1. On the server: unset `VESPER_TV_TOKEN_SHA256` and restart. The TV offers no websites or files from then on; the rest stays.
 2. On the host: `systemctl disable --now vesper-tv-machine vesper-tv-wall`, `nft delete table <family> vesper_tv`
    for `bridge`, `inet` and `arp`, then `qm destroy <id> --purge`.
-3. Delete `/etc/vesper-tv`, the two service files, the image and the seed.
+3. Delete `/etc/vesper-tv`, the two service files, the image and the seed, then `systemctl daemon-reload`. Take the machine's number out of the backup job's list.
 
 There is no login, no SSH and no update inside the machine. To update it, take a newer commit in `tv/nix/nixpkgs.nix`, build a new image
 and restart from that. Do it often: the image's Chromium is as old as that commit. A restart
@@ -92,7 +99,7 @@ forgets everything.
 
 `tv/nix/test.nix` runs the same script against the real machine, beside a small world of a home network, a tailnet address, a metadata
 address and a public site, with the wall outside on a bridge between them. Then it tries to get out: as the browser's user, as the
-agent, and as root with the inside wall gone, also with frames made by hand. It checks that a page's service leaves nothing behind. It takes the outside wall away at the end to show that the wall is what stopped it.
+agent, and as root with the inside wall gone, also with frames made by hand. It checks that a page's service leaves nothing behind, also when all programs of the browser's user are frozen. It takes the outside wall away at the end to show that the wall is what stopped it.
 The command is at its top. It needs KVM and is not in CI. `scripts/check-tv.sh` (CI: the desktop job) checks the program alone.
 
 `tv/nix/image-test.nix` starts the CD image with a seed disk, as in "Set it up", and checks that it reaches its server with the token.
@@ -109,7 +116,7 @@ two Chromium in another virtual machine on the same host, so the network adds ne
 | Processor, moving test page | about 40 % of both cores |
 | Processor, 1080p 60 fps VP9 film | 62 to 67 % of both cores on average, 86 % for the second it starts |
 | Processor, no page | 1 % |
-| From the start of the CD image to its server | 21 s, a 911 MB image |
+| From the start of the CD image to its server | 21 to 25 s, a 911 MB image |
 | Picture sent, film | 30 fps, 4.8 to 5.4 Mbps (the default ceiling, `VESPER_TV_KBPS`) |
 | Picture sent, test page | 30 fps, 0.5 to 0.8 Mbps |
 | From the last vote to the page | 1.1 to 1.6 s |

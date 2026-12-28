@@ -4,6 +4,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::SocketAddr;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 use vesper_protocol::{FromTv, ToTv};
 
 use crate::encode::Encoder;
+use crate::guard::{Guard, within};
 use crate::input::Queue;
 use crate::rtc::{Link, Out, ticks};
 use crate::screen::Screen;
@@ -94,18 +96,28 @@ fn files() -> Vec<String> {
     names
 }
 
-/// The other side of this machine.
+/// The other side of this machine, for one page. It ends when this is dropped, whatever state it is in.
 struct Stage {
+    _guard: Guard,
     ask: UnixStream,
     answers: BufReader<UnixStream>,
 }
 
 impl Stage {
     fn connect() -> Result<Stage, Error> {
-        let ask = UnixStream::connect(shared_dir().join("stage"))?;
+        let dir = shared_dir();
+        let guard = Guard::hold(&[&dir, Path::new("/run/tv-page")])?;
+        // The guard's service brings the stage's up.
+        let ask = within("the stage did not start", || {
+            UnixStream::connect(dir.join("stage")).ok()
+        })?;
         ask.set_read_timeout(Some(Duration::from_secs(20)))?;
         let answers = BufReader::new(ask.try_clone()?);
-        Ok(Stage { ask, answers })
+        Ok(Stage {
+            _guard: guard,
+            ask,
+            answers,
+        })
     }
 
     fn tell(&mut self, m: &ToTv) -> Result<(), Error> {
@@ -379,25 +391,19 @@ async fn session(cfg: &Config) -> Result<(), Error> {
         }
         match order {
             open @ ToTv::Open { .. } => {
-                let st = match &mut stage {
-                    Some(s) => s,
-                    None => stage.insert(Stage::connect()?),
-                };
-                st.open(&open)?;
-                // Another page in the same call: the connection and the screen stay.
-                if show.is_none() {
-                    rate = cfg.kbps;
-                    let s = Show::start(server, rate)?;
-                    let offer = s.link.offer.clone();
-                    show = Some(s);
-                    ws.send(send(&FromTv::Join { offer })?).await?;
-                }
+                // Another page gets nothing of the last one: not its screen either.
+                drop(show.take());
+                drop(stage.take());
+                stage.insert(Stage::connect()?).open(&open)?;
+                rate = cfg.kbps;
+                let s = Show::start(server, rate)?;
+                let offer = s.link.offer.clone();
+                show = Some(s);
+                ws.send(send(&FromTv::Join { offer })?).await?;
             }
             ToTv::Close => {
                 drop(show.take());
-                if let Some(s) = &mut stage {
-                    s.tell(&ToTv::Close)?;
-                }
+                drop(stage.take());
             }
             ToTv::Answer { sdp } => {
                 if let Some(s) = &show {

@@ -47,7 +47,9 @@ in
 
     systemd.services.vesper-tv-stage = {
       description = "Vesper TV: the screen, the sound and the browser";
-      wantedBy = [ "multi-user.target" ];
+      bindsTo = [ "vesper-tv-guard.service" ];
+      after = [ "vesper-tv-guard.service" ];
+      startLimitIntervalSec = 0;
       path = [ pkgs.xvfb pkgs.pulseaudio ];
       environment = {
         VESPER_TV_PAGES = "/run/vesper-tv-pages";
@@ -55,12 +57,38 @@ in
       };
       serviceConfig = common // {
         ExecStart = "${lib.getExe tv} stage";
+        Restart = "no"; # the agent asks for a new one
+        KillSignal = "SIGKILL"; # it keeps nothing
         User = "tv-browser";
         Group = "vesper-tv";
         UMask = "0007"; # the agent reads the screen's memory
         RuntimeDirectory = "vesper-tv";
         RuntimeDirectoryMode = "0750";
         ReadWritePaths = [ "/tmp" ];
+      };
+    };
+    # What ends the two services of the browser's user: this one, which lasts as long as the agent's connection. They are bound to it, so
+    # systemd kills them when it ends. Nothing here waits for a process that the browser's user could stop.
+    systemd.sockets.vesper-tv-guard = {
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ "/run/vesper-tv-guard" ];
+      socketConfig = { SocketUser = "tv-agent"; SocketMode = "0600"; };
+    };
+    systemd.services.vesper-tv-guard = {
+      description = "Vesper TV: while the agent shows a page";
+      wants = [ "vesper-tv-stage.service" ];
+      startLimitIntervalSec = 0;
+      serviceConfig = common // {
+        ExecStart = "${lib.getExe tv} guard";
+        Restart = "no";
+        StandardInput = "socket";
+        StandardOutput = "journal";
+        StandardError = "journal";
+        User = "tv-agent";
+        Group = "vesper-tv";
+        ProtectProc = "invisible";
+        PrivateNetwork = true;
+        OOMScoreAdjust = -500;
       };
     };
     # Each page is a service of its own, started by the stage's connection and ended with it. Its control group is systemd's: what
@@ -73,6 +101,8 @@ in
     };
     systemd.services."vesper-tv-page@" = {
       description = "Vesper TV: one page";
+      bindsTo = [ "vesper-tv-guard.service" ];
+      after = [ "vesper-tv-guard.service" ];
       environment = { VESPER_TV_CHROMIUM = lib.getExe pkgs.chromium; VESPER_TV_VIDEOS = cfg.videos; };
       serviceConfig = common // {
         ExecStart = "${lib.getExe tv} page";
@@ -87,7 +117,7 @@ in
         RuntimeDirectoryMode = "0700";
         PrivateTmp = true;
         BindReadOnlyPaths = [ "/tmp/.X11-unix" ];
-        TimeoutStopSec = 2;
+        KillSignal = "SIGKILL";
         # A page that eats the memory must not take the agent with it.
         MemoryMax = "75%";
         OOMPolicy = "continue";
@@ -97,10 +127,11 @@ in
     systemd.services.vesper-tv-agent = {
       description = "Vesper TV: sends the screen to the call";
       wantedBy = [ "multi-user.target" ];
-      after = [ "vesper-tv-stage.service" "network-online.target" "nftables.service" ];
+      after = [ "vesper-tv-guard.socket" "network-online.target" "nftables.service" ];
       wants = [ "network-online.target" ];
       path = [ pkgs.pulseaudio ];
       environment = {
+        VESPER_TV_GUARD = "/run/vesper-tv-guard";
         VESPER_TV_SERVER = cfg.server.url;
         VESPER_TV_TOKEN_FILE = "%d/token";
         VESPER_TV_KBPS = toString cfg.kbps;
