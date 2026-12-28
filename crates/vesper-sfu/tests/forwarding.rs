@@ -1152,6 +1152,16 @@ fn share_heard(viewer: &Peer, from: &Peer) -> usize {
     got.iter().filter(|p| p.payload[1..9] == tag[..]).count()
 }
 
+/// Waits until a voice packet `from` sends now has reached `to`: whatever was on its way between them before has arrived too.
+async fn flushed(t: &Ctx, from: &Peer, to: &Peer) {
+    let before = heard(&to.client.received(), &from.client);
+    from.client.send_audio(5);
+    t.wait_until("a voice packet after it", CONNECT, || {
+        heard(&to.client.received(), &from.client) >= before + 3
+    })
+    .await;
+}
+
 /// Everyone gets the track, and only the people watching get what is on it. It is not part of anyone's voice.
 #[tokio::test(flavor = "multi_thread")]
 async fn share_sound_reaches_only_watchers() {
@@ -1193,12 +1203,12 @@ async fn share_sound_reaches_only_watchers() {
     // The share ends: so does its sound.
     t.h.set_sharing("a", false);
     t.h.set_share_sound("a", false);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    flushed(&t, &a, &b).await;
     let got = share_heard(&b, &a);
     a.client.send_share_sound(20, 320);
     t.wait_until("sent 90", CONNECT, || a.client.share_sound_sent() == 90)
         .await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    flushed(&t, &a, &b).await;
     assert_eq!(share_heard(&b, &a), got);
 }
 
@@ -1231,7 +1241,7 @@ async fn share_sound_comes_back_after_a_rejoin() {
     a2.client.send_share_sound(10, 320);
     t.wait_until("sent 10", CONNECT, || a2.client.share_sound_sent() == 10)
         .await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    flushed(&t, &a2, &b).await;
     assert_eq!(
         share_heard(&b, &a2),
         0,
@@ -1344,6 +1354,7 @@ async fn force_mute_silences_share_sound() {
     .await;
     t.wait_until("sent 30", CONNECT, || a.client.share_sound_sent() == 30)
         .await;
+    // The video went out beside it, so the sound would be there by now.
     assert!(b.client.received_share_sound().is_empty());
 }
 
@@ -1367,10 +1378,17 @@ async fn share_sound_counts_toward_the_ceiling() {
     a.client.send_share_sound(150, 1_000); // 400 kbit/s
     t.wait_until("a's share cut", CONNECT, || a.share_cuts() == 1)
         .await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let got = b.client.received_share_sound().len();
+    flushed(&t, &a, &b).await;
+    let (sent, got) = (
+        a.client.share_sound_sent(),
+        b.client.received_share_sound().len(),
+    );
     assert!(got > 0, "b got nothing before the cut");
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    t.wait_until("a sends on", CONNECT, || {
+        a.client.share_sound_sent() >= sent + 20
+    })
+    .await;
+    flushed(&t, &a, &b).await;
     assert_eq!(b.client.received_share_sound().len(), got);
 }
 

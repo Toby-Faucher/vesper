@@ -134,7 +134,10 @@ mod tests {
             vec![A, A, A, V],
             vec![A, A, V, V],
         ] {
-            assert!(parse(&offer(&kinds)).is_err(), "{kinds:?}");
+            let JoinError::BadOffer(why) = parse(&offer(&kinds)).unwrap_err() else {
+                panic!("{kinds:?}: not a bad offer");
+            };
+            assert!(why.starts_with("expected one audio"), "{kinds:?}: {why}");
         }
     }
 
@@ -149,7 +152,12 @@ mod tests {
             sdp.replace(&line(m[2]), &line(&"x".repeat(17))),
         ] {
             assert_ne!(bad, sdp);
-            assert!(parse(&bad).is_err());
+            assert_eq!(
+                parse(&bad).unwrap_err(),
+                JoinError::BadOffer(
+                    "each m-line of an offer with share sound needs a mid of its own".into()
+                )
+            );
         }
     }
 }

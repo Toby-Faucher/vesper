@@ -3462,7 +3462,7 @@ async fn a_share_with_sound_reaches_its_watchers_and_an_older_app_gets_the_pictu
         });
     }
     a.client.send_video(300, 1000);
-    a.client.send_share_sound(200, 320);
+    a.client.send_share_sound(400, 320);
     wait_until("bob gets both", || {
         !b.client.received_video().is_empty() && b.client.received_share_sound().len() >= 20
     })
@@ -3483,10 +3483,22 @@ async fn a_share_with_sound_reaches_its_watchers_and_an_older_app_gets_the_pictu
     let without =
         |m: &ServerMsg| matches!(m, ServerMsg::PeerShare { share: Some(s), .. } if !s.sound);
     b.until("the share without sound", without).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let got = b.client.received_share_sound().len();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(b.client.received_share_sound().len(), got);
+    // A voice packet sent now arrives after whatever sound was still on its way.
+    let after_voice = async |n: usize| {
+        a.client.send_audio(n);
+        wait_until("bob hears alice's voice", || {
+            heard(&b.client, &a.client, 0) >= a.client.sent().len() && a.client.sent().len() >= n
+        })
+        .await;
+        b.client.received_share_sound().len()
+    };
+    let got = after_voice(1).await;
+    let sent = a.client.share_sound_sent();
+    wait_until("alice sends on", || {
+        a.client.share_sound_sent() >= sent + 10
+    })
+    .await;
+    assert_eq!(after_voice(2).await, got);
 }
 
 /// A client whose offer has no m-line for sound cannot say it shares some: the viewers would get a volume for silence.
