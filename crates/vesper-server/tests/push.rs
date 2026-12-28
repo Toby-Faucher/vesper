@@ -548,7 +548,9 @@ async fn subscriptions_are_checked_capped_and_removed() {
     let other = server.session(&bob.user).await;
     let (_, _, info) = server.call(get("/api/push", &other)).await;
     assert_eq!(info["devices"].as_array().unwrap().len(), 4);
-    assert!(!info.to_string().contains("fcm"));
+    // No address of a push service. The public key beside the devices is random base64url: it can hold "fcm", but no dot.
+    assert!(!info["devices"].to_string().contains("fcm"));
+    assert!(!info.to_string().contains("fcm.googleapis.com"));
 }
 
 #[tokio::test]

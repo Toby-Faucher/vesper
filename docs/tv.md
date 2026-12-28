@@ -46,7 +46,8 @@ behind it. The agent uses Vesper's public address like everyone else, so that ad
 ## Set it up
 
 1. On the server: `vesper-server tv-token`. Put the printed `VESPER_TV_TOKEN_SHA256` in the server's environment
-   ([env.md](env.md)) and restart it. Keep the token itself for step 3. To take the machine's access away, change or unset the hash.
+   ([env.md](env.md)) and restart it. With Docker that is the `.env` next to `compose.yaml`, then `docker compose up -d` (`restart` does not
+   read it again); a `compose.yaml` of your own must list the variable too, as `deploy/compose.yaml` does. Keep the token itself for step 3. To take the machine's access away, change or unset the hash.
 2. Build the image, not on the machine's host: `nix-build tv/nix/image.nix --argstr url wss://<host>/ws/tv --argstr address <server's
    IPv4 on this network> --argstr ip <machine's IPv4>/24 --argstr gateway <router>`. Add `--arg mediaPort <n>` if `VESPER_UDP_BIND` is
    not port 40000.
@@ -83,7 +84,7 @@ that sends with an unusual first TTL. Check it from inside the machine when the 
 
 ### Remove it
 
-1. On the server: unset `VESPER_TV_TOKEN_SHA256` and restart. The TV offers no websites or files from then on; the rest stays.
+1. On the server: unset `VESPER_TV_TOKEN_SHA256` and restart (with Docker as in step 1 above). The TV offers no websites or files from then on; the rest stays.
 2. On the host: `systemctl disable --now vesper-tv-machine vesper-tv-wall`, `nft delete table <family> vesper_tv`
    for `bridge`, `inet` and `arp`, then `qm destroy <id> --purge`.
 3. Delete `/etc/vesper-tv`, the two service files, the image and the seed, then `systemctl daemon-reload`. Take the machine's number out of the backup job's list.
