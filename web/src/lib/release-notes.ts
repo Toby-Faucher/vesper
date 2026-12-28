@@ -16,6 +16,18 @@ export function whatsNew(seen: string | null, current: string, notes: readonly N
 
 export const RELEASE_NOTES: readonly Note[] = [
   {
+    version: '3.2.0',
+    items: [
+      'Screen shares can have sound, with its own volume and mute for each viewer.',
+      'Chrome and Edge can share a tab\'s sound. Firefox and Safari share none.',
+      'Desktop: share sound needs Linux with PipeWire, or Windows 10 2004 or later.',
+      'Calls in group rooms have a TV: suggest, vote, and count down together.',
+      'The TV is in the web app only for now. The desktop app does not show it.',
+      'A shared screen gets its full frame rate back after a bad connection.',
+      'Linux desktop: no more crash when a watched share changes size or ends.',
+    ],
+  },
+  {
     version: '3.1.0',
     items: [
       'A poll vote no longer flips back after a reconnect or on a slow connection.',

@@ -102,6 +102,13 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
   - **Build and upkeep**: advisories cleared, including a critical one in `vite` (#331), CI runs the desktop and docker jobs for every file they build from (#344), a source change no longer reinstalls the image's build tools (#346), downloads retry (#352), and a way to measure what a share costs (#335).
   - **Benchmark**: [v3.1.0](benchmarks/v3.1.0.md). It reads FAIL, marked not trusted, because the v2.5.0 report it compares against was taken on a busy machine. Run back to back on a quiet bawn, v3.1.0 has no regression against v3.0.1. Against v2.5.0 the time from `joined` to media up is worse (4 to 11 ms); v3.0.1 has that too, and the cause was not looked into.
   - Not verified: a real 3.1.0 app against a real 3.0.x server, or the other way round (tests and the code cover both); a real network drop; Firefox, Safari or a phone against this release; a real tray, mouse or notification on a desktop beyond the headless runs named in [known-issues.md](known-issues.md); anything on Windows outside CI; and the server upgrade on the live instance.
+- **v3.2.0**: screen shares carry sound, and a call gets a shared TV with votes and a countdown. Upgrade notes from v3.1.0: no migration, no new environment variable, no compose change, and `PROTOCOL` stays 3, so the apps and the server can be upgraded in any order. Share sound and the TV are two new features on the wire (`share_sound`, `tv`); an app without them joins, talks and watches as before. **Share sound needs the server upgrade and a 3.2.0 app on both ends** (the web app comes with the server). What is in it:
+  - **Sound in screen shares** (#366, [ADR 0021](decisions/0021-share-sound.md)): "Share sound" in the share dialog, on by default, with a volume and a mute for each viewer. The web app shares a tab's sound in Chrome and Edge, and a whole screen's only where the browser can leave the call out; Firefox and Safari share none. The desktop app shares every program but Vesper on Linux with PipeWire and on Windows 10 version 2004 or later, and none on a Mac. A share's picture no longer falls behind its sound in a browser (#368).
+  - **Vesper TV, part 1** (#367, [ADR 0022](decisions/0022-vesper-tv.md)): a call in a group room gets one TV. People suggest and vote, more than half of the call opens a suggestion, one person holds the remote, and it counts "3, 2, 1, play" for what each person watches on their own account. Web app only: the desktop app does not show it, and its people do not count for votes. YouTube and a TV browser are not in this release.
+  - **Fixes**: a viewer of a Chromium share who had a bad connection gets the full frame rate back (#363). The Linux desktop app no longer crashes when a watched share changes size or ends (#364).
+  - **Build and upkeep**: a `zbus` advisory is accepted until the crates that use it move to zbus 6 (#365), and notes on what watching a share costs in the web app (#362).
+  - **Benchmark**: [v3.2.0](benchmarks/v3.2.0.md). It passes, with no limit missed and no regression against v3.1.0. bawn was not quiet during the run (1.9 cores of other work).
+  - Not verified: a real call with real microphones and speakers; a real tab, screen or game shared with sound; sound capture on Windows (CI builds it and runs no sound card); Firefox and Safari as viewers of share sound; the TV in Firefox; a real 3.2.0 app against a real 3.1.0 server or the other way round; and anything on Windows outside CI.
 
 ## How a release is cut
 
@@ -115,6 +122,10 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
 The desktop client (`desktop/`, v2) has its own lockfile that records the server crates' versions. A version bump must also run
 `cd desktop && cargo update -p vesper-protocol -p vesper-server -p vesper-sfu -p vesper-store -p vesper-dsp` (only those, never a
 blanket update), or the desktop CI jobs fail with `--locked`.
+
+The TV machine's program (`tv/`) is a third workspace with its own lockfile. A version bump also sets `version` in
+`tv/Cargo.toml` and `tv/nix/package.nix`, and runs `cd tv && cargo update -p vesper-protocol`, or the desktop and
+supply-chain CI jobs fail with `--locked`.
 
 A release from v2.1.0 on also attaches the desktop builds. The `desktop-package` workflow runs on the tag. Its job
 `release-files` puts every file in one artifact: `vesper-desktop-windows-x64.zip`, `vesper-desktop-windows-x64-setup.exe`,
@@ -144,7 +155,7 @@ Open tabs: every `hello` and `/api/me` carries the server's version and build id
 
 Branch builds are not versions. A build from a pull request is for testing only and is never deployed to the live instance without an explicit decision.
 
-A release candidate (`vX.Y.Z-rc.N`, from v3.0.0-rc.1) is cut like a release, with three differences. The version in `Cargo.toml`, `web/package.json` and `desktop/Cargo.toml` (and its two path dependencies) is `X.Y.Z-rc.N`. The GitHub release is a prerelease: `gh release create vX.Y.Z-rc.N --prerelease --latest=false --generate-notes`. Then `releases/latest` and the desktop updater keep pointing at the last real release; check with `gh api repos/Toby-Faucher/vesper/releases/latest -q .tag_name`. A candidate goes to a staging server, not the live instance, and gets no "What's new" entry or benchmark.
+A release candidate (`vX.Y.Z-rc.N`, from v3.0.0-rc.1) is cut like a release, with three differences. The version in `Cargo.toml`, `web/package.json`, `desktop/Cargo.toml` (and its two path dependencies), `tv/Cargo.toml` and `tv/nix/package.nix` is `X.Y.Z-rc.N`. The GitHub release is a prerelease: `gh release create vX.Y.Z-rc.N --prerelease --latest=false --generate-notes`. Then `releases/latest` and the desktop updater keep pointing at the last real release; check with `gh api repos/Toby-Faucher/vesper/releases/latest -q .tag_name`. A candidate goes to a staging server, not the live instance, and gets no "What's new" entry or benchmark.
 
 ## Not an agent's decision
 
