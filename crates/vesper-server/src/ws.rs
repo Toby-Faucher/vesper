@@ -650,8 +650,19 @@ impl Calls {
                 voice.set_state(&j.user_id, j.session, muted, deafened);
                 None
             }
-            (Ok(ClientMsg::ShareStart { fps, bitrate_kbps }), Some(j)) => {
-                let info = ShareInfo { fps, bitrate_kbps };
+            (
+                Ok(ClientMsg::ShareStart {
+                    fps,
+                    bitrate_kbps,
+                    sound,
+                }),
+                Some(j),
+            ) => {
+                let info = ShareInfo {
+                    fps,
+                    bitrate_kbps,
+                    sound,
+                };
                 match voice.share_start(&j.user_id, j.session, info) {
                     Ok(()) => None,
                     Err(ErrorCode::Forbidden) => Some((

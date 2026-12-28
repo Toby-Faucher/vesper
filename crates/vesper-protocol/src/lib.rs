@@ -46,10 +46,18 @@ pub enum Feature {
     CustomEmoji,
     Polls,
     Soundboard,
+    /// A screen share's sound: a second audio m-line in the join offer, and `sound` in `share_start`
+    /// ([ADR 0021](../../../docs/decisions/0021-share-sound.md)).
+    ShareSound,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 3] = [Feature::CustomEmoji, Feature::Polls, Feature::Soundboard];
+    pub const ALL: [Feature; 4] = [
+        Feature::CustomEmoji,
+        Feature::Polls,
+        Feature::Soundboard,
+        Feature::ShareSound,
+    ];
 
     /// The name on the wire and in the upgrade URL.
     pub fn name(self) -> &'static str {
@@ -57,6 +65,7 @@ impl Feature {
             Feature::CustomEmoji => "custom_emoji",
             Feature::Polls => "polls",
             Feature::Soundboard => "soundboard",
+            Feature::ShareSound => "share_sound",
         }
     }
 
@@ -71,6 +80,9 @@ impl Feature {
 pub struct ShareInfo {
     pub fps: u8,
     pub bitrate_kbps: u32,
+    /// The share has sound, which goes to its watchers with the picture. False from an older server.
+    #[serde(default)]
+    pub sound: bool,
 }
 
 /// Someone in a voice room. `user_id` is the account id.
@@ -107,6 +119,8 @@ pub enum ErrorCode {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
 pub enum ClientMsg {
+    /// `offer` has one audio m-line (the voice) and at most one video m-line (the screen). With `share_sound` it may have a
+    /// second audio m-line, the share's sound.
     Join {
         #[ts(type = "number")]
         room_id: i64,
@@ -123,6 +137,10 @@ pub enum ClientMsg {
     ShareStart {
         fps: u8,
         bitrate_kbps: u32,
+        /// Send the share's sound too. Only a client whose join offer had the second audio m-line can: from another one
+        /// the share starts without.
+        #[serde(default)]
+        sound: bool,
     },
     ShareStop,
     /// Start or stop receiving `user_id`'s screen share.
@@ -180,15 +198,16 @@ impl ClientMsg {
     /// `None` when protocol 2 clients may send it too ([ADR 0017](../../../docs/decisions/0017-protocol-contract.md)).
     pub fn feature(&self) -> Option<Feature> {
         match self {
-            ClientMsg::Join { .. }
-            | ClientMsg::Answer { .. }
+            ClientMsg::Join { offer, .. } | ClientMsg::Check { offer } => {
+                offers_share_sound(offer).then_some(Feature::ShareSound)
+            }
+            ClientMsg::Answer { .. }
             | ClientMsg::SetVoiceState { .. }
             | ClientMsg::ShareStart { .. }
             | ClientMsg::ShareStop
             | ClientMsg::Watch { .. }
             | ClientMsg::Point { .. }
             | ClientMsg::Leave
-            | ClientMsg::Check { .. }
             | ClientMsg::Typing { .. }
             | ClientMsg::DeclineRing { .. }
             | ClientMsg::Ping
@@ -197,6 +216,11 @@ impl ClientMsg {
             ClientMsg::PlaySound { .. } => Some(Feature::Soundboard),
         }
     }
+}
+
+/// Whether an SDP offer has the second audio m-line of [`Feature::ShareSound`].
+fn offers_share_sound(sdp: &str) -> bool {
+    sdp.lines().filter(|l| l.starts_with("m=audio ")).count() > 1
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

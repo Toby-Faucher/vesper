@@ -116,6 +116,8 @@ struct Member {
     deafened: bool,
     force_muted: bool,
     share: Option<ShareInfo>,
+    /// The join offer had an m-line for share sound: without one a share has none.
+    can_sound: bool,
     /// Sharers whose screen this member receives.
     watching: HashSet<String>,
     session: u64,
@@ -193,14 +195,22 @@ const MAX_ROOM_SHARE_KBPS: u64 = 120_000;
 
 /// The bitrate a new or changed share gets: what it asked for, lowered to what is left of the room's budget when
 /// other shares (`others`, already counted per viewer) use most of it. None when less than the lowest valid bitrate
-/// is left. The budget counts declared bitrates, not what is really sent.
-fn granted_kbps(asked: u32, others: u64, viewers: u64) -> Option<u32> {
+/// is left. `sound` is what the share's own sound takes. The budget counts declared bitrates, not what is really sent.
+fn granted_kbps(asked: u32, sound: u64, others: u64, viewers: u64) -> Option<u32> {
     if viewers == 0 {
         return Some(asked);
     }
-    let left = MAX_ROOM_SHARE_KBPS.saturating_sub(others) / viewers;
+    let left = (MAX_ROOM_SHARE_KBPS.saturating_sub(others) / viewers).saturating_sub(sound);
     let granted = u64::from(asked).min(left) as u32;
     (granted >= MIN_SHARE_KBPS).then_some(granted)
+}
+
+/// What a share's sound adds to its bitrate in the room's budget (kbps): the clients send it at this rate.
+const SHARE_SOUND_KBPS: u32 = 128;
+
+/// What a share counts for in the room's budget, per viewer (kbps).
+fn share_kbps(info: &ShareInfo) -> u64 {
+    u64::from(info.bitrate_kbps + if info.sound { SHARE_SOUND_KBPS } else { 0 })
 }
 
 /// The lowest bitrate a share may ask for (kbps).
@@ -328,7 +338,7 @@ impl Voice {
         if !self.sfu_alive() {
             return Err(sfu_error(user_id, JoinError::Shutdown));
         }
-        vesper_sfu::check_offer(&offer).map_err(|e| sfu_error(user_id, e))?;
+        let shape = vesper_sfu::check_offer(&offer).map_err(|e| sfu_error(user_id, e))?;
 
         if let Some(mut old) = self.remove(user_id, |_| true, Some(&tx))
             && let Some(closed) = old.sfu_closed.take()
@@ -365,6 +375,7 @@ impl Voice {
                 deafened: false,
                 force_muted,
                 share: None,
+                can_sound: shape.sound,
                 watching: HashSet::new(),
                 session,
                 device,
@@ -647,6 +658,7 @@ impl Voice {
             return Ok(());
         };
         let room = m.room;
+        let can_sound = m.can_sound;
         if st.rooms.get(&room).is_none_or(|r| r.kind == RoomKind::Dm) {
             return Err(ErrorCode::Forbidden);
         }
@@ -659,11 +671,13 @@ impl Voice {
             .iter()
             .filter(|(id, o)| o.room == room && id.as_str() != user_id)
             .filter_map(|(_, o)| o.share)
-            .map(|sh| u64::from(sh.bitrate_kbps) * viewers)
+            .map(|sh| share_kbps(&sh) * viewers)
             .sum();
         let mut info = info;
+        info.sound &= can_sound;
         let asked = info.bitrate_kbps;
-        info.bitrate_kbps = granted_kbps(asked, others, viewers).ok_or_else(|| {
+        let sound = share_kbps(&info) - u64::from(asked);
+        info.bitrate_kbps = granted_kbps(asked, sound, others, viewers).ok_or_else(|| {
             tracing::info!(
                 asked,
                 others,
@@ -687,6 +701,7 @@ impl Voice {
         if began {
             self.0.sfu.set_sharing(user_id, true);
         }
+        self.0.sfu.set_share_sound(user_id, info.sound);
         let tx = m.tx.clone();
         let msg = ServerMsg::PeerShare {
             user_id: user_id.into(),
@@ -744,6 +759,7 @@ impl Voice {
             return false;
         }
         self.0.sfu.set_sharing(user_id, false);
+        self.0.sfu.set_share_sound(user_id, false);
         let (room, tx) = (m.room, m.tx.clone());
         let msg = ServerMsg::PeerShare {
             user_id: user_id.into(),
@@ -1099,6 +1115,7 @@ mod tests {
             deafened: false,
             force_muted: false,
             share,
+            can_sound: false,
             watching: HashSet::new(),
             session,
             device: 1,
@@ -1111,19 +1128,23 @@ mod tests {
 
     #[test]
     fn a_share_gets_what_is_left_of_the_budget() {
-        assert_eq!(granted_kbps(10_000, 0, 3), Some(10_000));
-        assert_eq!(granted_kbps(30_000, 90_000, 3), Some(10_000));
+        assert_eq!(granted_kbps(10_000, 0, 0, 3), Some(10_000));
+        assert_eq!(granted_kbps(30_000, 0, 90_000, 3), Some(10_000));
         assert_eq!(
-            granted_kbps(5_000, 118_800, 3),
+            granted_kbps(5_000, 0, 118_800, 3),
             None,
             "400 kbps left is under the lowest"
         );
         assert_eq!(
-            granted_kbps(5_000, 200_000, 3),
+            granted_kbps(5_000, 0, 200_000, 3),
             None,
             "over already, after people joined"
         );
-        assert_eq!(granted_kbps(30_000, 0, 0), Some(30_000), "nobody to watch");
+        assert_eq!(
+            granted_kbps(30_000, 0, 0, 0),
+            Some(30_000),
+            "nobody to watch"
+        );
     }
 
     /// Runs the tasks that the clock woke, so a timer that fired has done its work.
@@ -1215,6 +1236,7 @@ mod tests {
         let info = ShareInfo {
             fps: 30,
             bitrate_kbps: 2000,
+            sound: false,
         };
         {
             let mut st = voice.lock();
@@ -1245,9 +1267,36 @@ mod tests {
         );
     }
 
+    /// A share's sound comes off what is left for its own picture, and off what other shares get.
+    #[test]
+    fn share_sound_counts_in_the_rooms_budget() {
+        let share = |sound| {
+            share_kbps(&ShareInfo {
+                fps: 30,
+                bitrate_kbps: 30_000,
+                sound,
+            })
+        };
+        assert_eq!((share(false), share(true)), (30_000, 30_128));
+        // Three viewers; another share takes 90 000 without sound, 90 384 with.
+        assert_eq!(granted_kbps(30_000, 0, share(false) * 3, 3), Some(10_000));
+        assert_eq!(granted_kbps(30_000, 128, share(false) * 3, 3), Some(9_872));
+        assert_eq!(granted_kbps(30_000, 128, share(true) * 3, 3), Some(9_744));
+        assert_eq!(granted_kbps(4_000, 128, 0, 0), Some(4_000));
+        // Room for the least picture, but not with sound on top.
+        assert_eq!(granted_kbps(500, 0, 118_500, 3), Some(500));
+        assert_eq!(granted_kbps(500, 128, 118_500, 3), None);
+    }
+
     #[test]
     fn share_settings_are_checked() {
-        let ok = |fps, bitrate_kbps| valid_share(&ShareInfo { fps, bitrate_kbps });
+        let ok = |fps, bitrate_kbps| {
+            valid_share(&ShareInfo {
+                fps,
+                bitrate_kbps,
+                sound: false,
+            })
+        };
         assert!(ok(30, 500) && ok(60, 30000) && ok(5, 4000) && ok(15, 4000));
         assert!(!ok(61, 8000) && !ok(60, 499) && !ok(60, 30001) && !ok(0, 8000));
     }

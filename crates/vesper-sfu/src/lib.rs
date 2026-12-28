@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
-//! SFU on str0m: one UDP socket, rooms keyed by name, Opus voice and one VP8 screen per client
-//! forwarded as-is (no decoding, mixing or transcoding). Video goes only from a client the server
-//! marked as sharing ([`SfuHandle::set_sharing`]) to the clients watching it ([`SfuHandle::watch`]).
+//! SFU on str0m: one UDP socket, rooms keyed by name, Opus voice and one VP8 screen with stereo Opus sound per client
+//! forwarded as-is (no decoding, mixing or transcoding). The screen and its sound go only from a client the server
+//! marked as sharing ([`SfuHandle::set_sharing`], [`SfuHandle::set_share_sound`]) to the clients watching it
+//! ([`SfuHandle::watch`]).
 //!
 //! The str0m loop runs on its own OS thread; [`SfuHandle`] is a cloneable async facade over it.
 //! Signaling is the caller's job: the client's offer goes into [`SfuHandle::join`], the SFU's
@@ -9,9 +10,11 @@
 //! [`SfuHandle::answer`].
 
 mod client;
+mod clock;
 mod keyframe;
 mod layers;
 mod meter;
+mod offer;
 mod recv;
 mod room;
 mod send;
@@ -43,7 +46,7 @@ pub struct SfuConfig {
     pub advertised: Vec<SocketAddr>,
     /// How long a client may take to answer an [`SfuEvent::Offer`] before its session is closed.
     pub answer_timeout: Duration,
-    /// A share whose incoming video stays above this many bits per second for
+    /// A share whose incoming video and sound together stay above this many bits per second for
     /// `share_ceiling_secs` one-second windows in a row is cut ([`SfuEvent::ShareCut`]).
     pub share_ceiling_bps: u64,
     pub share_ceiling_secs: u32,
@@ -174,8 +177,20 @@ impl std::error::Error for JoinError {}
 
 /// The offer checks [`SfuHandle::join`] makes first, without the SFU: a caller can refuse a bad
 /// offer before it ends anything. `join` can still refuse an offer that passes.
-pub fn check_offer(offer_sdp: &str) -> Result<(), JoinError> {
-    room::parse_offer(offer_sdp).map(drop)
+pub fn check_offer(offer_sdp: &str) -> Result<OfferShape, JoinError> {
+    offer::parse(offer_sdp).map(|o| OfferShape {
+        video: o.video,
+        sound: o.sound.is_some(),
+    })
+}
+
+/// What a join offer has besides the voice m-line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OfferShape {
+    /// The client can share and watch screens.
+    pub video: bool,
+    /// The client can send and hear the sound of a share.
+    pub sound: bool,
 }
 
 pub(crate) enum Command {
@@ -200,6 +215,10 @@ pub(crate) enum Command {
         user: String,
         on: bool,
     },
+    SetShareSound {
+        user: String,
+        on: bool,
+    },
     Watch {
         viewer: String,
         sharer: String,
@@ -219,9 +238,11 @@ pub(crate) enum Command {
 
 impl SfuHandle {
     /// Start a session for `user` in `room` from the client's SDP offer. A second join by the
-    /// same user replaces (and closes) the first session. The offer must carry exactly one audio
-    /// m-line and at most one video m-line (no data channel); anything else is
-    /// [`JoinError::BadOffer`]. Only a client whose offer had a video m-line is offered others' video.
+    /// same user replaces (and closes) the first session. The offer must carry one audio m-line (the voice) and at most
+    /// one video m-line (the screen), or those two and a second audio m-line after the first (the screen's sound), and no
+    /// data channel; anything else is [`JoinError::BadOffer`]. Only a client whose offer had a video m-line is offered
+    /// others' video, and only one whose offer had the second audio m-line is offered others' share sound. A client with
+    /// no microphone offers its voice m-line `inactive`: then the others get no voice track of it.
     pub async fn join(
         &self,
         room: String,
@@ -258,7 +279,8 @@ impl SfuHandle {
         self.send(Command::Leave { user: user.into() });
     }
 
-    /// Force-mute `user` or lift it: while muted, the SFU forwards none of their audio. Keyed by
+    /// Force-mute `user` or lift it: while muted, the SFU forwards none of their audio, their
+    /// share's sound included. Keyed by
     /// user, not session, so it holds across leave and rejoin until lifted here.
     pub fn set_muted(&self, user: &str, muted: bool) {
         self.send(Command::SetMuted {
@@ -276,7 +298,16 @@ impl SfuHandle {
         });
     }
 
-    /// Start or stop sending `sharer`'s video to `viewer`, while `sharer` is sharing. Keyed by the
+    /// Whether `user`'s share has sound: with it on, their second audio m-line goes to the clients watching them, while
+    /// [`set_sharing`](Self::set_sharing) is on too. Keyed by session, like the share itself.
+    pub fn set_share_sound(&self, user: &str, on: bool) {
+        self.send(Command::SetShareSound {
+            user: user.into(),
+            on,
+        });
+    }
+
+    /// Start or stop sending `sharer`'s video and share sound to `viewer`, while `sharer` is sharing. Keyed by the
     /// viewer's session: a new join by `viewer` starts watching nobody. Starting asks the sharer
     /// for a keyframe, so the viewer has a picture right away.
     pub fn watch(&self, viewer: &str, sharer: &str, on: bool) {

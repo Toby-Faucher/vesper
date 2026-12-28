@@ -8,8 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use str0m::change::SdpOffer;
-use str0m::media::{KeyframeRequestKind, MediaKind, Mid};
+use str0m::media::{KeyframeRequestKind, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::{Extension, dependency_descriptor as dd};
 use str0m::{Candidate, Input, Rtc};
@@ -18,6 +17,7 @@ use tracing::{debug, warn};
 
 use crate::client::{Client, ClientId, Propagated};
 use crate::keyframe::KeyframeCounters;
+use crate::offer::{self, Role};
 use crate::recv::Reader;
 use crate::send::Writer;
 use crate::stats::{Counters, MediaDrop, classify};
@@ -277,10 +277,15 @@ fn handle_command(
                 c.sharing = on;
             }
         }
+        Command::SetShareSound { user, on } => {
+            if let Some(c) = live(clients, &user) {
+                c.sharing_sound = on;
+            }
+        }
         Command::Watch { viewer, sharer, on } => {
             // A new viewer needs a keyframe to show anything.
             if on && let Some(s) = live(clients, &sharer) {
-                let video = s.tracks_in.iter().find(|t| t.kind == MediaKind::Video);
+                let video = s.tracks_in.iter().find(|t| t.role == Role::Screen);
                 if let Some(mid) = video.map(|t| t.mid) {
                     s.request_keyframe(mid, KeyframeRequestKind::Pli, Instant::now());
                 }
@@ -319,25 +324,6 @@ fn live<'a>(clients: &'a mut [Client], user: &str) -> Option<&'a mut Client> {
         .find(|c| c.user == user && c.rtc.is_alive())
 }
 
-/// Untrusted input: a client needs exactly one audio m-line (its voice) and may have one video
-/// m-line (its screen). More would let one client make the SFU hold (and offer others)
-/// arbitrarily many tracks. Returns the offer and whether it had the video m-line.
-pub(crate) fn parse_offer(offer: &str) -> Result<(SdpOffer, bool), JoinError> {
-    let bad = |e: &dyn std::fmt::Display| JoinError::BadOffer(e.to_string());
-    let m_lines: Vec<&str> = offer.lines().filter(|l| l.starts_with("m=")).collect();
-    let count = |kind: &str| m_lines.iter().filter(|l| l.starts_with(kind)).count();
-    let (audio, video) = (count("m=audio "), count("m=video "));
-    if audio != 1 || video > 1 || m_lines.len() != audio + video {
-        return Err(bad(&format!(
-            "expected one audio and at most one video m-line, got {audio} audio and {video} video of {} (first: {:?})",
-            m_lines.len(),
-            m_lines.first()
-        )));
-    }
-    let offer = SdpOffer::from_sdp_string(offer).map_err(|e| bad(&e))?;
-    Ok((offer, video == 1))
-}
-
 fn new_client(
     room: &str,
     user: &str,
@@ -348,7 +334,7 @@ fn new_client(
     keyframes: &Arc<KeyframeCounters>,
 ) -> Result<(Client, String, tmpsc::UnboundedReceiver<SfuEvent>), JoinError> {
     let bad = |e: &dyn std::fmt::Display| JoinError::BadOffer(e.to_string());
-    let (offer, video) = parse_offer(offer)?;
+    let offer = offer::parse(offer)?;
     let mut rtc = Rtc::builder()
         .clear_codecs()
         .enable_opus(true, false)
@@ -369,7 +355,7 @@ fn new_client(
             Err(e) => warn!("skipping advertised address {addr}: {e}"),
         }
     }
-    let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| bad(&e))?;
+    let answer = rtc.sdp_api().accept_offer(offer.sdp).map_err(|e| bad(&e))?;
     let (tx, events) = tmpsc::unbounded_channel();
     let mut client = Client::new(
         rtc,
@@ -381,7 +367,8 @@ fn new_client(
         cfg,
     );
     client.keyframe_counters = keyframes.clone();
-    client.video = video;
+    client.video = offer.video;
+    client.sound = offer.sound;
     Ok((client, answer.to_sdp_string(), events))
 }
 
@@ -403,8 +390,8 @@ fn poll_until_timeout(
     }
 }
 
-/// Deliver one client's output to the other clients of its room. Video media goes only from a
-/// sharing sender to the clients watching it; a force-mute drops only audio. A keyframe request
+/// Deliver one client's output to the other clients of its room. A share's video and sound go
+/// only from a sharing sender to the clients watching it; a force-mute drops the voice and the share's sound. A keyframe request
 /// goes to the sender of the track it is about.
 fn propagate(
     propagated: &Propagated,
@@ -428,24 +415,26 @@ fn propagate(
         return;
     };
     let sender = &*sender;
-    let mut video = false;
+    // A `TrackOpen` goes to everyone in the room.
+    let mut role = Role::Voice;
     if let Propagated::MediaData(_, data, _) = propagated {
         let Some(track) = sender.tracks_in.iter().find(|t| t.mid == data.mid) else {
             return;
         };
-        video = track.kind == MediaKind::Video;
-        let dropped = if video {
-            !sender.sharing
-        } else {
-            muted.contains(&sender.user)
+        role = track.role;
+        // Checked again for a share: it may have ended since the frame came in.
+        let why = match role {
+            Role::Voice | Role::ShareSound if muted.contains(&sender.user) => {
+                Some(MediaDrop::Muted)
+            }
+            Role::Screen if !sender.sharing => Some(MediaDrop::NotSharing),
+            Role::ShareSound if !(sender.sharing && sender.sharing_sound) => {
+                Some(MediaDrop::NotSharing)
+            }
+            _ => None,
         };
-        if dropped {
-            let (kind, why) = if video {
-                (MediaKind::Video, MediaDrop::NotSharing)
-            } else {
-                (MediaKind::Audio, MediaDrop::Muted)
-            };
-            stats.media_dropped(kind, why);
+        if let Some(why) = why {
+            stats.media_dropped(role.kind(), why);
             return;
         }
     }
@@ -458,13 +447,14 @@ fn propagate(
         match propagated {
             Propagated::TrackOpen(_, track) => client.handle_track_open(track.clone()),
             Propagated::MediaData(_, data, layered) => {
-                if !video || client.watching.contains(user) {
-                    let kind = if video {
-                        MediaKind::Video
-                    } else {
-                        MediaKind::Audio
-                    };
-                    client.handle_media_data_out(origin, data, kind, layered.as_ref(), stats);
+                if !role.shared() || client.watching.contains(user) {
+                    client.handle_media_data_out(
+                        origin,
+                        data,
+                        role.kind(),
+                        layered.as_ref(),
+                        stats,
+                    );
                 }
             }
             Propagated::KeyframeRequest(..) | Propagated::Noop | Propagated::Timeout(_) => {}
