@@ -479,6 +479,8 @@ pub struct Model {
     pub invite: Option<vesper_protocol::Secret>,
     /// The soundboard (ADR 0018), while the socket has the `soundboard` feature.
     pub sounds: crate::sounds::Sounds,
+    /// The call's TV (ADR 0022), while the socket has the `tv` feature.
+    pub tv: crate::tv::TvLine,
 }
 
 /// Where an update is. Nothing shows until a build is downloaded and checked; `Failed` says why and offers it again.
@@ -624,6 +626,7 @@ impl Default for Model {
             want_room: None,
             invite: None,
             sounds: crate::sounds::Sounds::default(),
+            tv: crate::tv::TvLine::default(),
         }
     }
 }
@@ -911,6 +914,13 @@ impl Model {
                 return self.sounds.heard(*sound_id, listening, now);
             }
             ServerMsg::Error { code, .. } if self.sounds.claim(*code, now) => return vec![],
+            ServerMsg::TvState { room_id, tv } => {
+                self.tv.set(*room_id, tv.clone(), now);
+                return vec![];
+            }
+            ServerMsg::Error { code, message } if self.tv.claim(*code, message, now) => {
+                return vec![];
+            }
             _ => {}
         }
         self.state.apply(&m);
@@ -2041,6 +2051,24 @@ impl Model {
     /// The custom emoji called `name`, when the server has it.
     pub fn find_emoji(&self, name: &str) -> Option<&CustomEmoji> {
         self.emoji.iter().find(|e| e.name == name)
+    }
+
+    /// A press on the TV's line. The answer is a new `tv_state`, or an error whose words show there.
+    pub fn tv_send(&mut self, m: ClientMsg) -> Vec<Cmd> {
+        vec![Cmd::Signal(self.tv.ask(m, Instant::now()))]
+    }
+
+    /// Holder: starts or pauses the TV's clock where it is now.
+    pub fn tv_play(&mut self) -> Vec<Cmd> {
+        let now = Instant::now();
+        let Some((tv, since)) = self.tv.of(self.call.room, now) else {
+            return vec![];
+        };
+        let set = ClientMsg::TvSet {
+            playing: !tv.clock.playing,
+            position_ms: crate::tv::position(&tv.clock, since),
+        };
+        self.tv_send(set)
     }
 
     /// The soundboard is on this socket: the board's button shows in a call.
