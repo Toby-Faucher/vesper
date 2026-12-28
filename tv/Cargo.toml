@@ -4,7 +4,7 @@
 
 [package]
 name = "vesper-tv"
-version = "3.2.0"
+version = "3.3.0"
 edition = "2024"
 license = "MIT"
 publish = false

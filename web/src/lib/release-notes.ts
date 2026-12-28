@@ -16,6 +16,16 @@ export function whatsNew(seen: string | null, current: string, notes: readonly N
 
 export const RELEASE_NOTES: readonly Note[] = [
   {
+    version: '3.3.0',
+    items: [
+      'Desktop: the app now shows the call\'s TV, and you can vote from it.',
+      'Desktop: with the remote you can play, pause, close and turn off the TV.',
+      'The TV can play YouTube in step, if your server owner switches it on.',
+      'The TV can open websites and videos, if your server owner sets that up.',
+      'When the TV says no to something, it now says why.',
+    ],
+  },
+  {
     version: '3.2.0',
     items: [
       'Screen shares can have sound, with its own volume and mute for each viewer.',
