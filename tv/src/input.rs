@@ -2,7 +2,8 @@
 //! checked who sent it (`Voice::tv_input`); here it is only made safe for the browser: keys that would open the browser's own
 //! windows and menus are dropped.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use vesper_protocol::{TvInput, TvNav};
@@ -26,6 +27,8 @@ const ALT: u32 = 0xffe9;
 const LETTERS: &str = "àáâãäåæçèéêëìíîïñòóôõöøùúûüýßœšž€£§°¿¡«»";
 /// How long the browser takes to hear of a new key. A press sooner than that is lost.
 const LEARN: Duration = Duration::from_millis(60);
+/// Input that may wait. Someone who sends more than X takes loses what waits.
+const WAITING: usize = 256;
 
 /// The X keysym of a character.
 fn sym(c: char) -> u32 {
@@ -76,7 +79,114 @@ fn button(b: u8) -> u8 {
     [1, 2, 3][usize::from(b.min(2))]
 }
 
-pub struct Hands {
+/// What the queue works for: X, or a stand-in in the tests.
+trait Device {
+    /// Makes ready for `input`. True: it needs [`LEARN`] before it is taken.
+    fn learn(&mut self, input: &TvInput) -> Result<bool, Error>;
+    fn take(&mut self, input: TvInput) -> Result<(), Error>;
+    fn release(&mut self) -> Result<(), Error>;
+}
+
+/// The holder's input on its way to X, which has a thread of its own: a character that needs a new key takes a while, and
+/// the server's next words must not wait for that. Letting go throws away what waits: it is a former holder's.
+#[derive(Default)]
+pub struct Queue {
+    waiting: Mutex<Waiting>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Waiting {
+    inputs: VecDeque<TvInput>,
+    release: bool,
+    /// Counts the releases, so an input that was being made ready knows it is a former holder's.
+    turn: u64,
+    closed: bool,
+}
+
+impl Queue {
+    /// Opens X and starts the thread. It ends with [`Queue::close`], or by itself when X is gone.
+    pub fn start() -> Result<Arc<Queue>, Error> {
+        let mut hands = Hands::open()?;
+        let queue = Arc::new(Queue::default());
+        let q = queue.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = q.work(&mut hands) {
+                eprintln!("vesper-tv: the input ended: {e}");
+            }
+            q.close();
+        });
+        Ok(queue)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn push(&self, inputs: Vec<TvInput>) {
+        let mut w = self.lock();
+        if w.inputs.len() + inputs.len() > WAITING {
+            w.let_go();
+        } else {
+            w.inputs.extend(inputs);
+        }
+        self.changed.notify_one();
+    }
+
+    /// The person let go of everything, or lost the remote, or the page is another one.
+    pub fn release(&self) {
+        self.lock().let_go();
+        self.changed.notify_one();
+    }
+
+    pub fn close(&self) {
+        self.lock().closed = true;
+        self.changed.notify_one();
+    }
+
+    pub fn closed(&self) -> bool {
+        self.lock().closed
+    }
+
+    /// Takes input until it is closed. X gets each one with the lock held, so nothing is given after `release` returns.
+    fn work(&self, hands: &mut impl Device) -> Result<(), Error> {
+        let mut w = self.lock();
+        loop {
+            if w.closed {
+                return hands.release();
+            }
+            if std::mem::take(&mut w.release) {
+                hands.release()?;
+            }
+            let Some(input) = w.inputs.pop_front() else {
+                w = self.changed.wait(w).unwrap_or_else(PoisonError::into_inner);
+                continue;
+            };
+            if hands.learn(&input)? {
+                let turn = w.turn;
+                let (back, _) = self
+                    .changed
+                    .wait_timeout_while(w, LEARN, |w| w.turn == turn && !w.closed)
+                    .unwrap_or_else(PoisonError::into_inner);
+                w = back;
+                if w.turn != turn || w.closed {
+                    continue;
+                }
+            }
+            hands.take(input)?;
+        }
+    }
+}
+
+impl Waiting {
+    fn let_go(&mut self) {
+        self.inputs.clear();
+        self.release = true;
+        self.turn += 1;
+    }
+}
+
+struct Hands {
     x: RustConnection,
     root: u32,
     /// Each keysym's key, and whether it needs Shift.
@@ -91,7 +201,7 @@ pub struct Hands {
 }
 
 impl Hands {
-    pub fn open() -> Result<Hands, Error> {
+    fn open() -> Result<Hands, Error> {
         let (x, n) = x11rb::connect(Some(DISPLAY))?;
         let root = x.setup().roots[n].root;
         let (min, max) = (x.setup().min_keycode, x.setup().max_keycode);
@@ -161,25 +271,18 @@ impl Hands {
         self.fake(KEY_RELEASE_EVENT, code, (0, 0))
     }
 
-    /// The key for `sym`, lending it a spare one if the layout has none.
-    fn key(&mut self, sym: u32) -> Result<Option<(u8, bool)>, Error> {
-        if let Some(k) = self.keys.get(&sym) {
-            return Ok(Some(*k));
-        }
-        let Some(code) = self.lend(sym, sym)? else {
-            return Ok(None);
-        };
-        self.x.flush()?;
-        std::thread::sleep(LEARN);
-        Ok(Some((code, false)))
+    /// Whether `sym` may not go down now.
+    fn refused(&self, sym: u32) -> bool {
+        // Alt is taken for `Nav` only: Alt+F4, Alt+D and the like are the browser's.
+        sym == ALT || self.down.contains_key(&CONTROL) && !with_control(sym)
     }
 
     fn press(&mut self, sym: u32) -> Result<(), Error> {
-        // Alt is taken for `Nav` only: Alt+F4, Alt+D and the like are the browser's.
-        if sym == ALT || self.down.contains_key(&CONTROL) && !with_control(sym) {
+        if self.refused(sym) {
             return Ok(());
         }
-        let Some((code, wants_shift)) = self.key(sym)? else {
+        // None: no key left to lend it.
+        let Some(&(code, wants_shift)) = self.keys.get(&sym) else {
             return Ok(());
         };
         // The person's own layout may put a character on another level than this one's: set Shift as this one needs it for
@@ -222,18 +325,6 @@ impl Hands {
         Ok(())
     }
 
-    /// The person let go of everything, or lost the remote.
-    pub fn release(&mut self) -> Result<(), Error> {
-        for (_, code) in std::mem::take(&mut self.down) {
-            self.fake(KEY_RELEASE_EVENT, code, (0, 0))?;
-        }
-        for b in std::mem::take(&mut self.buttons) {
-            self.fake(BUTTON_RELEASE_EVENT, b, (0, 0))?;
-        }
-        self.x.flush()?;
-        Ok(())
-    }
-
     /// The browser's own shortcut for a button of the remote.
     fn nav(&mut self, to: TvNav) -> Result<(), Error> {
         self.release()?;
@@ -250,8 +341,36 @@ impl Hands {
         }
         Ok(())
     }
+}
 
-    pub fn take(&mut self, input: TvInput) -> Result<(), Error> {
+impl Device for Hands {
+    /// A character the layout does not have gets a spare key.
+    fn learn(&mut self, input: &TvInput) -> Result<bool, Error> {
+        let TvInput::Key { key, down: true } = input else {
+            return Ok(false);
+        };
+        let Some(sym) = keysym(key).filter(|_| input.valid()) else {
+            return Ok(false);
+        };
+        if self.keys.contains_key(&sym) || self.refused(sym) || self.lend(sym, sym)?.is_none() {
+            return Ok(false);
+        }
+        self.x.flush()?;
+        Ok(true)
+    }
+
+    fn release(&mut self) -> Result<(), Error> {
+        for (_, code) in std::mem::take(&mut self.down) {
+            self.fake(KEY_RELEASE_EVENT, code, (0, 0))?;
+        }
+        for b in std::mem::take(&mut self.buttons) {
+            self.fake(BUTTON_RELEASE_EVENT, b, (0, 0))?;
+        }
+        self.x.flush()?;
+        Ok(())
+    }
+
+    fn take(&mut self, input: TvInput) -> Result<(), Error> {
         if !input.valid() {
             return Ok(());
         }
@@ -310,6 +429,55 @@ mod tests {
         for none in ["F12", "F5", "Meta", "ContextMenu", "BrowserHome", "", "\n"] {
             assert_eq!(keysym(none), None, "{none:?}");
         }
+    }
+
+    /// Every key is a new one, so each takes [`LEARN`]. Says what it was told.
+    struct Slow(std::sync::mpsc::Sender<String>);
+
+    impl Device for Slow {
+        fn learn(&mut self, _: &TvInput) -> Result<bool, Error> {
+            self.0.send("learn".into())?;
+            Ok(true)
+        }
+        fn take(&mut self, input: TvInput) -> Result<(), Error> {
+            if let TvInput::Key { key, .. } = input {
+                self.0.send(key)?;
+            }
+            Ok(())
+        }
+        fn release(&mut self) -> Result<(), Error> {
+            self.0.send("release".into())?;
+            Ok(())
+        }
+    }
+
+    fn key(key: &str) -> TvInput {
+        TvInput::Key {
+            key: key.into(),
+            down: true,
+        }
+    }
+
+    /// The remote is passed while a former holder's flood of rare characters waits, one of them half done: none of it gets
+    /// through any more, and the new holder's first key comes right after.
+    #[test]
+    fn a_former_holders_input_is_thrown_away() {
+        let q = Arc::new(Queue::default());
+        let (tx, told) = std::sync::mpsc::channel();
+        let queue = q.clone();
+        let thread = std::thread::spawn(move || queue.work(&mut Slow(tx)).is_ok());
+        let next = |n| told.iter().take(n).collect::<Vec<_>>();
+        q.push(vec![key("old"); 200]);
+        assert_eq!(next(3), ["learn", "old", "learn"]);
+        q.release();
+        q.push(vec![key("new")]);
+        assert_eq!(next(3), ["release", "learn", "new"]);
+        // Too much at once is let go of as well.
+        q.push(vec![key("more"); WAITING + 1]);
+        assert_eq!(next(1), ["release"]);
+        q.close();
+        assert_eq!(next(9), ["release"], "until it ended");
+        assert!(thread.join().unwrap());
     }
 
     #[test]

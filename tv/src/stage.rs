@@ -1,8 +1,12 @@
 //! The browser's side, run as the browser's own user: the X screen, the sound server and Chromium. The agent asks for a
 //! page over a Unix socket. Each page gets a new Chromium with an empty profile, and all of it is gone when the page
 //! closes or the agent goes away.
+//!
+//! In the machine each page is a service of its own (`vesper-tv page`, started by systemd for each connection to
+//! `VESPER_TV_PAGES`). So what gets out of Chromium's sandbox is still in that service's control group, which the browser's user
+//! cannot leave, and systemd ends all of it with the page.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -67,10 +71,102 @@ struct Stage {
     _sound: Single,
 }
 
+/// A page that is on: the connection to its `vesper-tv page`, which ends when either side does.
 struct Page {
-    browser: Group,
+    line: UnixStream,
+    /// Without systemd (`web/e2e/tv-browser.mjs`): the page's program itself.
+    _own: Option<Group>,
     url: String,
     started: Instant,
+}
+
+/// What a page says once its browser is started.
+const UP: &str = "up";
+/// The most a page takes to end, or to start.
+const PAGE: Duration = Duration::from_secs(8);
+
+impl Page {
+    fn open(url: String) -> std::io::Result<Page> {
+        let until = Instant::now() + PAGE;
+        loop {
+            let (line, own) = match std::env::var_os("VESPER_TV_PAGES") {
+                Some(socket) => (UnixStream::connect(socket)?, None),
+                None => {
+                    let (ours, theirs) = UnixStream::pair()?;
+                    let mut c = Command::new(std::env::current_exe()?);
+                    c.arg("page").stdin(std::os::fd::OwnedFd::from(theirs));
+                    (ours, Some(Group(c.process_group(0).spawn()?)))
+                }
+            };
+            line.set_read_timeout(Some(PAGE))?;
+            // One page at a time: while the last one still ends, systemd closes the connection of the next.
+            let mut said = String::new();
+            let asked = writeln!(&line, "{url}");
+            if asked.is_ok()
+                && BufReader::new(&line).read_line(&mut said).is_ok()
+                && said.trim() == UP
+            {
+                line.set_nonblocking(true)?;
+                return Ok(Page {
+                    line,
+                    _own: own,
+                    url,
+                    started: Instant::now(),
+                });
+            }
+            if Instant::now() > until {
+                return Err(std::io::Error::other("the page did not start"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn ended(&self) -> bool {
+        let e = (&self.line).read(&mut [0]).map_err(|e| e.kind());
+        e != Err(std::io::ErrorKind::WouldBlock)
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        let _ = self.line.shutdown(std::net::Shutdown::Write);
+        let until = Instant::now() + PAGE;
+        while !self.ended() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// `vesper-tv page`: one Chromium with an empty profile, for as long as the connection on stdin is open. It gets the address
+/// as a line.
+pub fn page() -> Result<(), String> {
+    let e = |e: std::io::Error| e.to_string();
+    let mut asks = BufReader::new(std::io::stdin());
+    let mut url = String::new();
+    asks.read_line(&mut url).map_err(e)?;
+    let url = url.trim();
+    if url.is_empty() {
+        return Ok(());
+    }
+    // In memory and closed to the agent: a tmpfs of this service alone, or the stage's folder without systemd.
+    let dir = std::env::var_os("RUNTIME_DIRECTORY").map_or_else(shared_dir, PathBuf::from);
+    let profile = fresh_profile(&dir).map_err(e)?;
+    let mut chromium = Group::start(&mut browser(url, &profile)).map_err(e)?;
+    let line = std::io::stdin();
+    rustix::io::write(&line, format!("{UP}\n").as_bytes()).map_err(|e| e.to_string())?;
+    let (gone, closed) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        // Nothing more is said on it: this ends with the connection.
+        let _ = asks.read_line(&mut String::new());
+        drop(gone);
+    });
+    while closed.recv_timeout(Duration::from_millis(100))
+        == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        && !chromium.ended()
+    {}
+    drop(chromium);
+    let _ = std::fs::remove_dir_all(&profile);
+    Ok(())
 }
 
 /// The address of what to show. A file is a plain name in the videos folder, never a path.
@@ -211,17 +307,8 @@ fn fresh_profile(dir: &Path) -> std::io::Result<PathBuf> {
     Ok(p)
 }
 
-fn open(url: String, dir: &Path) -> std::io::Result<Page> {
-    let profile = fresh_profile(dir)?;
-    Ok(Page {
-        browser: Group::start(&mut browser(&url, &profile))?,
-        url,
-        started: Instant::now(),
-    })
-}
-
 /// One agent, until it goes away. Everything it had on ends with it.
-fn serve(agent: UnixStream, profiles: &Path) -> std::io::Result<()> {
+fn serve(agent: UnixStream) -> std::io::Result<()> {
     let mut answer = agent.try_clone()?;
     let (tx, asks) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -246,13 +333,12 @@ fn serve(agent: UnixStream, profiles: &Path) -> std::io::Result<()> {
                     if stage.is_none() {
                         stage = Some(Stage::up()?);
                     }
-                    page = Some(open(url, profiles)?);
+                    page = Some(Page::open(url)?);
                     writeln!(answer, "ready")?;
                 }
                 Ok(ToTv::Close) => {
                     drop(page.take());
                     drop(stage.take());
-                    let _ = fresh_profile(profiles);
                 }
                 _ => return Err(std::io::Error::other("not a message for the stage")),
             },
@@ -261,14 +347,14 @@ fn serve(agent: UnixStream, profiles: &Path) -> std::io::Result<()> {
         }
         // The last page was closed, or Chromium crashed: the same page again.
         if let Some(p) = &mut page
-            && p.browser.ended()
+            && p.ended()
         {
             if p.started.elapsed() < CRASH {
                 std::thread::sleep(CRASH);
             }
             let url = p.url.clone();
             drop(page.take());
-            page = Some(open(url, profiles)?);
+            page = Some(Page::open(url)?);
         }
     }
     Ok(())
@@ -277,19 +363,15 @@ fn serve(agent: UnixStream, profiles: &Path) -> std::io::Result<()> {
 pub fn run() -> Result<(), String> {
     let e = |e: std::io::Error| e.to_string();
     let dir = shared_dir();
-    // The profile stays out of the agent's reach, in memory (`VESPER_TV_PROFILES`, a tmpfs of the browser's user).
-    let profiles =
-        std::env::var_os("VESPER_TV_PROFILES").map_or_else(|| dir.clone(), PathBuf::from);
     let path = dir.join("stage");
     let _ = std::fs::remove_file(&path);
     let socket = UnixListener::bind(&path).map_err(e)?;
     // The folder says who reaches it (`docs/tv.md`): its group is the agent's.
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).map_err(e)?;
     for agent in socket.incoming() {
-        if let Err(err) = serve(agent.map_err(e)?, &profiles) {
+        if let Err(err) = serve(agent.map_err(e)?) {
             eprintln!("vesper-tv stage: {err}");
         }
-        let _ = fresh_profile(&profiles);
     }
     Ok(())
 }

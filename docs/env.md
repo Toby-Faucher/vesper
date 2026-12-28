@@ -52,8 +52,8 @@ Set by `tv/nix/module.nix`; [tv.md](tv.md) says what the machine is. The first s
 | `VESPER_TV_STATS` | Set: a line about the picture every 10 s on stderr. | unset | `tv/src/agent.rs` |
 | `VESPER_TV_DIR` | The folder the agent and the stage share: their socket, the sound server's, and the screen's memory. | `/run/vesper-tv` | `tv/src/main.rs` |
 | `VESPER_TV_VIDEOS` | The folder of video files. Both read it. | `/videos` | `tv/src/main.rs` |
-| `VESPER_TV_CHROMIUM` | The browser to run (stage). | `chromium` | `tv/src/stage.rs` |
-| `VESPER_TV_PROFILES` | Where the browser's profile goes while a page is open (stage). In memory, and closed to the agent. | `VESPER_TV_DIR` | `tv/src/stage.rs` |
+| `VESPER_TV_CHROMIUM` | The browser to run (page). | `chromium` | `tv/src/stage.rs` |
+| `VESPER_TV_PAGES` | The socket where systemd starts `vesper-tv page`, a service for each page (stage). Unset: the stage starts it itself, for tests. | unset | `tv/src/stage.rs` |
 
 ## Build and tooling
 

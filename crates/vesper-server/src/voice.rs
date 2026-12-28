@@ -35,6 +35,7 @@ use vesper_store::random_hex;
 use crate::api_rooms::can_see;
 use crate::hub::{Broadcast, Hub, Outbox};
 use crate::tv::{Asker, Did, Refused, Services, TV_LIMIT, TvSet};
+use crate::tvbox::Orders;
 
 /// How long a rejoin waits for the SFU to confirm the old session closed.
 const REPLACE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -109,7 +110,7 @@ struct TvBox {
     id: u64,
     /// Who it is in a call: a new id for each connection, never an account's.
     user_id: String,
-    tx: mpsc::Sender<ToTv>,
+    orders: Orders,
     files: Vec<String>,
     /// What it was told to show.
     on: Option<OnBox>,
@@ -308,19 +309,20 @@ impl State {
         changed
     }
 
-    /// Queue `msg` for the TV's machine. One that is too far behind to take it is dropped, which ends its socket.
-    fn tell_tvbox(&mut self, msg: ToTv) {
+    /// Queue `msg` for the TV's machine. One that is too far behind to take it loses its socket, whose task then takes it out
+    /// of the call and of here ([`Voice::tvbox_gone`]).
+    fn tell_tvbox(&self, msg: ToTv) {
         if let Some(b) = &self.tvbox
-            && b.tx.try_send(msg).is_err()
+            && !b.orders.push(msg)
         {
-            warn!("the TV's machine is not keeping up: dropped");
-            self.drop_tvbox();
+            warn!("the TV's machine is not keeping up: its socket ends");
         }
     }
 
     /// The TV's machine is gone: what it showed is off.
     fn drop_tvbox(&mut self) {
         let Some(b) = self.tvbox.take() else { return };
+        b.orders.close();
         if let Some(tv) = b.on.and_then(|on| self.tvs.get_mut(&on.room)) {
             tv.browser_gone(Instant::now());
         }
@@ -1107,7 +1109,7 @@ impl Voice {
     }
 
     /// The TV's machine connected, in place of an earlier connection. Its number, and who it is in a call.
-    pub fn tvbox_ready(&self, tx: mpsc::Sender<ToTv>, files: Vec<String>) -> (u64, String) {
+    pub fn tvbox_ready(&self, orders: Orders, files: Vec<String>) -> (u64, String) {
         let old = self.lock().tvbox.as_ref().map(|b| b.id);
         if let Some(old) = old {
             self.tvbox_gone(old);
@@ -1118,7 +1120,7 @@ impl Voice {
         st.tvbox = Some(TvBox {
             id,
             user_id: user_id.clone(),
-            tx,
+            orders,
             files,
             on: None,
         });
@@ -1312,9 +1314,14 @@ impl Voice {
         let lost: Vec<(String, u64)> = {
             let mut st = self.lock();
             st.rooms = rooms.iter().map(|r| (r.id, r.clone())).collect();
+            let tv = st.tvbox.as_ref().map(|b| b.user_id.as_str());
             st.members
                 .iter()
                 .filter(|(id, m)| {
+                    // The TV's machine is nobody's account: it stays as long as its room is there.
+                    if tv == Some(id.as_str()) {
+                        return !st.rooms.contains_key(&m.room);
+                    }
                     let user = users.iter().find(|u| &u.user_id == *id);
                     let room = st.rooms.get(&m.room);
                     !matches!((user, room), (Some(u), Some(r)) if !u.banned && can_see(u, r))

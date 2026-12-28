@@ -34,7 +34,8 @@ fn main() -> std::process::ExitCode {
     let r = match std::env::args().nth(1).as_deref() {
         Some("agent") => agent::run(),
         Some("stage") => stage::run(),
-        _ => Err("usage: vesper-tv agent|stage".into()),
+        Some("page") => stage::page(),
+        _ => Err("usage: vesper-tv agent|stage|page".into()),
     };
     match r {
         Ok(()) => std::process::ExitCode::SUCCESS,

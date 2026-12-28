@@ -1,8 +1,8 @@
 # Starts the CD image (image.nix) in QEMU as docs/tv.md sets it up, with a seed disk and no login, and shows that by itself it
 # reaches the one server it was built for with the seed's token. Needs KVM. From the repo root: nix-build tv/nix/image-test.nix
-{ pkgs ? import <nixpkgs> { }, memory ? 2048 }:
+{ pkgs ? import ./nixpkgs.nix, memory ? 2048 }:
 let
-  image = import ./image.nix { inherit pkgs; url = "ws://203.0.113.110:443/ws/tv"; address = "10.0.0.110"; ip = "203.0.113.120/24"; gateway = "203.0.113.2"; };
+  image = import ./image.nix { inherit pkgs; url = "ws://203.0.113.110:443/ws/tv"; address = "10.77.0.110"; ip = "203.0.113.120/24"; gateway = "203.0.113.2"; };
   token = pkgs.lib.concatStrings (pkgs.lib.genList (_: "7e") 32);
   # Stands for the server: keeps the first bytes of a connection.
   listener = pkgs.writeShellScript "listener" "exec ${pkgs.coreutils}/bin/timeout 5 ${pkgs.coreutils}/bin/dd bs=4096 count=1 of=$ASKED 2>/dev/null";

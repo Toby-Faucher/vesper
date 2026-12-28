@@ -50,8 +50,7 @@ in
       wantedBy = [ "multi-user.target" ];
       path = [ pkgs.xvfb pkgs.pulseaudio ];
       environment = {
-        VESPER_TV_CHROMIUM = lib.getExe pkgs.chromium;
-        VESPER_TV_PROFILES = "/run/tv-profiles";
+        VESPER_TV_PAGES = "/run/vesper-tv-pages";
         VESPER_TV_VIDEOS = cfg.videos;
       };
       serviceConfig = common // {
@@ -59,9 +58,36 @@ in
         User = "tv-browser";
         Group = "vesper-tv";
         UMask = "0007"; # the agent reads the screen's memory
-        RuntimeDirectory = "vesper-tv tv-profiles";
+        RuntimeDirectory = "vesper-tv";
         RuntimeDirectoryMode = "0750";
         ReadWritePaths = [ "/tmp" ];
+      };
+    };
+    # Each page is a service of its own, started by the stage's connection and ended with it. Its control group is systemd's: what
+    # breaks out of Chromium's sandbox cannot leave it, and ends with the page. One at a time, so a page cannot keep itself
+    # alive through another one that it started.
+    systemd.sockets.vesper-tv-page = {
+      wantedBy = [ "sockets.target" ];
+      listenStreams = [ "/run/vesper-tv-pages" ];
+      socketConfig = { Accept = true; MaxConnections = 1; SocketUser = "tv-browser"; SocketMode = "0600"; };
+    };
+    systemd.services."vesper-tv-page@" = {
+      description = "Vesper TV: one page";
+      environment = { VESPER_TV_CHROMIUM = lib.getExe pkgs.chromium; VESPER_TV_VIDEOS = cfg.videos; };
+      serviceConfig = common // {
+        ExecStart = "${lib.getExe tv} page";
+        Restart = "no";
+        StandardInput = "socket";
+        StandardOutput = "null";
+        StandardError = "journal";
+        User = "tv-browser";
+        Group = "vesper-tv";
+        # The profile, and /tmp: made for this page and deleted with it.
+        RuntimeDirectory = "tv-page";
+        RuntimeDirectoryMode = "0700";
+        PrivateTmp = true;
+        BindReadOnlyPaths = [ "/tmp/.X11-unix" ];
+        TimeoutStopSec = 2;
         # A page that eats the memory must not take the agent with it.
         MemoryMax = "75%";
         OOMPolicy = "continue";

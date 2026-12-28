@@ -15,10 +15,12 @@ person with the remote -- tv_input --> server -- /ws/tv --> agent -- XTEST --> X
 everyone who watches  <-- share, VP8 and Opus -- server <-- UDP -- agent <-- screen and sound --'
 ```
 
-`tv/` is one program with two roles, for two users of the machine:
+`tv/` is one program with three roles, for two users of the machine:
 
-- `vesper-tv stage`, user `tv-browser`: the X screen (Xvfb), the sound server and Chromium. It runs nothing while no page is on. Each
-  page opens in a new Chromium with an empty profile in memory, which is deleted when the page closes.
+- `vesper-tv stage`, user `tv-browser`: the X screen (Xvfb) and the sound server. It runs nothing while no page is on.
+- `vesper-tv page`, user `tv-browser`: one Chromium with an empty profile in memory. In the machine each page is a systemd service of its
+  own, one at a time. When the page closes, systemd ends everything that it started, also what got out of Chromium's sandbox, and
+  deletes its profile and its `/tmp`.
 - `vesper-tv agent`, user `tv-agent`: has the token, talks to the server, encodes the screen and gives the input to X. It never runs a
   page, and the browser's user can read neither its token nor its memory.
 
@@ -33,9 +35,10 @@ server's media port. Private ranges, the tailnet range, link-local and
 metadata addresses are refused, IPv6 is off, and nothing listens. This wall falls if someone becomes root in the machine.
 
 **Outside** (`tv/nix/proxmox/host-wall.nft`, on the machine's host). The same limits on the machine's port of the bridge, in a table of its own
-that names only that port. It also drops packets that do not come from the machine's own MAC and IPv4 address. Root inside the
+that names only that port. Two small tables beside it (`inet` and `arp`) drop what a bridge hands to its host past those rules: frames
+to a few reserved addresses. It also drops packets that do not come from the machine's own MAC and IPv4 address. Root inside the
 machine cannot change it. The server's web port on the home network is not open to the machine: a proxy there often has other sites
-behind it. The agent uses Vesper's public address like everyone else. Do not run the machine for friends without it.
+behind it. The agent uses Vesper's public address like everyone else, so that address must not be the home's own (see below). Do not run the machine for friends without it.
 
 ## Set it up
 
@@ -60,24 +63,26 @@ Not done yet; written for a host with `vmbr0` and the Vesper server in another V
    machine 120). The machine itself has `onboot 0`.
 2. `systemctl enable --now vesper-tv-wall`, create the machine, then `systemctl enable --now vesper-tv-machine`.
 
-`vesper-tv-wall` loads the rules before any guest starts and looks every 2 seconds that they are still there, because `nft flush ruleset`
+`vesper-tv-wall` loads the rules before any guest starts and looks every 2 seconds that all three tables are still there, because `nft flush ruleset`
 or a start of `nftables.service` takes them away. If it cannot load them again, it fails, and the machine is stopped with it.
 Stopping it stops the machine too. The rules match by the port's name, so they hold when the machine restarts and its port is made anew.
 
 **The home's own public address** answers from inside the home as well: it is the router, with its login page. It can change, so the
 wall does not hold a copy of it. It drops every answer that comes from less than 4 routers away, told by the packet's TTL. The
 router's own answers come from 0 away, a forwarded service's from 1 or 2, and the internet's from 5 or more (97 sites, measured from bawn). A
-packet can still go out to that address, but no answer comes back, so no TCP connection comes about. It would miss a home service
+packet can still go out to that address, but no answer comes back, so no TCP connection comes about. If Vesper's name points at the
+home's own address, and not at a proxy such as Cloudflare, the machine cannot reach Vesper. It would miss a home service
 that sends with an unusual first TTL. Check it from inside the machine when the router or the internet provider changes.
 
 ### Remove it
 
 1. On the server: unset `VESPER_TV_TOKEN_SHA256` and restart. The TV offers no websites or files from then on; the rest stays.
-2. On the host: `systemctl disable --now vesper-tv-machine vesper-tv-wall`, `nft delete table bridge vesper_tv`, then
-   `qm destroy <id> --purge`.
+2. On the host: `systemctl disable --now vesper-tv-machine vesper-tv-wall`, `nft delete table <family> vesper_tv`
+   for `bridge`, `inet` and `arp`, then `qm destroy <id> --purge`.
 3. Delete `/etc/vesper-tv`, the two service files, the image and the seed.
 
-There is no login, no SSH and no update inside the machine. To update it, build a new image and restart from that. A restart
+There is no login, no SSH and no update inside the machine. To update it, take a newer commit in `tv/nix/nixpkgs.nix`, build a new image
+and restart from that. Do it often: the image's Chromium is as old as that commit. A restart
 forgets everything.
 
 ## Test
@@ -87,7 +92,7 @@ forgets everything.
 
 `tv/nix/test.nix` runs the same script against the real machine, beside a small world of a home network, a tailnet address, a metadata
 address and a public site, with the wall outside on a bridge between them. Then it tries to get out: as the browser's user, as the
-agent, and as root with the inside wall gone. It takes the outside wall away at the end to show that the wall is what stopped it.
+agent, and as root with the inside wall gone, also with frames made by hand. It checks that a page's service leaves nothing behind. It takes the outside wall away at the end to show that the wall is what stopped it.
 The command is at its top. It needs KVM and is not in CI. `scripts/check-tv.sh` (CI: the desktop job) checks the program alone.
 
 `tv/nix/image-test.nix` starts the CD image with a seed disk, as in "Set it up", and checks that it reaches its server with the token.
@@ -100,16 +105,16 @@ two Chromium in another virtual machine on the same host, so the network adds ne
 | | |
 |---|---|
 | Memory used, no page | about 250 MB |
-| Memory used, most, 1080p film | 704 MB (1265 MB still available) |
+| Memory used, most, 1080p film | 657 to 704 MB (1265 MB or more still available) |
 | Processor, moving test page | about 40 % of both cores |
-| Processor, 1080p 60 fps VP9 film | 63 to 67 % of both cores on average, 86 % for the second it starts |
+| Processor, 1080p 60 fps VP9 film | 62 to 67 % of both cores on average, 86 % for the second it starts |
 | Processor, no page | 1 % |
 | From the start of the CD image to its server | 21 s, a 911 MB image |
 | Picture sent, film | 30 fps, 4.8 to 5.4 Mbps (the default ceiling, `VESPER_TV_KBPS`) |
 | Picture sent, test page | 30 fps, 0.5 to 0.8 Mbps |
 | From the last vote to the page | 1.1 to 1.6 s |
 | Picture, from the page to a viewer's screen | 55 to 92 ms |
-| Sound, from the page to a viewer's output | 99 to 108 ms, within 20 ms of the picture |
+| Sound, from the page to a viewer's output | 81 to 115 ms |
 | A press, until the holder sees what it did | 108 to 130 ms (73 to 170) |
 
 Checked in that test: a page's user, the agent, and root with the inside wall gone reach no home, tailnet, metadata or host address, nor the home's own public one,

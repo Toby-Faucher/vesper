@@ -3958,3 +3958,106 @@ async fn a_tv_whose_machine_goes_away_shows_nothing() {
     tv_until(&mut a, "nothing on", off).await;
     assert_eq!(server.state.voice.peers(|_| true).len(), 2);
 }
+
+/// Alice and bob in a call with the TV's machine on screen.
+async fn tv_call(server: &TestServer) -> (Conn, Conn, Machine, String, Session) {
+    let room = general(server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let (mut a, a_id) = in_call(server, &alice, TV_PATH, room).await;
+    let (mut b, _) = in_call(server, &bob, TV_PATH, room).await;
+    let mut m = Machine::connect(server, &[]).await;
+    website_on(&mut a, &mut b, &mut m).await;
+    m.play().await;
+    tv_until(&mut a, "the screen", |t| {
+        t.as_ref().is_some_and(|t| t.screen.is_some())
+    })
+    .await;
+    (a, b, m, a_id, alice)
+}
+
+async fn until_closed(m: &mut Machine) {
+    while m.next().await.is_some() {}
+}
+
+/// A machine that does not keep up loses its socket and its place in the call, so people can start again.
+#[tokio::test]
+async fn a_tv_that_falls_behind_leaves_the_call() {
+    let server = tv_server().await;
+    let (mut a, _b, mut m, a_id, _) = tv_call(&server).await;
+    // Straight into the call's state and without a pause, so the socket's task sends nothing in between. Sessions are counted
+    // from 1, and only alice's own does something.
+    for session in (1..20).cycle().take(20 * 400) {
+        let input = TvInput::Move { x: 0.5, y: 0.5 };
+        server.state.voice.tv_input(&a_id, session, input);
+    }
+    until_closed(&mut m).await;
+    let off = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.now.is_none() && !t.browser);
+    tv_until(&mut a, "nothing on", off).await;
+    assert_eq!(
+        server.state.voice.peers(|_| true).len(),
+        2,
+        "it stays in the call"
+    );
+    // A new connection works as the first did.
+    let mut m = Machine::connect(&server, &[]).await;
+    tv_until(&mut a, "the browser is back", |t| {
+        t.as_ref().is_some_and(|t| t.browser)
+    })
+    .await;
+    // And a newer one ends that.
+    let _newer = Machine::connect(&server, &[]).await;
+    until_closed(&mut m).await;
+}
+
+/// Someone in the machine cannot use its socket to flood the people in the call, also not by connecting again and again.
+#[tokio::test]
+async fn a_tv_that_says_too_much_is_disconnected() {
+    let server = tv_server().await;
+    server.state.limits.freeze();
+    let (mut a, b, mut m, ..) = tv_call(&server).await;
+    let share = serde_json::to_string(&FromTv::Share {
+        fps: 30,
+        bitrate_kbps: 2000,
+    })
+    .unwrap();
+    for _ in 0..500 {
+        if m.ws.send(Message::text(share.clone())).await.is_err() {
+            break;
+        }
+    }
+    until_closed(&mut m).await;
+    let off = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.now.is_none() && !t.browser);
+    tv_until(&mut a, "nothing on", off).await;
+    let heard = |c: &Conn| {
+        c.types
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|t| *t == "peer_share")
+            .count()
+    };
+    assert!(
+        heard(&a) < 30 && heard(&b) < 30,
+        "{} {}",
+        heard(&a),
+        heard(&b)
+    );
+    let again = tv_socket(&server, Some(TV_TOKEN), "/ws/tv").await;
+    assert_eq!(http_status(again), 429);
+    server.state.limits.advance(Duration::from_secs(5));
+    Machine::connect(&server, &[]).await;
+}
+
+/// The room list changes for many reasons, a new DM too. The TV is no account, and stays.
+#[tokio::test]
+async fn a_new_dm_leaves_the_tv_in_the_call() {
+    let server = tv_server().await;
+    let (_a, _b, _m, _, alice) = tv_call(&server).await;
+    let carol = server.account("carol", Role::Member).await;
+    let before = server.state.voice.peers(|_| true).len();
+    let body = json!({ "user_id": carol.user.user_id });
+    let (status, ..) = server.call(post("/api/dms", body, &alice)).await;
+    assert!(status.is_success(), "{status}");
+    assert_eq!((before, server.state.voice.peers(|_| true).len()), (3, 3));
+}

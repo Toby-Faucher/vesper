@@ -259,6 +259,28 @@ try {
   await shot(b, '08-the-remote-passed-to-bob');
   console.log('the remote is passed: ok');
 
+  // Bob floods it with characters that no keyboard has, which are slow to type, and passes on: none of what waits is typed.
+  const typed = () => said.findLast((s) => s.typed)?.typed;
+  await b.evaluate(async () => {
+    const send = (m) => window.__ws.send(JSON.stringify(m));
+    for (let i = 0; i < 240; i++) {
+      for (const down of [true, false]) send({ type: 'tv_input', input: { type: 'key', key: String.fromCodePoint(0x4e00 + i), down } });
+      await new Promise((r) => setTimeout(r, 1000 / 45));
+    }
+  });
+  const flood = typed();
+  await tv(b).getByRole('button', { name: 'Pass', exact: true }).click();
+  await hands(a).waitFor();
+  await sleep(400); // what was typed before the pass is told by now
+  const after = typed();
+  await sleep(2500);
+  assert.ok(flood.length > 20, 'the flood never came: this proves nothing');
+  assert.equal(typed(), after, 'what the last holder sent was typed after the pass');
+  console.log(`a former holder's flood ends with the pass (${[...after].length} of 240 characters typed): ok`);
+  await tv(a).getByLabel('Pass the remote to').selectOption({ label: 'bob' });
+  await tv(a).getByRole('button', { name: 'Pass', exact: true }).click();
+  await hands(b).waitFor();
+
   if (FILE) {
     await tv(b).getByLabel('What it is').selectOption('file');
     await tv(b).getByLabel('File', { exact: true }).selectOption(FILE);

@@ -38,6 +38,8 @@ pub enum Kind {
     TvSuggest,
     /// Every other Vesper TV message: votes and the remote. Key: user id.
     Tv,
+    /// Each connection and each message of the TV's own machine. One key: a new socket gets no new budget.
+    TvBox,
 }
 
 impl Kind {
@@ -64,6 +66,8 @@ impl Kind {
             Kind::TvSuggest => (5.0, s(10)),
             // Enough for quick skips on the remote; each one goes to the whole call.
             Kind::Tv => (10.0, Duration::from_millis(500)),
+            // It says three things to show a page, and connects again every 5 s while the server is away.
+            Kind::TvBox => (20.0, s(1)),
         }
     }
 }

@@ -2,26 +2,99 @@
 //! route only, and it speaks [`FromTv`] and [`ToTv`], not the clients' messages: it gets no chat, no users and no
 //! rooms, and it is in a call only while that call has its browser on.
 
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use tokio::sync::mpsc;
+use tokio::sync::Notify;
 use tokio::time::Instant;
 use vesper_protocol::compat::Wire;
 use vesper_protocol::{FromTv, MAX_MSG_BYTES, ServerMsg, ShareInfo, ToTv};
 
 use crate::auth::hash_token;
 use crate::hub::outbox_for;
+use crate::limits::Kind;
 use crate::ws::WsState;
 
 /// Messages waiting for the machine. Input is the bulk of it; a machine this far behind is dropped.
-pub const QUEUE: usize = 256;
+const QUEUE: usize = 256;
 /// Most video files it can name, and the longest name in bytes.
 const FILES_MAX: usize = 200;
 const FILE_NAME_MAX: usize = 200;
+
+/// What waits to be sent to the machine. Unlike a channel it can take things back: input that waits when the remote is passed or
+/// the page changes was meant for before that, so it is thrown away. Closing it throws all of it away and ends the socket.
+#[derive(Clone, Default)]
+pub struct Orders(Arc<OrdersInner>);
+
+#[derive(Default)]
+struct OrdersInner {
+    /// None: closed.
+    waiting: Mutex<Option<VecDeque<ToTv>>>,
+    changed: Notify,
+}
+
+impl Orders {
+    pub fn new() -> Orders {
+        let o = Orders::default();
+        *o.lock() = Some(VecDeque::new());
+        o
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<VecDeque<ToTv>>> {
+        self.0
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Queue `m`. False when that closed it, because the machine is too far behind, or when it is closed.
+    pub fn push(&self, m: ToTv) -> bool {
+        let mut w = self.lock();
+        let Some(q) = &mut *w else { return false };
+        if matches!(m, ToTv::Release | ToTv::Open { .. } | ToTv::Close) {
+            q.retain(|m| !matches!(m, ToTv::Input { .. }));
+        }
+        let room = q.len() < QUEUE;
+        if room {
+            q.push_back(m);
+        } else {
+            *w = None;
+        }
+        self.0.changed.notify_one();
+        room
+    }
+
+    pub fn close(&self) {
+        *self.lock() = None;
+        self.0.changed.notify_one();
+    }
+
+    /// The next message, or None once it is closed. For one reader.
+    async fn next(&self) -> Option<ToTv> {
+        loop {
+            match &mut *self.lock() {
+                None => return None,
+                Some(q) => {
+                    if let Some(m) = q.pop_front() {
+                        return Some(m);
+                    }
+                }
+            }
+            self.0.changed.notified().await;
+        }
+    }
+
+    async fn closed(&self) {
+        while self.lock().is_some() {
+            self.0.changed.notified().await;
+        }
+    }
+}
 
 /// Whether `h` carries the TV's token. The compared values are hashes, so the time it takes says nothing of the token.
 fn allowed(h: &HeaderMap, want: &[u8; 32]) -> bool {
@@ -39,6 +112,14 @@ pub async fn upgrade(ws: WebSocketUpgrade, State(st): State<WsState>, h: HeaderM
     if !allowed(&h, want) {
         tracing::warn!("a socket for the TV with no token or a wrong one");
         return (StatusCode::UNAUTHORIZED, "not the TV").into_response();
+    }
+    if st
+        .app
+        .limits
+        .check(Kind::TvBox, "", st.app.limits.now())
+        .is_err()
+    {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many connections").into_response();
     }
     ws.max_message_size(MAX_MSG_BYTES)
         .max_frame_size(MAX_MSG_BYTES)
@@ -76,7 +157,7 @@ fn for_tv(m: ServerMsg, me: &str) -> Option<ToTv> {
 
 async fn handle(mut socket: WebSocket, st: WsState) {
     let voice = &st.app.voice;
-    let (cmds, mut cmds_rx) = mpsc::channel(QUEUE);
+    let orders = Orders::new();
     // The call writes to it as to a client without features.
     let (tx, mut inbox) = outbox_for(Wire::negotiate(None, None).expect("protocol 2 is served"));
     let mut me: Option<(u64, String)> = None;
@@ -85,7 +166,7 @@ async fn handle(mut socket: WebSocket, st: WsState) {
     loop {
         let out = tokio::select! {
             // None: a newer socket of the machine took over, or this one fell behind.
-            c = cmds_rx.recv() => match c {
+            c = orders.next() => match c {
                 Some(c) => c,
                 None => break,
             },
@@ -113,10 +194,15 @@ async fn handle(mut socket: WebSocket, st: WsState) {
                     Message::Close(_) => break,
                     _ => continue,
                 };
+                // What it says goes to everyone in the call.
+                if st.app.limits.check(Kind::TvBox, "", st.app.limits.now()).is_err() {
+                    tracing::warn!("the TV's machine says too much: disconnected");
+                    break;
+                }
                 match (serde_json::from_str::<FromTv>(&text), &me) {
                     (Ok(FromTv::Ready { files }), None) => {
                         // It takes the place of an older socket: the machine restarted.
-                        me = Some(voice.tvbox_ready(cmds.clone(), usable(files)));
+                        me = Some(voice.tvbox_ready(orders.clone(), usable(files)));
                         tracing::info!("the TV's machine is connected");
                     }
                     (Ok(FromTv::Join { offer }), Some((id, _))) => {
@@ -153,7 +239,11 @@ async fn handle(mut socket: WebSocket, st: WsState) {
         }
         let text = serde_json::to_string(&out).expect("ToTv serialises");
         let sent = tokio::time::timeout(Duration::from_secs(5), socket.send(Message::text(text)));
-        if !matches!(sent.await, Ok(Ok(()))) {
+        let sent = tokio::select! {
+            r = sent => matches!(r, Ok(Ok(()))),
+            _ = orders.closed() => false,
+        };
+        if !sent {
             break;
         }
     }
@@ -186,6 +276,39 @@ mod tests {
         ] {
             assert!(!with(bad.clone()), "{bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn waiting_input_goes_when_the_remote_passes() {
+        let input = |x| ToTv::Input {
+            input: vesper_protocol::TvInput::Move { x, y: 0. },
+        };
+        let open = ToTv::Open {
+            kind: vesper_protocol::TvKind::Web,
+            target: "https://example.com".into(),
+        };
+        for end in [ToTv::Release, ToTv::Close, open] {
+            let o = Orders::new();
+            assert!(o.push(ToTv::Rate { kbps: 1 }) && o.push(input(0.1)) && o.push(input(0.2)));
+            assert!(o.push(end.clone()) && o.push(input(0.3)));
+            let mut got = vec![];
+            for _ in 0..3 {
+                got.push(o.next().await.unwrap());
+            }
+            assert_eq!(got, [ToTv::Rate { kbps: 1 }, end, input(0.3)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_machine_too_far_behind_is_closed_at_once() {
+        let o = Orders::new();
+        for _ in 0..QUEUE {
+            assert!(o.push(ToTv::Watchers { count: 1 }));
+        }
+        assert!(!o.push(ToTv::Release));
+        o.closed().await;
+        assert_eq!(o.next().await, None, "nothing that waited is still sent");
+        assert!(!o.push(ToTv::Close));
     }
 
     #[test]

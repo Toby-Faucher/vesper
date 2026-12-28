@@ -1,7 +1,7 @@
 # The machine as a CD image: it starts from it, keeps nothing on a disk, and a restart is a new machine. The token and the
 # settings that differ per home are not in the image: they come on a second, tiny disk (docs/tv.md). From the repo root:
-#   nix-build tv/nix/image.nix --argstr url wss://vesper.example/ws/tv --argstr address 10.0.0.110 --argstr ip 10.0.0.120/24 --argstr gateway 10.0.0.2
-{ pkgs ? import <nixpkgs> { }, url, address, ip, gateway, mediaPort ? 40000 }:
+#   nix-build tv/nix/image.nix --argstr url wss://vesper.example/ws/tv --argstr address 10.77.0.110 --argstr ip 10.77.0.120/24 --argstr gateway 10.77.0.1
+{ pkgs ? import ./nixpkgs.nix, url, address, ip, gateway, mediaPort ? 40000 }:
 let
   inherit (pkgs) lib;
   machine = import (pkgs.path + "/nixos/lib/eval-config.nix") {

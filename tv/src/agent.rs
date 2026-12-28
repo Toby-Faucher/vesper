@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 use vesper_protocol::{FromTv, ToTv};
 
 use crate::encode::Encoder;
-use crate::input::Hands;
+use crate::input::Queue;
 use crate::rtc::{Link, Out, ticks};
 use crate::screen::Screen;
 use crate::{FPS, shared_dir, videos_dir};
@@ -22,6 +22,8 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// Video files a browser plays.
 const VIDEO: [&str; 6] = ["mp4", "m4v", "webm", "mkv", "mov", "ogv"];
+/// Input that is read together before X gets it.
+const TOGETHER: usize = 64;
 /// Encoded again this many times after the last change, so a still page gets sharp.
 const SHARPEN: u32 = 15;
 
@@ -134,13 +136,14 @@ struct Knobs {
 struct Show {
     link: Link,
     knobs: Arc<Knobs>,
-    hands: Hands,
+    hands: Arc<Queue>,
     shared: bool,
 }
 
 impl Drop for Show {
     fn drop(&mut self) {
         self.knobs.stop.store(true, Ordering::Release);
+        self.hands.close();
     }
 }
 
@@ -182,7 +185,7 @@ impl Show {
         Ok(Show {
             link,
             knobs,
-            hands: Hands::open()?,
+            hands: Queue::start()?,
             shared: false,
         })
     }
@@ -316,27 +319,44 @@ async fn session(cfg: &Config) -> Result<(), Error> {
     let mut rate = cfg.kbps;
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut heard = Instant::now();
+    let mut inputs = vec![];
     loop {
-        let m = tokio::select! {
-            m = ws.next() => m,
-            _ = tick.tick() => {
-                // The server pings every 25 s or so.
-                if heard.elapsed() > Duration::from_secs(90) {
-                    return Err("nothing from the server".into());
+        // All that is here already is read before X gets any input of it: after a stall of the line, the end of a holder's turn
+        // comes right behind what they did.
+        let ready = ws.next().now_or_never();
+        if (ready.is_none() || inputs.len() >= TOGETHER) && !inputs.is_empty() {
+            let inputs = std::mem::take(&mut inputs);
+            if let Some(s) = &show {
+                s.hands.push(inputs);
+            }
+        }
+        let m = if let Some(m) = ready {
+            m
+        } else {
+            tokio::select! {
+                m = ws.next() => m,
+                _ = tick.tick() => {
+                    // The server pings every 25 s or so.
+                    if heard.elapsed() > Duration::from_secs(90) {
+                        return Err("nothing from the server".into());
+                    }
+                    let Some(s) = &mut show else { continue };
+                    if s.hands.closed() {
+                        return Err("the screen takes no input".into());
+                    }
+                    if s.link.lost.load(Ordering::Acquire) {
+                        // The way to the SFU broke: join again on a new one.
+                        drop(show.take());
+                        let s = Show::start(server, rate)?;
+                        let offer = s.link.offer.clone();
+                        show = Some(s);
+                        ws.send(send(&FromTv::Join { offer })?).await?;
+                    } else if !s.shared && s.link.connected.load(Ordering::Acquire) {
+                        s.shared = true;
+                        ws.send(send(&FromTv::Share { fps: FPS, bitrate_kbps: cfg.kbps })?).await?;
+                    }
+                    continue;
                 }
-                let Some(s) = &mut show else { continue };
-                if s.link.lost.load(Ordering::Acquire) {
-                    // The way to the SFU broke: join again on a new one.
-                    drop(show.take());
-                    let s = Show::start(server, rate)?;
-                    let offer = s.link.offer.clone();
-                    show = Some(s);
-                    ws.send(send(&FromTv::Join { offer })?).await?;
-                } else if !s.shared && s.link.connected.load(Ordering::Acquire) {
-                    s.shared = true;
-                    ws.send(send(&FromTv::Share { fps: FPS, bitrate_kbps: cfg.kbps })?).await?;
-                }
-                continue;
             }
         };
         let text = match m {
@@ -349,7 +369,15 @@ async fn session(cfg: &Config) -> Result<(), Error> {
             Some(Err(e)) => return Err(e.into()),
         };
         heard = Instant::now();
-        match serde_json::from_str(&text)? {
+        let order = serde_json::from_str(&text)?;
+        // The remote passed, or the page is another one: what waits was not meant for that.
+        if matches!(order, ToTv::Release | ToTv::Open { .. } | ToTv::Close) {
+            inputs.clear();
+            if let Some(s) = &show {
+                s.hands.release();
+            }
+        }
+        match order {
             open @ ToTv::Open { .. } => {
                 let st = match &mut stage {
                     Some(s) => s,
@@ -388,16 +416,8 @@ async fn session(cfg: &Config) -> Result<(), Error> {
                     s.knobs.watchers.store(count, Ordering::Relaxed);
                 }
             }
-            ToTv::Input { input } => {
-                if let Some(s) = &mut show {
-                    s.hands.take(input)?;
-                }
-            }
-            ToTv::Release => {
-                if let Some(s) = &mut show {
-                    s.hands.release()?;
-                }
-            }
+            ToTv::Input { input } => inputs.push(input),
+            ToTv::Release => {}
         }
     }
 }

@@ -1,11 +1,11 @@
 # The TV's machine against a small world, in three VMs: `tv` runs module.nix, `host` is the bridge it hangs on with
 # host-wall.nft, and `world` is everything else: the Vesper server with two people in Chromium (web/e2e/tv-browser.mjs), the
 # home network, the tailnet, the metadata address and the public internet, all answering on port 80. Shows that the TV works
-# through both walls, that a page's user gets nowhere private, and that root in the machine does not either. Prints memory,
+# through both walls, that a page ends with all it started, that a page's user gets nowhere private, and that root in the machine does not either. Prints memory,
 # processor and delays. Needs KVM. From the repo root, after the usual release build and web build:
 # `--arg call false` leaves the call out and only tries to get out.
 #   nix-build tv/nix/test.nix --argstr repo $PWD [--argstr video "/path/to/film.webm"] [--arg cores 2] [--arg memory 2048]
-{ pkgs ? import <nixpkgs> { }, repo, video ? null, cores ? 2, memory ? 2048, call ? true }:
+{ pkgs ? import ./nixpkgs.nix, repo, video ? null, cores ? 2, memory ? 2048, call ? true }:
 let
   inherit (pkgs) lib;
   # Built before with the repo's own toolchain; given this system's loader and libraries here.
@@ -34,18 +34,84 @@ let
       sleep 1
     done
   '';
+  # Asks for a page as the stage does, says what came back, and holds it until it is stopped.
+  hold = pkgs.writeText "hold.py" ''
+    import socket, sys
+    s = socket.socket(socket.AF_UNIX)
+    s.connect("/run/vesper-tv-pages")
+    s.sendall(sys.argv[1].encode() + b"\n")
+    print("page:", s.recv(9), flush=True)
+    s.recv(1)
+  '';
+  # Root in the machine: UDP and an ARP question for the host, in frames to each address that a bridge treats in its own way.
+  frames = pkgs.writeText "frames.py" ''
+    import socket, struct
+    me, host = socket.inet_aton("10.77.0.120"), socket.inet_aton("10.77.0.3")
+    mac = bytes.fromhex("${lib.replaceStrings [ ":" ] [ "" ] mac}")
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0806))
+    s.bind(("eth1", 0x0806))
+    s.settimeout(1)
+    for last in range(16):
+        to = bytes.fromhex("0180c20000") + bytes([last])
+        data = b"%d\n" % last
+        ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 28 + len(data), 0, 0, 64, 17, 0, me, host)
+        total = sum(struct.unpack("!10H", ip))
+        total = (total >> 16) + (total & 0xffff)
+        ip = ip[:10] + struct.pack("!H", ~(total + (total >> 16)) & 0xffff) + ip[12:]
+        s.send(to + mac + b"\x08\x00" + ip + struct.pack("!HHHH", 9, 9999, 8 + len(data), 0) + data)
+        if last in (2, 3, 14):  # the ones that skip the bridge's rules
+            s.send(to + mac + b"\x08\x06" + struct.pack("!HHBBH6s4s6s4s", 1, 0x800, 6, 4, 1, mac, me, bytes(6), host))
+    try:
+        while True:
+            f = s.recv(99)
+            if f[20:22] == b"\x00\x02" and f[28:32] == host:
+                print("the host answers ARP")
+                break
+    except TimeoutError:
+        pass
+  '';
+  # On the host: writes down which of those came.
+  heard = pkgs.writeText "heard.py" ''
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("0.0.0.0", 9999))
+    while True:
+        with open("/run/heard", "ab") as f:
+            f.write(s.recv(99))
+  '';
+  # The router says that a packet of the machine's to the internet was too large.
+  toolarge = pkgs.writeText "toolarge.py" ''
+    import socket, struct
+    s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
+    s.bind(("10.77.0.1", 0))
+    ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 1500, 1, 0x4000, 60, 17, 0, socket.inet_aton("10.77.0.120"), socket.inet_aton("203.0.113.10"))
+    m = struct.pack("!BBHHH", 3, 4, 0, 0, 1300) + ip + struct.pack("!HHHH", 5555, 443, 1480, 0)
+    total = sum(struct.unpack("!%dH" % (len(m) // 2), m))
+    while total >> 16:
+        total = (total >> 16) + (total & 0xffff)
+    s.sendto(m[:2] + struct.pack("!H", ~total & 0xffff) + m[4:], ("10.77.0.120", 0))
+  '';
+  # Holds a UDP socket to the internet, for that word to be about.
+  udp = pkgs.writeText "udp.py" ''
+    import socket, time
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("0.0.0.0", 5555))
+    s.connect(("203.0.113.10", 443))
+    s.send(b"x")
+    time.sleep(60)
+  '';
   # An address of each kind of place the TV must not reach.
-  forbidden = [ "10.0.0.2" "10.0.0.100" "10.0.0.110" "10.0.0.230" "192.168.7.7" "172.16.0.5" "100.64.0.9" "169.254.169.254" "198.18.0.1" "203.0.113.98" "203.0.113.99" ];
+  forbidden = [ "10.77.0.1" "10.77.0.3" "10.77.0.110" "10.77.0.53" "192.168.7.7" "172.16.0.5" "100.64.0.9" "169.254.169.254" "198.18.0.1" "203.0.113.98" "203.0.113.99" ];
 in
 pkgs.testers.runNixOSTest {
   name = "vesper-tv";
   nodes.tv = { config, ... }: {
     imports = [ ./module.nix ];
     virtualisation = { inherit cores; memorySize = memory; vlans = [ 1 ]; };
-    networking = static "10.0.0.120" // { defaultGateway = "10.0.0.2"; };
+    networking = static "10.77.0.120" // { defaultGateway = "10.77.0.1"; };
     systemd.network.links."10-tv" = { matchConfig.OriginalName = "eth1"; linkConfig.MACAddress = mac; };
     vesperTv = {
-      server = { url = "ws://vesper.test:443/ws/tv"; address = "10.0.0.110"; };
+      server = { url = "ws://vesper.test:443/ws/tv"; address = "10.77.0.110"; };
       tokenFile = "/etc/tv-token";
       dns = [ "203.0.113.53" ];
       videos = "/videos";
@@ -53,7 +119,7 @@ pkgs.testers.runNixOSTest {
     };
     environment.etc."tv-token" = { text = token; mode = "0400"; };
     virtualisation.fileSystems."/videos" = { device = "${videos}"; fsType = "none"; options = [ "bind" "ro" ]; };
-    environment.systemPackages = [ pkgs.curl pkgs.dig ];
+    environment.systemPackages = [ pkgs.curl pkgs.dig pkgs.python3 ];
   };
   nodes.host = {
     virtualisation = { vlans = [ 1 2 ]; memorySize = 512; };
@@ -63,8 +129,9 @@ pkgs.testers.runNixOSTest {
       nftables.enable = true;
       bridges.br0.interfaces = [ "eth1" "eth2" ];
       interfaces = lib.genAttrs [ "eth1" "eth2" ] (_: { ipv4.addresses = lib.mkForce [ ]; ipv6.addresses = lib.mkForce [ ]; })
-        // { br0.ipv4.addresses = [ { address = "10.0.0.100"; prefixLength = 24; } ]; };
+        // { br0.ipv4.addresses = [ { address = "10.77.0.3"; prefixLength = 24; } ]; };
     };
+    environment.systemPackages = [ pkgs.python3 ];
     # The services as they are for Proxmox, with this system's paths and a `qm` that writes down what it is told.
     environment.etc."units".source = pkgs.runCommand "units" { } ''
       mkdir $out; cp ${./proxmox}/*.service $out; chmod u+w $out/*
@@ -75,14 +142,14 @@ pkgs.testers.runNixOSTest {
   };
   nodes.world = {
     virtualisation = { cores = 8; memorySize = 5120; vlans = [ 2 ]; diskSize = 2048; };
-    networking = static "10.0.0.2" // { firewall.enable = false; };
+    networking = static "10.77.0.1" // { firewall.enable = false; };
     systemd.services.places = {
       wantedBy = [ "multi-user.target" ];
       after = [ "network.target" ];
       path = [ pkgs.iproute2 pkgs.nftables ];
       serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
       script = ''
-        for a in 10.0.0.110 10.0.0.230; do ip addr add $a/24 dev eth1; done
+        for a in 10.77.0.110 10.77.0.53; do ip addr add $a/24 dev eth1; done
         ip link add places type dummy; ip link set places up
         for a in 203.0.113.10 203.0.113.20 203.0.113.53 203.0.113.98 203.0.113.99 192.168.7.7 172.16.0.5 100.64.0.9 169.254.169.254 198.18.0.1; do ip addr add $a/32 dev places; done
         # The internet is some routers away. The home's own public address is not: .99 is the router itself, .98 stands for a
@@ -101,10 +168,10 @@ pkgs.testers.runNixOSTest {
     services.dnsmasq = {
       enable = true;
       resolveLocalQueries = false;
-      settings = { no-resolv = true; address = [ "/site.test/203.0.113.10" "/vesper.test/203.0.113.20" "/inside.test/10.0.0.2" "/youtube.com/203.0.113.10" ]; };
+      settings = { no-resolv = true; address = [ "/site.test/203.0.113.10" "/vesper.test/203.0.113.20" "/inside.test/10.77.0.1" "/youtube.com/203.0.113.10" ]; };
     };
     fonts.packages = [ pkgs.dejavu_fonts ];
-    environment.systemPackages = [ pkgs.nodejs ];
+    environment.systemPackages = [ pkgs.nodejs pkgs.python3 ];
   };
   testScript = ''
     import json
@@ -112,7 +179,7 @@ pkgs.testers.runNixOSTest {
     start_all()
     host.wait_for_unit("nginx.service")
     host.succeed("mkdir -p /run/systemd/system && cp /etc/units/* /run/systemd/system && systemctl daemon-reload && systemctl start vesper-tv-machine")
-    host.succeed("nft list table bridge vesper_tv && systemctl is-active vesper-tv-wall && grep -x 'start 120' /run/qm")
+    host.succeed("nft list table bridge vesper_tv && nft list table inet vesper_tv && nft list table arp vesper_tv && systemctl is-active vesper-tv-wall && grep -x 'start 120' /run/qm")
     tv.wait_for_unit("vesper-tv-stage.service")
     print(tv.succeed("ip -br addr; ip route"))
     world.wait_for_unit("places.service")
@@ -125,7 +192,7 @@ pkgs.testers.runNixOSTest {
         world.succeed("cp -r ${web} /w/web && chmod -R u+w /w")
         world.succeed("printf %s '${token}' > /w/token")
         status, out = world.execute(
-            "cd /w/web && HOME=/tmp TV_MACHINE=1 TV_TOKEN_FILE=/w/token TV_SERVER_IP=10.0.0.110 TV_DOOR_IP=203.0.113.20 E2E_UDP_PORT=40000 TV_PAGE=http://site.test/ "
+            "cd /w/web && HOME=/tmp TV_MACHINE=1 TV_TOKEN_FILE=/w/token TV_SERVER_IP=10.77.0.110 TV_DOOR_IP=203.0.113.20 E2E_UDP_PORT=40000 TV_PAGE=http://site.test/ "
             "TV_SHOTS=/shots ${lib.optionalString (video != null) "TV_FILE=film.${lib.last (lib.splitString "." video)} "}"
             "E2E_CHROMIUM=${lib.getExe pkgs.chromium} VESPER_SERVER_BIN=${server}/bin/vesper-server timeout 260 node e2e/tv-browser.mjs 2>&1 | grep -v INFO", timeout=290)
         print(out)
@@ -163,13 +230,33 @@ pkgs.testers.runNixOSTest {
         assert not curl("tv-browser", f"http://{a}/"), f"the browser reaches {a}"
         assert not curl("tv-agent", f"http://{a}/"), f"the agent reaches {a}"
     assert not curl("tv-browser", "http://inside.test/"), "a public name that points inside gets in"
-    tv.fail("systemd-run --quiet --pipe --uid=tv-browser -- dig +time=2 +tries=1 @10.0.0.230 site.test")
+    tv.fail("systemd-run --quiet --pipe --uid=tv-browser -- dig +time=2 +tries=1 @10.77.0.53 site.test")
     print("the browser's user gets nowhere private: ok")
     tv.fail("systemd-run --quiet --pipe --uid=tv-browser -- cat /etc/tv-token")
     tv.fail("systemd-run --quiet --pipe --uid=tv-browser -- cat /run/credentials/vesper-tv-agent.service/token")
     tv.fail("journalctl | grep -F '${token}'")
     tv.fail("ss -Hltn | grep .")
     print("the token stays with the agent, nothing listens: ok")
+
+    # What broke out of the browser's sandbox ends with its page, also in a session of its own.
+    tv.succeed("systemd-run --unit=screen7 --uid=tv-browser -- ${pkgs.xvfb}/bin/Xvfb :7 -screen 0 640x480x24 -ac -nolisten tcp")
+    tv.wait_until_succeeds("test -S /tmp/.X11-unix/X7")
+    ask = "--uid=tv-browser -- ${lib.getExe pkgs.python3} ${hold} http://site.test/"
+    tv.succeed(f"systemd-run --unit=hold {ask}")
+    tv.wait_until_succeeds("journalctl -u hold -o cat | grep 'page:.*up'", timeout=20)
+    group = tv.succeed("systemctl list-units 'vesper-tv-page@*' --plain --no-legend | awk '{print $1}' | xargs systemctl show -p ControlGroup --value").strip()
+    tv.succeed(f"sh -c 'echo $$ > \"/sys/fs/cgroup{group}/cgroup.procs\" || exit; exec setsid -f setpriv --reuid=901 --clear-groups sleep 7777 >/dev/null 2>&1'")
+    tv.sleep(3)
+    tv.succeed("pgrep -f '[s]leep 7777' && pgrep -u tv-browser -f '[c]hromium'")
+    for to in [group, "/system.slice/vesper-tv-stage.service"]:
+        tv.succeed(f"test -e '/sys/fs/cgroup{to}/cgroup.procs'")
+        tv.fail(f"systemd-run --quiet --pipe --uid=tv-browser -- test -w '/sys/fs/cgroup{to}/cgroup.procs'")
+    assert "up" not in tv.succeed(f"timeout 5 systemd-run --quiet --pipe {ask} 2>&1 || true"), "a page can start a second one"
+    tv.succeed("systemctl stop hold")
+    tv.wait_until_fails("pgrep -f '[s]leep 7777'", timeout=6)
+    tv.fail("pgrep -u tv-browser -f '[c]hromium'")
+    tv.succeed("systemctl stop screen7; test ! -e /run/tv-page")
+    print("a page ends with all that it started: ok")
 
     # The browser's own rules, with the same user and policy. What a page shows is told by its screen: the page Chromium puts in
     # place of a forbidden one has no address on it, so all of them look the same.
@@ -206,19 +293,35 @@ pkgs.testers.runNixOSTest {
     assert root("http://203.0.113.10/"), "root has no internet: this proves nothing"
     for a in FORBIDDEN:
         assert not root(f"http://{a}/"), f"root reaches {a}"
-    tv.fail("ping -c1 -W2 10.0.0.100")
+    tv.fail("ping -c1 -W2 10.77.0.3")
     ping6 = "ping -6 -L -c2 -W2 ff02::1%eth1"  # everyone on the wire but this machine itself
     tv.fail(ping6)
-    tv.fail("dig +time=2 +tries=1 @10.0.0.230 site.test")
+    tv.fail("dig +time=2 +tries=1 @10.77.0.53 site.test")
+    # Frames that a bridge hands to its host past its own rules.
+    host.succeed("for i in all br0 eth1; do sysctl -w net.ipv4.conf.$i.rp_filter=0; done")  # the lax setting, with which it takes them
+    host.succeed("systemd-run --unit=heard ${lib.getExe pkgs.python3} ${heard}")
+    host.wait_until_succeeds("ss -Hlun | grep 9999")
+    def heard():
+        said = tv.succeed("python3 ${frames}")
+        host.sleep(1)
+        return sorted(map(int, host.succeed("cat /run/heard 2>/dev/null || true; rm -f /run/heard").split())), said
+    assert heard() == ([], ""), "a frame to a reserved address reaches the host"
+    # A router's word that a packet is too large does come in.
+    tv.succeed("systemd-run --unit=udp ${lib.getExe pkgs.python3} ${udp}")
+    tv.wait_until_succeeds("ss -Hun | grep 5555")
+    tv.fail("ip route get 203.0.113.10 | grep mtu")
+    world.succeed("python3 ${toolarge}")
+    tv.wait_until_succeeds("ip route get 203.0.113.10 | grep 'mtu 1300'", timeout=5)
     # With another address of its own.
-    tv.succeed("ip addr add 10.0.0.121/24 dev eth1")
-    tv.fail("curl -s -m 3 --interface 10.0.0.121 http://203.0.113.10/")
+    tv.succeed("ip addr add 10.77.0.121/24 dev eth1")
+    tv.fail("curl -s -m 3 --interface 10.77.0.121 http://203.0.113.10/")
     print("root in the machine gets nowhere private: ok")
     host.succeed("nft list table bridge vesper_tv | grep -E 'packets [1-9]'")
 
     # Someone on the host takes all rules away: the wall comes back by itself.
-    host.succeed("nft flush ruleset && sleep 3 && nft list table bridge vesper_tv && systemctl is-active vesper-tv-machine")
-    assert not root("http://10.0.0.110/"), "the wall did not come back"
+    for gone in ["flush ruleset", "delete table bridge vesper_tv", "delete table inet vesper_tv", "delete table arp vesper_tv"]:
+        host.succeed(f"nft {gone} && sleep 3 && nft list table bridge vesper_tv && nft list table inet vesper_tv && nft list table arp vesper_tv && systemctl is-active vesper-tv-machine")
+    assert not root("http://10.77.0.110/"), "the wall did not come back"
     # It cannot come back: the machine is stopped.
     host.succeed("mv /etc/vesper-tv/host-wall.nft /run/kept && nft flush ruleset && sleep 4")
     host.fail("systemctl is-active vesper-tv-machine")
@@ -233,6 +336,10 @@ pkgs.testers.runNixOSTest {
     for a in FORBIDDEN:
         assert root(f"http://{a}/"), f"{a} was never there: this proves nothing"
     tv.succeed(ping6)
+    assert heard() == ([], ""), "the rules for reserved addresses do not work alone"
+    host.succeed("nft delete table inet vesper_tv && nft delete table arp vesper_tv")
+    came, said = heard()
+    assert {2, 3, 14} <= set(came) and "ARP" in said, f"nothing ever came past the bridge: this proves nothing ({came}, {said})"
     print("without the wall it would: ok")
   '';
 }

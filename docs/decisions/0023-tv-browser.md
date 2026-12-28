@@ -13,10 +13,15 @@ Decision:
   sound. Clients that can watch a share can watch it, without the `tv` feature too.
 - **Its own credential**, for its own endpoint only. It is not an account: no chat, no user list, no session. The server keeps
   the credential's SHA-256.
-- **Input goes through the server**, which checks the remote for each message and limits the rate.
+- **Input goes through the server**, which checks the remote for each message and limits the rate. When the remote passes, input
+  that still waits is thrown away, at the server and in the machine. Some of a former holder's last input can still count when the line
+  between them stalls just then: what is on the way cannot be taken back. The machine reads all that has come before it acts.
+- **Each page is a systemd service of its own**, started by a socket and not by the browser's user, who would need rights for that. A
+  control group that this user made could be left by a process that broke out; systemd's cannot.
 - **Two walls.** Inside, nftables by user: only the browser's user reaches the internet, only the agent's reaches the server's media port. Each user
   looks names up itself (no `nscd`, no `resolved`), because a shared resolver would hide who asks. Outside, on the machine's host, an
-  nftables `bridge` table that names only the machine's port and holds when someone is root inside. It needs no hypervisor
+  nftables `bridge` table that names only the machine's port and holds when someone is root inside. Frames to the reserved addresses
+  01:80:c2:00:00:02, :03 and :0e skip that table and come to the host itself, so an `inet` and an `arp` table drop what comes in on that port. It needs no hypervisor
   firewall and touches no other machine. It also keeps the machine off the home's own public address, by the distance of the answer and not
   by the address, which changes: a list to refresh would be wrong between two looks, and would need a service outside to ask. Putting it on a host is Toby's decision.
 - **The agent sends media to the server's address on the home network**, not the public one in the answer (`VESPER_TV_MEDIA`), so the

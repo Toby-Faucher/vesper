@@ -7,7 +7,7 @@ Before=pve-guests.service
 [Service]
 Type=exec
 ExecStartPre=/usr/sbin/nft -f /etc/vesper-tv/host-wall.nft
-ExecStart=/bin/sh -c 'while /usr/bin/sleep 2; do /usr/sbin/nft list table bridge vesper_tv >/dev/null 2>&1 || /usr/sbin/nft -f /etc/vesper-tv/host-wall.nft || exit 1; done'
+ExecStart=/bin/sh -c 'while /usr/bin/sleep 2; do { /usr/sbin/nft list table bridge vesper_tv && /usr/sbin/nft list table inet vesper_tv && /usr/sbin/nft list table arp vesper_tv; } >/dev/null 2>&1 || /usr/sbin/nft -f /etc/vesper-tv/host-wall.nft || exit 1; done'
 
 [Install]
 WantedBy=multi-user.target
