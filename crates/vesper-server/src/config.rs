@@ -64,6 +64,21 @@ pub struct Config {
     /// Staging only: a visitor with no session is signed in as this account (`VESPER_DEV_AUTOLOGIN`, a username).
     /// Refused unless `VESPER_ENV=staging`, and logged as a warning at start. None is off.
     pub dev_autologin: Option<String>,
+    /// SHA-256 of the token the TV's own machine signs in with (`VESPER_TV_TOKEN_SHA256`). None: this server has no such
+    /// machine, and `/ws/tv` is 404.
+    pub tv_token_sha256: Option<[u8; 32]>,
+}
+
+/// 64 hex characters as 32 bytes.
+fn sha256_hex(s: &str) -> Option<[u8; 32]> {
+    let mut out = [0; 32];
+    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
 }
 
 impl Config {
@@ -194,6 +209,13 @@ impl Config {
                 }
             },
             dev_autologin: dev_autologin(&get)?,
+            tv_token_sha256: match get("VESPER_TV_TOKEN_SHA256").as_deref() {
+                None | Some("") => None,
+                // The value is not repeated: someone may have put the token itself here.
+                Some(v) => Some(sha256_hex(v).ok_or(
+                    "VESPER_TV_TOKEN_SHA256: must be the 64 hex characters `vesper-server tv-token` prints",
+                )?),
+            },
         })
     }
 
@@ -419,6 +441,27 @@ mod tests {
             "mailto:\"x\"",
         ] {
             assert!(set(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_tv_token_hash_is_64_hex_characters() {
+        let with = |v: &str| lookup(&[("VESPER_TV_TOKEN_SHA256", v)]);
+        assert_eq!(lookup(&[]).unwrap().tv_token_sha256, None);
+        assert_eq!(with("").unwrap().tv_token_sha256, None);
+        assert_eq!(
+            with(&"0f".repeat(32)).unwrap().tv_token_sha256,
+            Some([15; 32])
+        );
+        for bad in [
+            "test-password-1".to_string(),
+            "0f".repeat(31),
+            "zz".repeat(32),
+        ] {
+            assert!(
+                !with(&bad).unwrap_err().contains(&bad),
+                "the value is in the error"
+            );
         }
     }
 

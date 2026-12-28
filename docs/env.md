@@ -31,12 +31,29 @@ Fixed, not configurable: the room size cap (12, `max_room_size`) and the WebSock
 | `VESPER_SOUNDS_ADD` | Who may add soundboard clips: `members` (everyone) or `moderators` (moderators and the owner). Moderators and the owner rename and remove clips either way. Another value stops the server. Empty counts as unset. | `members` | `config.rs`, `api_sounds.rs` |
 | `VESPER_DEV_AUTOLOGIN` | **Staging only.** A username: every visitor without a session (`GET /api/me`, and `POST /api/login` with any name and password) gets a new session for that account, with no password. The server refuses to start with it unless `VESPER_ENV=staging`, and logs a warning at start and at each sign in. Until the account exists nobody is signed in. Never set it on a real server. See [deploy.md](deploy.md#staging). Empty counts as unset. | unset | `config.rs`, `api_accounts.rs` |
 | `VESPER_ENV` | Only `staging` means something: it allows `VESPER_DEV_AUTOLOGIN`. | unset | `config.rs` |
+| `VESPER_TV_TOKEN_SHA256` | Turns on the TV's browser ([tv.md](tv.md)): the SHA-256, as 64 hex characters, of the token its machine signs in to `/ws/tv` with. `vesper-server tv-token` makes a token and prints this line. Unset: there is no such endpoint, and a call's TV has no websites or video files. Another value stops the server. Empty counts as unset. | unset (off) | `config.rs` |
 | `RUST_LOG` | Logs go to stderr. Log filter in `tracing_subscriber` `EnvFilter` syntax, for example `info,vesper_sfu=debug`. | `info` | `main.rs` |
 
 The Origin check applies to `/api` requests that change something (not GET or HEAD) and to the `/ws` upgrade; a missing or
 other `Origin` gets 403 (`require_origin` in `lib.rs`, `upgrade` in `ws.rs`). Browsers leave `Origin` out of same-origin GET
 requests, so other GETs are not checked. Clients that are not browsers, such as `curl` and `vesper-loadtest`, must send
 `Origin: <VESPER_ORIGIN>` themselves.
+
+## The TV's machine (`vesper-tv`)
+
+Set by `tv/nix/module.nix`; [tv.md](tv.md) says what the machine is. The first six are the agent's.
+
+| Variable | Meaning | Default | Read in |
+|---|---|---|---|
+| `VESPER_TV_SERVER` | The server's address for the machine: `wss://<host>/ws/tv`. | required | `tv/src/agent.rs` |
+| `VESPER_TV_TOKEN_FILE` | A file with the token. | required | `tv/src/agent.rs` |
+| `VESPER_TV_KBPS` | Bitrate of the picture, in kbit/s. The server may ask for less. | `5000` | `tv/src/agent.rs` |
+| `VESPER_TV_MEDIA` | `ip:port` to send the picture and sound to, in place of the address the server gives everyone. For a machine beside the server. | what the server says | `tv/src/agent.rs` |
+| `VESPER_TV_STATS` | Set: a line about the picture every 10 s on stderr. | unset | `tv/src/agent.rs` |
+| `VESPER_TV_DIR` | The folder the agent and the stage share: their socket, the sound server's, and the screen's memory. | `/run/vesper-tv` | `tv/src/main.rs` |
+| `VESPER_TV_VIDEOS` | The folder of video files. Both read it. | `/videos` | `tv/src/main.rs` |
+| `VESPER_TV_CHROMIUM` | The browser to run (stage). | `chromium` | `tv/src/stage.rs` |
+| `VESPER_TV_PROFILES` | Where the browser's profile goes while a page is open (stage). In memory, and closed to the agent. | `VESPER_TV_DIR` | `tv/src/stage.rs` |
 
 ## Build and tooling
 

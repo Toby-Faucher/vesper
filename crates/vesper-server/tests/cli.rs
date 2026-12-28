@@ -37,6 +37,7 @@ fn config(data: &TempDir) -> Config {
         metrics_bind: None,
         sounds_add: vesper_protocol::Role::Member,
         dev_autologin: None,
+        tv_token_sha256: None,
     }
 }
 

@@ -218,6 +218,7 @@ fn handle_command(
             room,
             user,
             offer,
+            send_only,
             reply,
         } => {
             let (mut client, answer_sdp, events) = match new_client(
@@ -235,6 +236,7 @@ fn handle_command(
                     return;
                 }
             };
+            client.send_only = send_only;
             // Superseded: the retain at the top of the loop closes and removes them. Every one, not the
             // first: two re-joins in one command drain leave an ended session ahead of a live one.
             for old in clients.iter_mut().filter(|c| c.user == user) {
