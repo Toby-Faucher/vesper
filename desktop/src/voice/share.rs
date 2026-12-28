@@ -63,6 +63,8 @@ pub struct ShareSetup {
     pub active: bool,
     /// What to share, chosen in the share dialog; none for the system's picker or the primary monitor.
     pub source: Option<super::capture::Source>,
+    /// Send the sound of the other programs too (`sound.rs`), while someone watches.
+    pub sound: bool,
 }
 
 /// What Sharp and Smooth mean, as the web's `web/src/lib/share/presets.ts` (ADR 0013): Sharp is text, code and
@@ -165,6 +167,8 @@ pub enum Out {
         data: Vec<u8>,
         rtp: u64,
         since_key: u64,
+        /// When the picture was taken for encoding: what `rtp` stands for.
+        at: Instant,
     },
     /// Every 2 s while encoding: what was sent, as the web's share card shows it.
     Figures {
@@ -442,6 +446,7 @@ fn encode(shared: &Shared, out: &Sender<Out>) {
                 data,
                 rtp,
                 since_key,
+                at: now,
             })
             .is_err()
         {
@@ -1112,6 +1117,7 @@ mod tests {
             size: Size::P1440,
             active: false,
             source: None,
+            sound: false,
         };
         let s = Sending::start(open, setup);
         assert_eq!(s.out.recv_timeout(Duration::from_secs(5)), Ok(Out::Open));
@@ -1196,6 +1202,7 @@ mod tests {
             size: Size::P1440,
             active: true,
             source: None,
+            sound: false,
         };
         let s = Sending::start(open, sharp);
         let next = || asked.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1236,6 +1243,7 @@ mod tests {
             size: Size::P1440,
             active: true,
             source: None,
+            sound: false,
         };
         let s = Sending::start(open, setup);
         let mut n = 0;
@@ -1260,6 +1268,7 @@ mod tests {
             size: Size::P1440,
             active: true,
             source: None,
+            sound: false,
         };
         let s = Sending::start(open, setup);
         // Frames until none comes for half a second.
@@ -1544,6 +1553,7 @@ mod tests {
             size: Size::P1440,
             active: true,
             source: None,
+            sound: false,
         };
         let s = Sending::start(open, setup);
         assert_eq!(

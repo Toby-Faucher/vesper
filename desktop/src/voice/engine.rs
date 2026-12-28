@@ -9,6 +9,8 @@
 //!
 //! Screen shares come in on the video m-lines the SFU adds. The engine passes a watched share's VP8 frames to the
 //! decoder thread (`video.rs`) and asks the sharer for a keyframe (a PLI, which the SFU passes on) when it needs one.
+//! A share's sound comes on an audio m-line of its own, in stereo, and plays at its own volume beside the voices.
+//! My own share's sound (`sound.rs`) goes out on the offer's second audio m-line, while someone watches.
 //! My own share's frames come from its encode thread (`share.rs`) and go out on the video m-line of the join offer.
 //! str0m's bandwidth estimate (BWE, from the SFU's transport-wide feedback) of my upload goes to the encode thread,
 //! which keeps the share's bitrate under it.
@@ -33,10 +35,13 @@ use super::denoise::{Capture, Late, Loaded, deep_filter, rnnoise};
 use super::echo::{self, Echo};
 use super::jitter::{self, Jitter, Pop};
 use super::layers;
-use super::mix::{Limiter, Meter, MutedSpeech, Speaking, mix_into, rms, volume_to_gain};
+use super::mix::{Limiter, Meter, MutedSpeech, Speaking, mix_into, rms, to_mono, volume_to_gain};
 use super::share::{Out, Sending};
+use super::sound;
 use super::video::Video;
-use super::{AudioDevices, AudioInput, AudioOutput, FRAME, RATE, Setup, VoiceCmd, VoiceEvent};
+use super::{
+    AudioDevices, AudioInput, AudioOutput, FRAME, RATE, Setup, VoiceCmd, VoiceEvent, share_key,
+};
 
 const TICK: Duration = Duration::from_millis(20);
 /// The upload estimate a call starts from (kbps), before any share. A share starts the estimate again from its own
@@ -83,9 +88,15 @@ pub const MIC_LOST: &str = "Your microphone was disconnected.";
 pub const SPEAKERS_LOST: &str = "Your speakers were disconnected.";
 pub const BOTH_LOST: &str = "Your microphone and speakers were disconnected.";
 
+/// The SFU gives a screen and its sound the MSID stream id `<user_id>-share` (ADR 0021).
+const SHARE: &str = "-share";
+
+/// One person's voice, or the sound of their share.
 struct Peer {
     jitter: Jitter,
     decoder: Decoder,
+    /// 1 for a voice, 2 for a share's sound.
+    channels: usize,
     speaking: Speaking,
     /// When their last packet came.
     heard: Instant,
@@ -96,10 +107,11 @@ struct Peer {
 }
 
 impl Peer {
-    fn new(decoder: Decoder) -> Peer {
+    fn new(decoder: Decoder, channels: usize) -> Peer {
         Peer {
             jitter: Jitter::default(),
             decoder,
+            channels,
             speaking: Speaking::default(),
             heard: Instant::now(),
             ahead: Vec::new(),
@@ -107,12 +119,14 @@ impl Peer {
         }
     }
 
-    /// The next 20 ms of this person at `now` into `pcm`, silence where there is none.
-    fn play(&mut self, now: Instant, pcm: &mut [f32; FRAME]) {
-        let mut buf = [0f32; jitter::MAX_SAMPLES];
+    /// The next 20 ms of this person at `now` into `pcm` (`FRAME` samples of each channel, in turn), silence where
+    /// there is none.
+    fn play(&mut self, now: Instant, pcm: &mut [f32]) {
+        let ch = self.channels;
+        let mut buf = [0f32; jitter::MAX_SAMPLES * 2];
         // A turn needs at most a few packets; the bound keeps a bad stream from spinning here.
         for _ in 0..16 {
-            if self.ahead.len() >= FRAME {
+            if self.ahead.len() >= FRAME * ch {
                 break;
             }
             let (n, keep) = match self.jitter.pop(now, self.quiet.pause()) {
@@ -124,39 +138,40 @@ impl Peer {
                     (n, self.quiet.sound())
                 }
                 Pop::Lost(n) => {
-                    let n = n.min(buf.len());
+                    let n = n.min(jitter::MAX_SAMPLES);
                     let got = self
                         .decoder
-                        .decode_float(&[], &mut buf[..n], false)
+                        .decode_float(&[], &mut buf[..n * ch], false)
                         .unwrap_or(0);
-                    buf[got..n].fill(0.0);
+                    buf[got * ch..n * ch].fill(0.0);
                     (n, true)
                 }
                 Pop::Silent => break,
             };
             if keep {
-                self.ahead.extend_from_slice(&buf[..n]);
+                self.ahead.extend_from_slice(&buf[..n * ch]);
             }
         }
-        let n = self.ahead.len().min(FRAME);
+        let n = self.ahead.len().min(FRAME * ch);
         pcm[..n].copy_from_slice(&self.ahead[..n]);
         pcm[n..].fill(0.0);
         self.ahead.drain(..n);
     }
 
-    /// Decodes a packet into `buf`: its length in samples, silence for one that does not decode.
+    /// Decodes a packet into `buf`: its length in samples of one channel, silence for one that does not decode.
     fn decode(&mut self, data: &[u8], buf: &mut [f32]) -> usize {
         let n = jitter::samples(data)
             .unwrap_or(jitter::DEFAULT_SAMPLES)
-            .min(buf.len());
+            .min(jitter::MAX_SAMPLES);
+        let ch = self.channels;
         let n = match self.decoder.decode_float(data, buf, false) {
             Ok(got) if got > 0 => got,
             _ => {
-                buf[..n].fill(0.0);
+                buf[..n * ch].fill(0.0);
                 n
             }
         };
-        self.quiet.heard(n, rms(&buf[..n]) < Speaking::OFF);
+        self.quiet.heard(n, rms(&buf[..n * ch]) < Speaking::OFF);
         n
     }
 }
@@ -176,6 +191,14 @@ struct Engine<'a> {
     /// My screen share's m-line, and the share while it runs.
     video_mid: Mid,
     sending: Option<Sending>,
+    /// Its sound's m-line (none on a server without share sound), and the capture while it is sent. `sound_wanted`: the
+    /// share has sound and someone watches.
+    sound_mid: Option<Mid>,
+    sound: Option<sound::Sending>,
+    sound_wanted: bool,
+    /// Where the sound's RTP time is 0, and where its last capture ended.
+    epoch: Instant,
+    sound_end: u64,
     /// The last upload estimate (kbps); none until one comes or while it cannot be measured.
     link_kbps: Option<u32>,
     /// My share's encoder is on (someone watches).
@@ -217,8 +240,9 @@ struct Engine<'a> {
     captured: Vec<f32>,
     /// Frames captured so far, sent or not: the RTP clock keeps running while muted.
     frames: u64,
+    /// The voices by user id, and the sound of shares by [`share_key`].
     peers: HashMap<String, Peer>,
-    /// Percent by user id.
+    /// Percent, by the same keys.
     volumes: HashMap<String, f32>,
     me: Speaking,
     /// Settings > Voice is open: the level goes to the model.
@@ -311,6 +335,10 @@ impl<'a> Engine<'a> {
         let mut change = rtc.sdp_api();
         let mid = change.add_media(MediaKind::Audio, Direction::SendRecv, None, None, None);
         let video_mid = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
+        // The second audio m-line is my share's sound, and gets us others' (ADR 0021).
+        let sound_mid = setup
+            .share_sound
+            .then(|| change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None));
         let (offer, pending) = change.apply().expect("adding media is a change");
         emit(VoiceEvent::Offer(offer.to_sdp_string()));
         Ok(Engine {
@@ -320,6 +348,11 @@ impl<'a> Engine<'a> {
             mid,
             video_mid,
             sending: None,
+            sound_mid,
+            sound: None,
+            sound_wanted: false,
+            epoch: Instant::now(),
+            sound_end: 0,
             link_kbps: None,
             share_on: false,
             l1t3: layers::structure(),
@@ -415,6 +448,7 @@ impl<'a> Engine<'a> {
                 self.need_keyframe(&need.user_id, need.broken);
             }
             self.send_share();
+            self.send_sound();
             let now = Instant::now();
             self.rtc
                 .handle_input(Input::Timeout(now))
@@ -480,7 +514,12 @@ impl<'a> Engine<'a> {
             }
             VoiceCmd::Share(Some(setup)) => {
                 // While watched, str0m probes for room for the share's own bitrate.
+                let sound = setup.sound && setup.active && self.sound_mid.is_some();
+                if sound != self.sound_wanted {
+                    self.set_sound(sound);
+                }
                 let want = VOICE_KBPS
+                    + u64::from(self.sound_kbps())
                     + if setup.active {
                         u64::from(setup.kbps)
                     } else {
@@ -497,17 +536,18 @@ impl<'a> Engine<'a> {
                 match &self.sending {
                     Some(s) => {
                         s.set(setup);
-                        s.link(self.link_kbps);
+                        s.link(share_link(self.link_kbps, sound));
                     }
                     None => {
                         let s = Sending::start(self.devices.screen(setup.source), setup);
-                        s.link(self.link_kbps);
+                        s.link(share_link(self.link_kbps, sound));
                         self.sending = Some(s);
                     }
                 }
             }
             VoiceCmd::Share(None) => {
                 (self.sending, self.share_on) = (None, false);
+                self.set_sound(false);
                 self.rtc
                     .bwe()
                     .set_bitrate(Rate::ZERO, Rate::kbps(VOICE_KBPS));
@@ -656,7 +696,8 @@ impl<'a> Engine<'a> {
                 },
                 Output::Event(Event::MediaData(d)) => {
                     // The SFU labels each forwarded track with the sender's user_id as its MSID stream id.
-                    let Some((kind, user)) = self
+                    // A screen and its sound have a stream of their own.
+                    let Some((kind, stream)) = self
                         .rtc
                         .media(d.mid)
                         .map(|m| (m.kind(), m.stream_id().to_string()))
@@ -664,11 +705,17 @@ impl<'a> Engine<'a> {
                     else {
                         continue;
                     };
+                    let shared = stream.strip_suffix(SHARE);
                     if kind == MediaKind::Video {
+                        let user = shared.unwrap_or(&stream).to_string();
                         self.screen(user, d.mid, d.contiguous, d.data.to_vec());
                         continue;
                     }
-                    let Some(peer) = self.peer(&user) else {
+                    let (key, channels) = match shared {
+                        Some(user) => (share_key(user), Channels::Stereo),
+                        None => (stream, Channels::Mono),
+                    };
+                    let Some(peer) = self.peer(&key, channels) else {
                         continue;
                     };
                     let rtp = d.time.rebase(Frequency::FORTY_EIGHT_KHZ).numer();
@@ -701,7 +748,8 @@ impl<'a> Engine<'a> {
                         .rtc
                         .media(s.mid)
                         .map(|m| m.stream_id().to_string())
-                        .filter(|u| !u.is_empty())
+                        // A share's sound says nothing about a voice.
+                        .filter(|u| !u.is_empty() && !u.ends_with(SHARE))
                     else {
                         continue;
                     };
@@ -743,7 +791,7 @@ impl<'a> Engine<'a> {
                 })) => {
                     self.link_kbps = can_probe.then(|| (estimate.as_u64() / 1000) as u32);
                     if let Some(s) = &self.sending {
-                        s.link(self.link_kbps);
+                        s.link(share_link(self.link_kbps, self.sound_wanted));
                     }
                 }
                 Output::Event(Event::KeyframeRequest(r)) if r.mid == self.video_mid => {
@@ -768,6 +816,7 @@ impl<'a> Engine<'a> {
                     data,
                     rtp,
                     since_key,
+                    at,
                 } => {
                     let Some(w) = self.rtc.writer(self.video_mid) else {
                         continue;
@@ -783,9 +832,7 @@ impl<'a> Engine<'a> {
                     // Each frame's temporal layer, for the SFU; dropped where the SFU did not take the extension.
                     let dd = layers::descriptor(&self.l1t3, self.dd_number, since_key);
                     self.dd_number = self.dd_number.wrapping_add(1);
-                    let _ = w
-                        .user_extension_value(dd)
-                        .write(pt, Instant::now(), time, data);
+                    let _ = w.user_extension_value(dd).write(pt, at, time, data);
                 }
                 Out::Open => (self.emit)(VoiceEvent::ShareOpen),
                 Out::Figures {
@@ -801,10 +848,54 @@ impl<'a> Engine<'a> {
                 }),
                 Out::Ended(why) => {
                     self.sending = None;
+                    self.set_sound(false);
                     (self.emit)(VoiceEvent::ShareEnded(why));
                     return;
                 }
             }
+        }
+    }
+
+    /// What my share's sound takes of the upload now (kbps).
+    fn sound_kbps(&self) -> u32 {
+        if self.sound_wanted { sound::KBPS } else { 0 }
+    }
+
+    /// Starts or stops the capture of my share's sound.
+    fn set_sound(&mut self, on: bool) {
+        self.sound_wanted = on;
+        if let Some(s) = self.sound.take() {
+            self.sound_end = s.end();
+        }
+        if on {
+            let source = self.devices.share_sound();
+            self.sound = sound::Sending::new(source, self.epoch, self.sound_end);
+        }
+    }
+
+    /// What was captured of my share's sound since the last time goes out.
+    fn send_sound(&mut self) {
+        let (Some(s), Some(mid)) = (&mut self.sound, self.sound_mid) else {
+            return;
+        };
+        if !s.alive() {
+            self.set_sound(false);
+            (self.emit)(VoiceEvent::ShareSoundLost);
+            return;
+        }
+        for p in s.packets(Instant::now()) {
+            let Some(w) = self.rtc.writer(mid) else {
+                return;
+            };
+            let Some(pt) = w
+                .payload_params()
+                .find(|p| p.spec().codec == Codec::Opus)
+                .map(|p| p.pt())
+            else {
+                return;
+            };
+            let time = MediaTime::new(p.rtp, Frequency::FORTY_EIGHT_KHZ);
+            let _ = w.write(pt, p.at, time, p.data);
         }
     }
 
@@ -885,12 +976,13 @@ impl<'a> Engine<'a> {
         self.struggling = now;
     }
 
-    fn peer(&mut self, user: &str) -> Option<&mut Peer> {
-        if !self.peers.contains_key(user) {
-            let decoder = Decoder::new(RATE, Channels::Mono).ok()?;
-            self.peers.insert(user.to_string(), Peer::new(decoder));
+    fn peer(&mut self, key: &str, channels: Channels) -> Option<&mut Peer> {
+        if !self.peers.contains_key(key) {
+            let decoder = Decoder::new(RATE, channels).ok()?;
+            let peer = Peer::new(decoder, channels as usize);
+            self.peers.insert(key.to_string(), peer);
         }
-        self.peers.get_mut(user)
+        self.peers.get_mut(key)
     }
 
     /// Notices a lost device, and opens it again (the saved one, else the default) every `REOPEN` until it is back.
@@ -933,7 +1025,17 @@ impl<'a> Engine<'a> {
         let mut mix = [0f32; FRAME];
         let mut pcm = [0f32; FRAME];
         let mut speaking = vec![];
+        // The sound of watched shares, in stereo; none while no share has any.
+        let mut shared: Option<[f32; FRAME * 2]> = None;
         for (id, p) in &mut self.peers {
+            if p.channels == 2 {
+                let mut pcm = [0f32; FRAME * 2];
+                p.play(now, &mut pcm);
+                let volume = self.volumes.get(id).copied().unwrap_or(100.0);
+                let out = shared.get_or_insert([0f32; FRAME * 2]);
+                mix_into(out, &pcm, volume_to_gain(volume));
+                continue;
+            }
             p.play(now, &mut pcm);
             if p.speaking.update(rms(&pcm)) {
                 speaking.push(id.clone());
@@ -944,16 +1046,39 @@ impl<'a> Engine<'a> {
         self.limiter.process(&mut mix);
         if self.deafened || self.output.is_none() {
             mix.fill(0.0);
+            shared = None;
+        }
+        // The shares beside the voices, which stay in the middle. The limiter is the voices' alone: a share plays as it
+        // was sent, and only what is past full scale is cut.
+        let stereo = shared.map(|mut s| {
+            for (f, v) in s.as_chunks_mut::<2>().0.iter_mut().zip(mix) {
+                for side in f {
+                    *side = (*side + v).clamp(-1.0, 1.0);
+                }
+            }
+            s
+        });
+        if let Some(s) = &stereo {
+            mix.copy_from_slice(&to_mono(s)); // what the echo canceller takes out of the microphone
         }
         if let Some(o) = &mut self.output {
             // The mic test's own voice is left out of the echo canceller's far end, or it would take the voice out.
-            let mut out = mix;
             let n = self.heard.len().min(FRAME);
-            if !self.deafened {
-                mix_into(&mut out[..n], &self.heard[..n], 1.0);
+            let heard: Vec<f32> = self.heard.drain(..n).collect();
+            let mine = if self.deafened { &[][..] } else { &heard };
+            match stereo {
+                Some(mut out) => {
+                    for (f, v) in out.as_chunks_mut::<2>().0.iter_mut().zip(mine) {
+                        f.iter_mut().for_each(|s| *s += v);
+                    }
+                    o.write_stereo(&out);
+                }
+                None => {
+                    let mut out = mix;
+                    mix_into(&mut out[..mine.len()], mine, 1.0);
+                    o.write(&out);
+                }
             }
-            self.heard.drain(..n);
-            o.write(&out);
         }
         // The far end is what went to the speakers: nothing while deafened or without them.
         self.echo.render(&mix);
@@ -1037,6 +1162,12 @@ impl<'a> Engine<'a> {
     }
 }
 
+/// The upload estimate as my share's picture may use it: without what its sound takes.
+fn share_link(link_kbps: Option<u32>, sound: bool) -> Option<u32> {
+    let sound = if sound { sound::KBPS } else { 0 };
+    link_kbps.map(|k| k.saturating_sub(sound))
+}
+
 /// A watched share's video since the last figures: frames, bytes, and the size its last keyframe gave.
 #[derive(Default)]
 struct Seen {
@@ -1110,7 +1241,7 @@ mod tests {
     /// A sender on 10 ms packets plays whole: two packets a turn, no 10 ms holes (ADR 0014's blocker).
     #[test]
     fn ten_ms_packets_play_without_holes() {
-        let mut peer = Peer::new(Decoder::new(RATE, Channels::Mono).unwrap());
+        let mut peer = Peer::new(Decoder::new(RATE, Channels::Mono).unwrap(), 1);
         peer.jitter = Jitter::Adaptive(Default::default());
         peer.quiet.heard(FRAME, false);
         let mut enc = Encoder::new(RATE, Channels::Mono, Application::Voip).unwrap();
@@ -1188,7 +1319,7 @@ mod tests {
             "DTX left the pauses out"
         );
 
-        let mut peer = Peer::new(Decoder::new(RATE, Channels::Mono).unwrap());
+        let mut peer = Peer::new(Decoder::new(RATE, Channels::Mono).unwrap(), 1);
         peer.jitter = Jitter::Adaptive(Default::default());
         let t0 = Instant::now();
         let ms = |m: usize| t0 + Duration::from_millis(m as u64);
@@ -1244,7 +1375,7 @@ mod tests {
         let t = Instant::now();
         let peer = |heard| Peer {
             heard,
-            ..Peer::new(Decoder::new(RATE, Channels::Mono).unwrap())
+            ..Peer::new(Decoder::new(RATE, Channels::Mono).unwrap(), 1)
         };
         let mut peers = HashMap::from([
             ("gone".to_string(), peer(t)),
@@ -1427,13 +1558,14 @@ mod tests {
         let mut enc = Encoder::new(RATE, Channels::Mono, Application::Voip).unwrap();
         let mut packet = [0u8; 1500];
         // The 2.x buffer: it starts on a count of packets, not on time, and the ticks here come faster than 20 ms.
-        e.peer("b").unwrap().jitter = Jitter::Fixed(super::super::jitter::Fixed::default());
+        e.peer("b", Channels::Mono).unwrap().jitter =
+            Jitter::Fixed(super::super::jitter::Fixed::default());
         for f in 0..8u64 {
             let tone: Vec<f32> = (0..FRAME)
                 .map(|i| 0.9 * ((f as usize * FRAME + i) as f32 * 0.06).sin())
                 .collect();
             let n = enc.encode_float(&tone, &mut packet).unwrap();
-            e.peer("b").unwrap().jitter.push(
+            e.peer("b", Channels::Mono).unwrap().jitter.push(
                 Instant::now(),
                 f * FRAME as u64,
                 packet[..n].to_vec(),

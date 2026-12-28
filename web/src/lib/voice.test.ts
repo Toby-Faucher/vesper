@@ -1033,11 +1033,11 @@ describe('screen share', () => {
     const watches = () => sig.sent.filter((m) => (m as { type: string }).type === 'watch');
     await joined();
     shares.shown = new Set([bob]);
-    syncWatches([bob], v.watchShare);
+    syncWatches([bob], [], v.watchShare);
     v.leave();
     await joined();
     shares.shown = new Set([bob]);
-    syncWatches([bob], v.watchShare);
+    syncWatches([bob], [], v.watchShare);
     expect(watches()).toEqual([{ type: 'watch', user_id: bob, on: true }, { type: 'watch', user_id: bob, on: true }]);
   });
 

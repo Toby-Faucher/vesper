@@ -146,10 +146,10 @@ transaction. Messages, reactions, reads, uploads, search, typing and voice use t
 
 All messages are JSON on one WebSocket per tab, tagged by `type` (`vesper-protocol/src/lib.rs`).
 
-Client to server: `join { room_id, offer }`, `answer { sdp }`, `set_voice_state { muted, deafened }`, `share_start { fps, bitrate_kbps }`, `share_stop`, `watch { user_id, on }`, `point { user_id, x, y }`, `leave`, `check { offer }`,
+Client to server: `join { room_id, offer }`, `answer { sdp }`, `set_voice_state { muted, deafened }`, `share_start { fps, bitrate_kbps, sound }`, `share_stop`, `watch { user_id, on }`, `point { user_id, x, y }`, `leave`, `check { offer }`,
 `typing { room_id }`, `decline_ring { room_id }`, `ping`, `resume { room_id, session, muted, deafened }`, `restart_ice`, `play_sound { sound_id }` (needs `soundboard`).
 Server to client: `hello { me, users, rooms, voice, unread, protocol, features }` (`me.server` is the server's `version`, `build` id, `protocol` and `min_protocol`; `protocol` and `features` are what the server picked for this socket), `unsupported { protocol, min_protocol, server }`, `joined { user_id, answer, peers, session, ice_restart }`, `resumed { peers }`, `resume_failed`, `pong`, `offer { sdp }`, `peer_joined`,
-`peer_left`, `peer_state { user_id, muted, deafened, force_muted }`, `peer_share { user_id, share }`, `watchers { count }`, `point { user_id, from, x, y }`, `rooms_changed { rooms }`, `user_updated { user }`,
+`peer_left`, `peer_state { user_id, muted, deafened, force_muted }`, `peer_share { user_id, share }` (`share` is `{ fps, bitrate_kbps, sound }` or `null`), `watchers { count }`, `point { user_id, from, x, y }`, `rooms_changed { rooms }`, `user_updated { user }`,
 `user_created { user }`,
 `force_muted { muted, until_ms? }`, `share_stopped`, `message_new { message }`, `message_updated { message }`, `typing { room_id, user_id }`,
 `read { room_id, last_read_id }`, `ring_start { room_id, user_id }`, `ring_stop { room_id }`, `error { code, message }`, with the feature `soundboard` only, `sound_play { sound_id, user_id }` and `sounds_changed { sounds }` (see Soundboard), and with the feature `custom_emoji` only, `emoji_changed { emoji }` (the whole list, after an add or delete), and with `polls` only, `poll_updated { room_id, message_id, poll }` (only from a server up to 3.0.1, after a vote). `unread` in `hello` has one `Unread` per room the user can see; a DM's also has `newest_id` (see Direct messages). It is a field older apps ignore, so protocol 2 sockets get it too. A socket or REST request without `custom_emoji` (a 2.x app) gets messages without their `:name:` reactions, and one without `polls` gets a poll as text in the body (`Poll: question` and a `- option` line each, no votes) (`compat::Wire::message`). Polls (`0018_polls.sql`): `poll_options` and `poll_votes` (one per person), keyed by the message; the question is the message body, so search and reply previews see it. A delete empties both. On the web (`PollCard.svelte`, `NewPoll.svelte`, `lib/polls.ts`, in the chat chunk) the composer's poll button (shown when the socket has `polls`) opens New poll; the card shows each option's bar and count, your vote with the accent line and a check, and takes a click to vote, change or take back. A vote comes as `message_updated` with the message's new `updated_at`, so an older copy (a history page fetched before the vote, or an earlier vote's event) never replaces it; a socket without `polls` gets it too, as the same text with the new stamp. `poll_updated` from a server up to 3.0.1 still changes the held message's poll in place (`applyChatMsg`), with no stamp. A poll has no Edit and Up skips it. The desktop app
@@ -158,7 +158,7 @@ row half scrolled off the top keeps the place); a click votes, a click on yours 
 and Up skips it. Tests: `desktop/tests/chat.rs` `a_poll_is_made_voted_changed_and_taken_back` and `a_late_page_or_vote_event_does_not_undo_a_newer_one`, the model and view tests named `poll`.
 Error codes: `room_full`, `bad_message`, `forbidden`, `rate_limited`, `share_cap`, `internal`.
 
-1. The client opens `/ws?protocol=3&features=custom_emoji,polls,soundboard` with its session cookie. The upgrade gets 403 unless `Origin` equals `VESPER_ORIGIN`, 401 unless the
+1. The client opens `/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound` with its session cookie. The upgrade gets 403 unless `Origin` equals `VESPER_ORIGIN`, 401 unless the
    cookie names a live session, and 503 past `VESPER_MAX_SOCKETS` (`ws.rs` `upgrade`). Then the server picks the socket's
    protocol and features ([ADR 0017](decisions/0017-protocol-contract.md), `compat.rs` `Wire::negotiate`): `min(protocol, PROTOCOL)` and the features both list.
    No `protocol` is protocol 2 with no features (a desktop app before 3.0). A `protocol` that is not a number is 400. One below
@@ -292,8 +292,9 @@ unit tests in `hub.rs` and `voice.rs`.
 
 - A user is an account. The WebSocket takes the session cookie on the upgrade; no message carries a name or a key.
 - `user_id` is `accounts.id`: 16 random bytes as 32 lowercase hex characters. Hex keeps it a valid MSID stream id (RFC 8830).
-- The SFU labels each forwarded track with the sender's `user_id` as its MSID stream id (`vesper-sfu/src/client.rs`, `TrackIn.user`). In the
-  browser, `ontrack` gives `MediaStream.id` equal to that `user_id`, and the client keys remote streams on it and the track kind (`join.ts`):
+- The SFU labels each forwarded track with the sender's `user_id` as its MSID stream id (`vesper-sfu/src/client.rs`, `stream_id`); a screen and
+  its sound get `<user_id>-share` for a client with share sound (see Share sound). In the
+  browser, `ontrack` gives `MediaStream.id` equal to that id, and the client keys remote streams on it and the track kind (`join.ts`):
   audio goes to playback, a screen share's video to `shares.streams` (`share/state.svelte.ts`). The join offer always has a send-only video
   transceiver with no track. Starting a share is `replaceTrack`, so the sharer never renegotiates.
 - While nobody watches, the web sharer captures at half the preset's rate (`share/capture-rate.ts`, called from `voice.svelte.ts`):
@@ -315,11 +316,23 @@ unit tests in `hub.rs` and `voice.rs`.
   the kernel granted. On Linux one `recvmmsg` call reads every datagram that is queued, up to 32; elsewhere one `recv_from` reads one. Sends are queued and go out together before the loop waits again: on Linux one `sendmmsg` call per 32, elsewhere one `send_to` each.
   Each datagram goes to its client, and that client's output is drained before the next datagram goes in, as str0m requires (one
   input, then `poll_output` until `Timeout`).
-- Video ([ADR 0009](decisions/0009-video-in-the-sfu.md)): a join offer has one audio m-line and at most one VP8 video m-line. A client with
+- Video ([ADR 0009](decisions/0009-video-in-the-sfu.md)): a join offer has one audio m-line (two with share sound) and at most one VP8 video m-line. A client with
   video is offered every other video track at join. Packets flow only while `set_sharing(user, true)` holds for the sender and
   `watch(viewer, sharer, true)` for the receiver. Both are per session, so a rejoin starts with neither. The SFU makes an incoming
   track only from an m-line the client sends on. The web's and the desktop's video m-lines are send-only, for their own share
   (the desktop's capture and encoder: [ADR 0011](decisions/0011-desktop-screen-share-send.md)).
+- <a id="share-sound"></a>Share sound ([ADR 0021](decisions/0021-share-sound.md)): with the feature `share_sound` an offer may have a second audio
+  m-line after the first, the share's stereo sound (`offer.rs`). Only a client that offered one is offered others'. It flows while
+  `set_sharing` and `set_share_sound` hold for the sender and `watch` for the receiver, and not while the sender is force-muted. The server
+  sets it from `share_start.sound` and clears `sound` for a client without the m-line. `clock.rs` gives a share's frames their capture time
+  from the sharer's RTCP sender reports, so the SFU's own reports let a viewer play picture and sound in sync. Its packets count as `audio` in
+  `/metrics`.
+  - Web: `share/sound.ts` (what the browser can capture, and which sound is refused because the call may be in it), `join.ts` (the m-line, and
+    stereo in the SDP for it only), `playback.ts` (`addShare`: a gain of its own), `ShareTile.svelte` (volume and mute).
+  - Desktop: `voice/sound.rs` (PipeWire on Linux, WASAPI process loopback on Windows, each without our own process), `engine.rs` (sends it
+    while someone watches; plays others' in stereo beside the voices, and gives the echo canceller the mix), `ui/share.rs`.
+  - Volumes are kept with the voices' under `share:<user_id>`. A share that is heard stays watched off screen (`hears` in `watch.ts`,
+    `hears_share` in `model.rs`).
 - Temporal layers ([ADR 0016](decisions/0016-share-follows-the-link.md), `layers.rs`): shares are VP8 in three temporal layers (L1T3).
   The SFU reads each frame's layer from the dependency descriptor (Chromium and the desktop app send one) or VP8's payload descriptor, and drops
   the top layers for a viewer whose receiver reports show loss: down a layer on a report over 5 %, one back on trial after a backoff.
@@ -331,7 +344,7 @@ unit tests in `hub.rs` and `voice.rs`.
   So a sharer gets at most two requests a second however many viewers ask, and a new viewer waits at most 500 ms.
   `SfuHandle::keyframe_stats` counts the requests sent on and merged away. Covered by `tests/forwarding.rs` with str0m test clients, not a
   browser.
-- Share ceiling: the SFU measures each sharer's incoming video in windows of at least a second. When it stays above `share_ceiling_bps`
+- Share ceiling: the SFU measures each sharer's incoming video and share sound together in windows of at least a second. When it stays above `share_ceiling_bps`
   (35 Mbps) for `share_ceiling_secs` (5) windows in a row, the SFU stops forwarding it, sets the sender to not sharing, and sends
   `SfuEvent::ShareCut` once to that session. Video from a client that is not sharing is dropped before it is measured.
 - `Voice` owns presence: who is in which room, muted, deafened or force-muted, and the socket for each session. It keeps the
@@ -856,7 +869,7 @@ Origin check. Every value is read at scrape time: atomics, a count under the voi
 | `vesper_sfu_sessions`, `vesper_sfu_rooms` | gauge | Live SFU peer connections and their rooms. A connection check is a session in a room of its own. |
 | `vesper_sfu_packets_total{direction,kind}` | counter | Datagrams on the media socket. `direction` is `in` or `out` (every send tried). `kind` is `audio`, `video`, `rtcp` or `other` (STUN, DTLS, unknown payload types). |
 | `vesper_sfu_packets_dropped_total{direction,kind,reason}` | counter | `in` with `reason="no_session"`: no session took the datagram. `out` with `reason="send_error"`: the send (`sendmmsg` or `send_to`) failed. |
-| `vesper_sfu_media_dropped_total{kind,reason}` | counter | Media received and not forwarded: `muted` (force-mute), `not_sharing`, `over_ceiling` (the frame that cut a share), `write_failed`, `layer` (a video frame of a temporal layer above what that viewer's link takes, counted per viewer). Audio counts packets, video counts frames. |
+| `vesper_sfu_media_dropped_total{kind,reason}` | counter | Media received and not forwarded: `muted` (force-mute), `not_sharing` (a share's video, or its sound), `over_ceiling` (the frame that cut a share), `write_failed`, `layer` (a video frame of a temporal layer above what that viewer's link takes, counted per viewer). Audio counts packets, video counts frames. |
 | `vesper_sfu_socket_receive_drops_total` | counter | Datagrams the kernel dropped for a full receive buffer (`drops` in `/proc/net/udp`). Linux only; absent when `/proc` cannot be read. |
 | `vesper_sfu_socket_receive_queue_bytes` | gauge | Bytes waiting in the media socket's receive buffer (`rx_queue`). Linux only. |
 | `vesper_sfu_keyframe_requests_total{result}` | counter | Keyframe requests (PLI or FIR) to sharers, from `SfuHandle::keyframe_stats`: `forwarded` (sent on) or `suppressed` (merged into a forwarded one by the 500 ms limit). |

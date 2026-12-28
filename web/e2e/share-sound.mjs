@@ -181,6 +181,7 @@ try {
   const apart = flashes.map((at) => clicks.map((c) => c - at).sort((a, b) => Math.abs(a) - Math.abs(b))[0]).filter((d) => d !== undefined && Math.abs(d) < 500).sort((a, b) => a - b);
   const mid = apart[apart.length >> 1];
   console.log(`sound after picture: median ${mid?.toFixed(0)} ms, ${apart[0]?.toFixed(0)} to ${apart.at(-1)?.toFixed(0)} ms over ${apart.length} flashes (the output adds ${latency.toFixed(0)} ms)`);
+  console.log(`each: ${apart.map((d) => d.toFixed(0)).join(" ")}`);
   assert.ok(apart.length >= 6, `too few flashes and clicks seen: ${flashes.length}, ${clicks.length}`);
   assert.ok(Math.abs(mid) < 120, `picture and sound are ${mid} ms apart`);
 

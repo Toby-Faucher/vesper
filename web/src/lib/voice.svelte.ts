@@ -393,9 +393,10 @@ export function muteShare(id: string, on: boolean): void {
   const q = new Set(shares.quiet);
   if (on) q.add(id);
   else q.delete(id);
-  shares.quiet = q;
-  playback?.setQuiet(q);
+  shares.quiet = q; // the call bar tells the playback (silenceShares)
 }
+/** The shares not to be heard: muted, or hidden (their `watch off` waits for the grace). */
+export const silenceShares = (ids: string[]): void => playback?.setQuiet(new Set(ids));
 function flushVolumes() {
   if (saveTimer === undefined) return;
   clearTimeout(saveTimer);
@@ -456,13 +457,16 @@ function teardown() {
   voice.joined = false;
 }
 
+/** The call's stats without share sound, so the figures are the voices'. */
+export const voiceStats = (r: RTCStatsReport): RTCStatsReport => stack?.withoutSound(r, soundMids) ?? r;
+
 // Connection quality for the call bar: one stats summary every 2 s while joined.
 function pollStats(conn: RTCPeerConnection, m: NonNullable<typeof stack>) {
   let prev: RTCStatsReport | null = null;
   let at = 0;
   statsPoll = setInterval(() => {
     conn.getStats().then((all) => {
-      const cur = m.withoutSound(all, soundMids); // a share's sound is not in a voice's quality
+      const cur = voiceStats(all);
       if (voice.pc !== conn) return; // the call ended while getStats ran
       const now = performance.now();
       voice.diag = m.summarize(prev, cur, (now - at) / 1000, conn.iceConnectionState);

@@ -3,7 +3,7 @@
 //! server turns `Secure` and the `__Host-` name on only for an https origin (`docs/env.md`).
 #![allow(dead_code)] // each test binary uses a different part
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ use vesper_desktop::net::{self, Cmd, Event};
 use vesper_desktop::settings::Denoise;
 use vesper_desktop::store::MemStore;
 use vesper_desktop::voice::share::{self, OpenScreen, Pattern};
-use vesper_desktop::voice::{AudioDevices, AudioInput, AudioOutput, RATE};
+use vesper_desktop::voice::{AudioDevices, AudioInput, AudioOutput, RATE, sound};
 use vesper_protocol::Me;
 use vesper_server::config::Config;
 use vesper_server::{AppState, cli};
@@ -176,6 +176,57 @@ pub struct FakeAudio {
     /// Share noise this wide (16:9, a new picture each frame, which takes every bit it is given) in place of the bars.
     /// 0: the bars.
     pub noise: Arc<AtomicU32>,
+    /// What was played while a watched share had sound: left and right in turn.
+    pub stereo: Arc<Mutex<Vec<f32>>>,
+    /// Share a plain picture, dark or (while this is set) white, in place of the bars. The share's sound is a tone on the
+    /// left while it is white and silence while it is dark; without this the tone goes on all the time.
+    pub flash: Option<Arc<AtomicBool>>,
+}
+
+/// The screen of [`FakeAudio::flash`].
+struct Flash {
+    paced: Pattern,
+    on: Arc<AtomicBool>,
+}
+
+impl share::Screen for Flash {
+    fn next(&mut self) -> Result<Option<share::Shot>, String> {
+        let shot = self.paced.next()?;
+        let level = if self.on.load(Ordering::Relaxed) {
+            235
+        } else {
+            20
+        };
+        Ok(shot.map(|mut s| {
+            s.data.fill(level);
+            s
+        }))
+    }
+}
+
+/// The share's sound: [`SHARE_TONE`] on the left, in real time.
+struct ShareTone {
+    on: Option<Arc<AtomicBool>>,
+    start: Instant,
+    made: u64,
+}
+pub const SHARE_TONE: f32 = 880.;
+
+impl sound::ShareSound for ShareTone {
+    fn read(&mut self, out: &mut Vec<f32>) {
+        let due = (self.start.elapsed().as_secs_f64() * f64::from(RATE)) as u64;
+        let on = self.on.as_ref().is_none_or(|f| f.load(Ordering::Relaxed));
+        for i in self.made..due {
+            let phase = (i as f32 * SHARE_TONE / RATE as f32).fract();
+            let v = if on {
+                0.4 * (phase * std::f32::consts::TAU).sin()
+            } else {
+                0.
+            };
+            out.extend([v, 0.]);
+        }
+        self.made = due;
+    }
 }
 
 /// A screen of noise: libvpx spends its whole bitrate on it, so what is sent is what the encoder was set to. The
@@ -236,11 +287,16 @@ impl AudioInput for Mic {
     }
 }
 
-struct Speakers(Arc<Mutex<Vec<f32>>>);
+struct Speakers(Arc<Mutex<Vec<f32>>>, Arc<Mutex<Vec<f32>>>);
 
 impl AudioOutput for Speakers {
     fn write(&mut self, samples: &[f32]) {
         self.0.lock().unwrap().extend_from_slice(samples);
+    }
+
+    fn write_stereo(&mut self, samples: &[f32]) {
+        self.1.lock().unwrap().extend_from_slice(samples);
+        self.write(&vesper_desktop::voice::mix::to_mono(samples));
     }
 }
 
@@ -255,11 +311,17 @@ impl AudioDevices for FakeAudio {
     }
 
     fn output(&self, _: Option<&str>) -> Result<Box<dyn AudioOutput>, String> {
-        Ok(Box::new(Speakers(self.played.clone())))
+        Ok(Box::new(Speakers(self.played.clone(), self.stereo.clone())))
     }
 
     /// A shared screen is the moving colour bars, 320x180, or `noise`.
     fn screen(&self, _: Option<vesper_desktop::voice::capture::Source>) -> OpenScreen {
+        if let Some(on) = self.flash.clone() {
+            return Box::new(move |fps| {
+                let paced = Pattern::new(320, 180, fps);
+                Ok(Box::new(Flash { paced, on }) as Box<dyn share::Screen>)
+            });
+        }
         let width = self.noise.load(Ordering::Relaxed);
         if width > 0 {
             return Box::new(move |fps| {
@@ -270,6 +332,14 @@ impl AudioDevices for FakeAudio {
             });
         }
         Box::new(|fps| Ok(Box::new(Pattern::new(320, 180, fps)) as Box<dyn share::Screen>))
+    }
+
+    fn share_sound(&self) -> Box<dyn sound::ShareSound> {
+        Box::new(ShareTone {
+            on: self.flash.clone(),
+            start: Instant::now(),
+            made: 0,
+        })
     }
 }
 
@@ -285,7 +355,11 @@ pub struct Client {
 impl Client {
     /// Starts the network thread and asks it for the stored session, as the app does at start.
     pub async fn start(store: Arc<MemStore>) -> Client {
-        let audio = FakeAudio::default();
+        Client::start_on(store, FakeAudio::default()).await
+    }
+
+    /// Like `start`, with this audio.
+    pub async fn start_on(store: Arc<MemStore>, audio: FakeAudio) -> Client {
         let (tx, rx) = net::start(store.clone(), Arc::new(audio.clone()));
         let mut c = Client {
             tx,

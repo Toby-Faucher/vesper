@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { voiceStats } from '../lib/voice.svelte';
   import { connectivityCheck, summarize, type Diag } from '../lib/diag';
   import { audioRows } from '../lib/audio/level';
   import type { Capture, CaptureStats } from '../lib/audio/capture';
@@ -31,7 +32,7 @@
       busy = true;
       audio = capture?.getStats() ?? null;
       try {
-        const cur = await conn.getStats();
+        const cur = voiceStats(await conn.getStats());
         if (dead) return;
         const now = performance.now();
         diag = summarize(prev, cur, (now - at) / 1000, conn.iceConnectionState);

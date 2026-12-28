@@ -305,6 +305,7 @@ async fn a_desktop_client_watches_decodes_and_stops_watching_a_share() {
     b.signal(ClientMsg::ShareStart {
         fps: 30,
         bitrate_kbps: 1000,
+        sound: false,
     });
     until(
         &mut a,
@@ -623,4 +624,164 @@ async fn a_desktop_share_follows_a_squeezed_upload() {
         "bob got {} pictures in 6 s",
         settled.pictures
     );
+}
+
+/// The left and right level of `hz` in stereo samples (0 to 1, a full sine is 1).
+fn levels(stereo: &[f32], hz: f32) -> [f32; 2] {
+    let n = stereo.len() / 2;
+    [0, 1].map(|side| {
+        let (mut re, mut im) = (0f32, 0f32);
+        for i in 0..n {
+            let a = std::f32::consts::TAU * (i as f32 * hz / 48_000.).fract();
+            re += stereo[i * 2 + side] * a.cos();
+            im += stereo[i * 2 + side] * a.sin();
+        }
+        2. * (re * re + im * im).sqrt() / n.max(1) as f32
+    })
+}
+
+/// The levels in the last 200 ms bob's speakers got while a share had sound.
+fn hears(b: &Client, hz: f32) -> [f32; 2] {
+    let s = b.audio.stereo.lock().unwrap();
+    levels(&s[s.len().saturating_sub(19_200)..], hz)
+}
+
+/// Ann and bob in a call, ann sharing (with the settings' sound) and bob watching her.
+async fn sharing(a: &mut Client, b: &mut Client) -> String {
+    let room = a.room("general");
+    let cmds = a.model.join_voice(room);
+    a.run(cmds);
+    let cmds = b.model.join_voice(room);
+    b.run(cmds);
+    common::until_all(&mut [a, b], "both connected", |cs| {
+        cs.iter().all(|c| c.model.call.connected)
+    })
+    .await;
+    let size = vesper_desktop::voice::share::Size::P1080;
+    let cmds = a.model.share(60, 2000, (false, size), None);
+    a.run(cmds);
+    common::until_all(&mut [a, b], "bob sees ann share", |cs| {
+        cs[0].model.call.mine.is_some_and(|m| m.open) && !cs[1].model.sharers().is_empty()
+    })
+    .await;
+    let cmds = b.model.set_share_visible(true, Instant::now());
+    b.run(cmds);
+    a.id()
+}
+
+/// Ann's share carries a tone on the left. Bob, who watches, hears it on the left, beside her voice and at a volume of its
+/// own; hidden, muted or stopped it is silent at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_carries_stereo_sound_with_its_own_volume() {
+    const VOICE: f32 = 300.;
+    let tone = common::SHARE_TONE;
+    let (_s, mut a, mut b) = two().await;
+    a.audio.set_tone(Some(VOICE));
+    let ann = sharing(&mut a, &mut b).await;
+    assert!(b.model.share_has_sound(&ann));
+    let on = |v: f32| v > 0.3;
+    let off = |v: f32| v < 0.02;
+    common::until_all(&mut [&mut a, &mut b], "bob hears both", |cs| {
+        let (share, voice) = (hears(cs[1], tone), hears(cs[1], VOICE));
+        on(share[0]) && off(share[1]) && on(voice[0]) && on(voice[1])
+    })
+    .await;
+    assert!(
+        hears(&a, tone).iter().all(|v| off(*v)),
+        "ann hears her own share"
+    );
+
+    // Half the volume is a quarter of the gain, on the share only.
+    let cmds = b.model.set_share_volume(&ann, 50., Instant::now());
+    b.run(cmds);
+    common::until_all(&mut [&mut a, &mut b], "the share is quieter", |cs| {
+        let (share, voice) = (hears(cs[1], tone)[0], hears(cs[1], VOICE)[0]);
+        (0.07..0.13).contains(&share) && on(voice)
+    })
+    .await;
+    let cmds = b.model.mute_share(&ann, true, Instant::now());
+    b.run(cmds);
+    let muted = |cs: &[&mut Client]| off(hears(cs[1], tone)[0]) && on(hears(cs[1], VOICE)[0]);
+    common::until_all(&mut [&mut a, &mut b], "the share is muted", muted).await;
+    let cmds = b.model.set_share_volume(&ann, 100., Instant::now());
+    b.run(cmds);
+    let back = |cs: &[&mut Client]| on(hears(cs[1], tone)[0]);
+    common::until_all(&mut [&mut a, &mut b], "the slider unmutes it", back).await;
+    // Hidden: its watch goes on for the grace, and its sound does not.
+    let cmds = b.model.hide_share(&ann, true, Instant::now());
+    b.run(cmds);
+    common::until_all(&mut [&mut a, &mut b], "a hidden share is silent", muted).await;
+}
+
+/// The same share with "Share sound" off, and what bob is told.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_without_sound_says_so() {
+    let (_s, mut a, mut b) = two().await;
+    a.model.settings.share_sound = false;
+    let ann = sharing(&mut a, &mut b).await;
+    assert!(!b.model.share_has_sound(&ann));
+    common::until_all(&mut [&mut a, &mut b], "pictures", |cs| {
+        cs[1].model.call.pictures > 0
+    })
+    .await;
+    assert!(b.audio.stereo.lock().unwrap().is_empty());
+}
+
+/// How far apart bob gets a white picture and the tone that started with it: ann's encoder and capture, the SFU, bob's
+/// decoder and jitter buffer. The speakers add what they buffer (not measured here: these are fakes).
+#[tokio::test(flavor = "multi_thread")]
+async fn picture_and_sound_reach_a_desktop_viewer_together() {
+    let flash = Arc::new(AtomicBool::new(false));
+    let s = common::Server::start().await;
+    s.signup("ann", true).await;
+    s.signup("bob", false).await;
+    let audio = common::FakeAudio {
+        flash: Some(flash.clone()),
+        ..Default::default()
+    };
+    let mut a = Client::start_on(Arc::default(), audio).await;
+    a.sign_in(&s.origin, "ann").await;
+    let mut b = Client::start(Arc::default()).await;
+    b.sign_in(&s.origin, "bob").await;
+    let ann = sharing(&mut a, &mut b).await;
+    common::until_all(&mut [&mut a, &mut b], "pictures and sound", |cs| {
+        cs[1].model.call.pictures > 0 && cs[1].audio.stereo.lock().unwrap().len() > 96_000
+    })
+    .await;
+    let mut apart = vec![];
+    for i in 0..16 {
+        let to = i % 2 == 0;
+        let heard = b.audio.stereo.lock().unwrap().len();
+        flash.store(to, Ordering::Relaxed);
+        let start = Instant::now();
+        let (mut seen, mut loud) = (None, None);
+        while seen.is_none() || loud.is_none() {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "{seen:?} {loud:?}"
+            );
+            // The next event, or the next millisecond, for the sound.
+            let soon = Instant::now() + Duration::from_millis(1);
+            tokio::select! {
+                _ = a.next_event(soon) => {}
+                _ = b.next_event(soon) => {}
+            }
+            if let Some(f) = b.model.call.take_frames().remove(&ann) {
+                let white = f.bgra[f.bgra.len() / 2 + 1] > 128;
+                seen = seen.or((white == to).then(|| start.elapsed()));
+            }
+            let s = b.audio.stereo.lock().unwrap();
+            let new = &s[heard.max(s.len().saturating_sub(1_920))..];
+            let tone = new.iter().any(|v| v.abs() > 0.1);
+            if s.len() > heard + 1_920 || tone {
+                loud = loud.or((tone == to).then(|| start.elapsed()));
+            }
+        }
+        let (seen, loud) = (seen.unwrap(), loud.unwrap());
+        apart.push(loud.as_secs_f64() * 1e3 - seen.as_secs_f64() * 1e3);
+    }
+    apart.sort_by(f64::total_cmp);
+    let mid = apart[apart.len() / 2];
+    println!("sound after picture, ms: median {mid:.0} of {apart:.0?}");
+    assert!(mid.abs() < 120., "sound after picture, ms: {apart:.0?}");
 }

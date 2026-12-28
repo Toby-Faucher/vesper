@@ -6,7 +6,7 @@
   import { route, session } from '../lib/session.svelte';
   import { findRoom } from '../lib/state';
   import { onDestroy, onMount, tick } from 'svelte';
-  import { dismissOffered, leave, retryMic, toggleDeafen, toggleMute, useOfferedMic, voice, watchShare } from '../lib/voice.svelte';
+  import { dismissOffered, leave, retryMic, silenceShares, toggleDeafen, toggleMute, useOfferedMic, voice, watchShare } from '../lib/voice.svelte';
   import { enter, exit } from '../lib/ui/motion';
   import { morph } from '../lib/ui/motion-lazy';
   import { clock } from '../lib/ui/clock';
@@ -26,7 +26,8 @@
   import { monitorUp } from '../lib/share/icons';
   import { canPopOut, closePopOut } from '../lib/share/pip';
   import { shares } from '../lib/share/state.svelte';
-  import { syncWatches, tabCounts } from '../lib/share/watch';
+  import { hears, syncWatches, tabCounts } from '../lib/share/watch';
+  import { shareVolumeKey } from '../lib/volume';
   import Status from '../lib/ui/c/Status.svelte';
   import { MUTED_HINT, MUTED_SPEECH } from '../lib/audio/muted-speech';
   import { forceMutedText } from '../lib/force-mute';
@@ -86,7 +87,9 @@
     if (sharers.length && !had) shares.panelOpen = true; // the first share in the call opens the panel
     had = sharers.length > 0;
     if (shares.popped && !sharers.includes(shares.popped)) closePopOut(); // that share ended
-    syncWatches(sharers, watchShare);
+    const loud = sharers.filter((id) => (voice.volumes[shareVolumeKey(id)] ?? 100) > 0 && session.state.voice.some((p) => p.user_id === id && p.share?.sound));
+    syncWatches(sharers, loud, watchShare);
+    silenceShares(sharers.filter((id) => !hears(id)));
   });
   const visible = () => (shares.tabVisible = tabCounts(document.visibilityState, canPopOut()));
   onMount(visible);

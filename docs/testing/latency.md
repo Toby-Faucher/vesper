@@ -243,6 +243,37 @@ What it shows:
   expected.
 - Not measured: a real screen or game, Firefox, a real network.
 
+## Share sound
+
+A share can carry stereo sound ([ADR 0021](../decisions/0021-share-sound.md)). Measured 2026-12-28 in a VM with 8 cores, on loopback.
+
+**Voice beside it.** `vesper-loadtest --share-sound 1` gives every share a second Opus track at 128 kbps. Release build, 4 speakers, all
+sharing 10 Mbps, 20 s, server on `taskset -c 0,1`, load test on `taskset -c 2-7`, two runs of each, taking turns:
+
+| | Without sound | With sound |
+|---|---|---|
+| Voice lost | 0.00 % | 0.00 % |
+| Voice forwarding p50 / p95 / p99 | 2.0 / 3.6 to 3.7 / 4.6 to 4.9 ms | 2.1 / 3.9 to 4.1 / 5.1 to 5.3 ms |
+| Voice jitter, mean | 1.0 ms | 1.1 to 1.3 ms |
+| Share sound received | none | 3000 of 3000 packets per viewer |
+| Server CPU, of one core | 20.2 to 20.6 % | 23.1 % |
+
+**Picture and sound together.**
+
+| What | How | Sound after picture |
+|---|---|---|
+| The SFU's sender reports | `picture_and_sound_keep_the_sharers_timing` (`crates/vesper-sfu/tests/forwarding.rs`): each picture is 80 ms late, sound is not; the capture times a viewer reads from the reports | within 2 ms; 80 ms by arrival times |
+| Chromium to Chromium | `web/e2e/share-sound.mjs`, headless: a tab flashes white and clicks from one clock; the flash is timed by `requestVideoFrameCallback`, the click in what the page plays | median 32 to 43 ms over 7 runs of 8 to 12 flashes, 30 ms of it the output. One more run, beside a compiler on every core, spread from -489 to 394 ms |
+| Desktop to desktop | `picture_and_sound_reach_a_desktop_viewer_together` (`desktop/tests/share.rs`), debug build: a white picture and a tone that start together, until both are at the viewer | median 51 to 58 ms over 16 changes, without the speakers' own buffer |
+
+A viewer notices sound that is late by more than about 125 ms, or early by more than about 45 ms (ITU-R BT.1359). Not measured: a real
+screen, speakers and network. The desktop viewer does not line the two up; it plays each as soon as it can.
+
+**What Linux captures.** `desktop/scripts/share-sound-probe.sh` starts a private PipeWire and WirePlumber with a null sink (build the
+example first: `cargo build --example share_sound_probe` in `desktop/`). Its own process plays 440 Hz, as Vesper plays the call, and a second
+program 880 Hz at 0.4 on the left. The capture had the second at 0.400 on the left and 0 on the right, and 440 Hz at under 1e-15. A third
+program that started later came in by itself.
+
 ## 2. Mouth-to-ear latency: acoustic loopback
 
 This measures the whole path including capture, DeepFilterNet, Opus, network, jitter buffer and playback, which WebRTC stats cannot see.
