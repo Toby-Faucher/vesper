@@ -10,7 +10,8 @@
   import TvPanel from './TvPanel.svelte';
   // What my call shows on its room's page, beside the chat: the screens shared in it, and its TV. A hidden TV is one row.
   // Hidden or on another page, the TV's panel is gone, and a player in it stops.
-  const ids = $derived(sharersIn(session.state.voice, voice.joinedRoom, voice.userId));
+  // The TV's own picture is in its panel.
+  const ids = $derived(sharersIn(session.state.voice, voice.joinedRoom, voice.userId).filter((id) => id !== tv.now?.screen));
 </script>
 
 {#if ids.length}<SharePanel {ids} />{/if}

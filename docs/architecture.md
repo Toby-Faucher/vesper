@@ -798,14 +798,24 @@ Alt+1; both pages start it; Admin > Sounds lists it), and on the desktop `sounds
 - The clock (`TvClock`) is relative to when it was sent, so clients need no server time. A `countdown` card counts in 3 s each
   time it starts.
 - Rate limits, per user: 5 suggestions, then one every 10 s; 10 other messages, then two a second.
-- `youtube`, `web` and `file` are on the wire and refused for now: `Tv.youtube` and `Tv.browser` are false.
+- `youtube` is on the wire and refused for now: `Tv.youtube` is false. `web` and `file` need the TV's machine (`Tv.browser`).
+- The TV's machine ([ADR 0023](decisions/0023-tv-browser.md), [tv.md](tv.md)): the program `tv/` connects to `/ws/tv` with
+  `Authorization: Bearer <token>` (`tvbox.rs`; 404 without `VESPER_TV_TOKEN_SHA256`, 401 for another token) and speaks `ToTv` and
+  `FromTv`, a set of messages of its own. When a `web` or `file` item opens, `Voice` tells it `open`; it answers with `join`, and
+  enters the call as the participant "Vesper TV" on a send-only SFU session (`SfuHandle::join_send_only`: it is offered nobody's
+  tracks). Then `share` starts an ordinary share with sound. `Tv.screen` is its `user_id`, so the web app shows that share in the
+  TV's panel (`TvScreen.svelte`) and not among the shared screens. There is one machine, so one call at a time has it.
+- `tv_input { input }` (a move, a button, a wheel step, a key, back, forward, reload, close page) goes to the machine only from the
+  holder, checked for each message (`Voice::tv_input`). Anything else is dropped without an error. It has a budget of its own: 90 a
+  second. When the remote changes hands the machine gets `release` and lets go of every key and button.
 - The web app: `lib/tv/state.svelte.ts` keeps the last `tv_state` and shows a refusal's words in the panel (`sound-claim.ts`).
   `CallStage.svelte` puts `TvPanel.svelte` beside the chat on the call room's page, or one row while hidden. All of it is in the
   lazy call chunk. The desktop app does not ask for the feature yet, so its people do not count for votes.
 
-Tests: `tv.rs` (the rules and the clock), `tests/signaling.rs` (`a_call_votes_and_only_the_holder_controls`,
+Tests: `tv.rs` (the rules and the clock), `tests/signaling.rs` (`the_tvs_machine_shows_what_won_and_obeys_only_the_holder`,
+`the_tvs_token_opens_only_its_own_socket`, `a_tv_whose_machine_goes_away_shows_nothing`, `a_call_votes_and_only_the_holder_controls`,
 `the_tv_follows_who_is_in_the_call`, `a_moderator_turns_a_held_tv_off`, `suggestions_are_rate_limited`), web `lib/tv/*.test.ts`,
-and the e2e `tv.mjs` (two Chromium browsers).
+and the e2e `tv.mjs` (two Chromium browsers) and `tv-browser.mjs` (with the TV's machine; not in CI, [tv.md](tv.md#test)).
 
 ## Performance
 

@@ -83,10 +83,11 @@
   // is mounted exactly while joined, so it runs again after a rejoin, which forgot every watch (resetWatches). Here, not in
   // the shell, to keep it out of the first load.
   const sharers = $derived(voice.joined ? sharersIn(session.state.voice, voice.joinedRoom, voice.userId) : []);
+  const theirs = $derived(sharers.filter((id) => id !== tv.now?.screen)); // the TV has a panel of its own
   let had = false;
   $effect(() => {
-    if (sharers.length && !had) shares.panelOpen = true; // the first share in the call opens the panel
-    had = sharers.length > 0;
+    if (theirs.length && !had) shares.panelOpen = true; // the first share in the call opens the panel
+    had = theirs.length > 0;
     if (shares.popped && !sharers.includes(shares.popped)) closePopOut(); // that share ended
     const loud = sharers.filter((id) => (voice.volumes[shareVolumeKey(id)] ?? 100) > 0 && session.state.voice.some((p) => p.user_id === id && p.share?.sound));
     syncWatches(sharers, loud, watchShare);
@@ -98,7 +99,7 @@
   // Away from the call room, the shares there are one link back (the panel lives on that room's page).
   const away = $derived.by(() => {
     const r = parse(route.path);
-    return r.name === 'room' && r.id === voice.joinedRoom ? 0 : sharers.length;
+    return r.name === 'room' && r.id === voice.joinedRoom ? 0 : theirs.length;
   });
 
   // The call timer, rolling its digits (Roll). shortcut: counts from when this bar mounted, so a rejoin after a dropped
