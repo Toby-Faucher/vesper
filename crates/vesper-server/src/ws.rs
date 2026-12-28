@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use vesper_protocol::compat::{Refusal, TooOld, Wire};
 use vesper_protocol::{
     CLOSE_SESSION_ENDED, CLOSE_STALLED, CLOSE_UNSUPPORTED, ClientMsg, ErrorCode, MAX_MSG_BYTES, Me,
-    Role, ServerMsg, ShareInfo, UserInfo,
+    Role, ServerMsg, ShareInfo, TvKind, UserInfo, youtube_id,
 };
 use vesper_store::{StoreError, now_ms};
 
@@ -735,7 +735,7 @@ impl Calls {
                     | ClientMsg::TvSet { .. }),
                 ),
                 Some(j),
-            ) => tv(st, j, m).await.err(),
+            ) => tv(st, j, tx, m).await.err(),
             (Ok(ClientMsg::TvInput { input }), Some(j)) => {
                 st.app.voice.tv_input(&j.user_id, j.session, input);
                 None
@@ -799,7 +799,12 @@ async fn play_sound(
 
 /// A Vesper TV message: the rate limit first, then the role as it is now (a moderator may take the remote and turn the
 /// TV off). Who holds the remote is checked in `Voice::tv`, for every message.
-async fn tv(st: &WsState, j: &JoinResult, msg: ClientMsg) -> Result<(), (ErrorCode, String)> {
+async fn tv(
+    st: &WsState,
+    j: &JoinResult,
+    tx: &Outbox,
+    msg: ClientMsg,
+) -> Result<(), (ErrorCode, String)> {
     let limits = &st.app.limits;
     let kind = match msg {
         ClientMsg::TvSuggest { .. } => Kind::TvSuggest,
@@ -810,6 +815,44 @@ async fn tv(st: &WsState, j: &JoinResult, msg: ClientMsg) -> Result<(), (ErrorCo
             ErrorCode::RateLimited,
             "Too many TV requests. Wait a moment.".into(),
         ));
+    }
+    if let ClientMsg::TvSuggest {
+        kind: TvKind::Youtube,
+        target,
+        title,
+    } = &msg
+        && let Some(yt) = &st.app.youtube
+        && let Some(id) = youtube_id(target)
+    {
+        // Beside the socket: YouTube may take seconds, and this person's call goes on meanwhile. `Voice::tv` checks that they
+        // are still in it.
+        let (yt, voice, tx) = (yt.clone(), st.app.voice.clone(), tx.clone());
+        let (user_id, session) = (j.user_id.clone(), j.session);
+        let (id, title) = (id.to_string(), title.clone());
+        tokio::spawn(async move {
+            let done = match yt.look_up(&id).await {
+                Ok(v) => {
+                    let msg = ClientMsg::TvSuggest {
+                        kind: TvKind::Youtube,
+                        target: id,
+                        title: if title.trim().is_empty() {
+                            v.title
+                        } else {
+                            title
+                        },
+                    };
+                    voice.tv(&user_id, session, false, msg)
+                }
+                Err(why) => Err((ErrorCode::BadMessage, why)),
+            };
+            if let Err((code, message)) = done {
+                tx.send(ServerMsg::Error {
+                    code,
+                    message: message.into(),
+                });
+            }
+        });
+        return Ok(());
     }
     let moderator = match msg {
         ClientMsg::TvOff | ClientMsg::TvTake | ClientMsg::TvRemove { .. } => {

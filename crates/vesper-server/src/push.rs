@@ -176,6 +176,20 @@ pub async fn resolve(ep: &Endpoint, allow_loopback: bool) -> Result<SocketAddr, 
     pick_addr(&addrs, allow_loopback)
 }
 
+/// TLS to a public web server: the usual root certificates, HTTP/1.1.
+pub fn tls_client() -> Result<tokio_rustls::TlsConnector, String> {
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| e.to_string())?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(tokio_rustls::TlsConnector::from(Arc::new(tls)))
+}
+
 /// The VAPID key. Debug never prints the private half.
 pub struct Vapid {
     key: EcdsaKeyPair,
@@ -468,16 +482,6 @@ impl Push {
         max_pending: usize,
     ) -> Result<Push, String> {
         let vapid = Vapid::load(&store).await?;
-        let roots =
-            rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| e.to_string())?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
         if allow_loopback {
             warn!("push may go to http://127.0.0.1 (tests and the test-push build only)");
         }
@@ -487,7 +491,7 @@ impl Push {
             vapid,
             subject,
             allow_loopback,
-            tls: tokio_rustls::TlsConnector::from(Arc::new(tls)),
+            tls: tls_client()?,
             slots: Arc::new(Semaphore::new(PARALLEL)),
             pending: Arc::default(),
             max_pending,

@@ -552,7 +552,7 @@ export async function join(roomId: number): Promise<boolean> {
     const r = await code.joinRoom(sig, {
       roomId: room, stream, bitrateKbps: voice.settings.bitrateKbps, dtx: voice.settings.dtx,
       sound: session.features.includes('share_sound'),
-      onError: (err) => claimSoundError((err as { code?: string }).code, err.message) || (voice.error = shareRefused(err) ?? (shareLimited(err) ? SHARE_CUT : err.message)),
+      onError: (err) => claimSoundError((err as { code?: string }).code, (err as { said?: string }).said) || (voice.error = shareRefused(err) ?? (shareLimited(err) ? SHARE_CUT : err.message)),
       // ICE restarts did not bring the media back: join the room again, as after a failed resume.
       onLost: () => rejoinLater(room),
       // Firefox sends nothing on a call that a restart first connected: leave it and join again, once.

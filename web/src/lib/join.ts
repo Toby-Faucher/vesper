@@ -122,7 +122,7 @@ export async function joinRoom(
         settled = true;
         resolve(m);
       } else if (m.type === 'error') {
-        const err = Object.assign(new Error(SIGNAL_MESSAGES[m.code] ?? 'The server refused that. Try again.'), { code: m.code });
+        const err = Object.assign(new Error(SIGNAL_MESSAGES[m.code] ?? 'The server refused that. Try again.'), { code: m.code, said: m.message });
         if (settled) report(err);
         else {
           settled = true;
@@ -146,7 +146,7 @@ export async function joinRoom(
   sig.send(opts.check ? { type: 'check', offer: sdp } : { type: 'join', room_id: opts.roomId, offer: sdp });
 
   const onCall = (m: ServerMsg) => {
-    if (m.type === 'error') report(Object.assign(new Error(SIGNAL_MESSAGES[m.code] ?? 'The server refused that. Try again.'), { code: m.code }));
+    if (m.type === 'error') report(Object.assign(new Error(SIGNAL_MESSAGES[m.code] ?? 'The server refused that. Try again.'), { code: m.code, said: m.message }));
     else if (m.type === 'offer') chain = chain.then(() => handleOffer(m.sdp)).catch(report);
     else if (m.type === 'resumed') ice?.kick(); // an ask that went out on the dead socket is lost
   };

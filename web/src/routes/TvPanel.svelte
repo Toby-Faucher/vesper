@@ -16,6 +16,8 @@
   import TextInput from '../lib/ui/c/TextInput.svelte';
   import TvCountdown from './TvCountdown.svelte';
   import TvScreen from './TvScreen.svelte';
+  import TvYouTube from './TvYouTube.svelte';
+  import YouTubeTerms from './YouTubeTerms.svelte';
   // The call's TV (ADR 0022), beside the chat: what is on, the remote, and the list people vote on. The server decides
   // everything; a button hidden here is one it would refuse. Controls sit under the picture, never on it.
   let { tv }: { tv: Tv } = $props();
@@ -45,7 +47,7 @@
     sendTv({ type: 'tv_suggest', kind, target, title });
     title = target = '';
   }
-  const LINK: Partial<Record<TvKind, string>> = { countdown: 'https:// link (optional)', web: 'https:// address' };
+  const LINK: Partial<Record<TvKind, string>> = { countdown: 'https:// link (optional)', web: 'https:// address', youtube: 'Link to a YouTube video' };
 </script>
 
 {#snippet row(i: TvItem)}
@@ -89,6 +91,8 @@
     <TvCountdown item={tv.now} clock={tv.clock} at={store.at} {mine} holder={tv.holder ? name(tv.holder) : ''} />
   {:else if tv.now?.kind === 'web' || tv.now?.kind === 'file'}
     <TvScreen userId={tv.screen} {mine} />
+  {:else if tv.now}
+    {#key tv.now.id}<TvYouTube item={tv.now} clock={tv.clock} at={store.at} {mine} />{/key}
   {:else}
     <div class="screen flex shrink-0 flex-col items-center justify-center gap-1 rounded-md border border-subtle text-center">
       <p class="text-sm text-fg-2">Nothing is on.</p>
@@ -111,7 +115,7 @@
     </div>
     <Button type="submit">Suggest</Button>
   </form>
-  {#if !tv.youtube}<p class="shrink-0 text-xs text-fg-3">YouTube is switched off on this server.</p>{/if}
+  {#if !tv.youtube}<p class="shrink-0 text-xs text-fg-3">YouTube is switched off on this server.</p>{:else if kind === 'youtube' && tv.now?.kind !== 'youtube'}<YouTubeTerms />{/if}
 
   {#if ranked.length}<ul class="shrink-0" aria-label="Suggestions">{#each ranked as i (i.id)}{@render row(i)}{/each}</ul>{/if}
 </section>

@@ -17,10 +17,11 @@ aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sy
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.23"
 http-body-util = "0.1"
-# Served by hand (not `axum::serve`) to set a header read timeout; both are already under axum.
-hyper = { version = "1", features = ["http1", "server"] }
+# Served by hand (not `axum::serve`) to set a header read timeout; both are already under axum. The client asks YouTube
+# about a video (youtube.rs).
+hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
-# TLS to the push services, on the aws-lc-rs provider already in the tree.
+# TLS to the push services and to YouTube, on the aws-lc-rs provider already in the tree.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustix = { version = "=1.1.6", features = ["fs"] }
 serde.workspace = true

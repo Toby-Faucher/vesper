@@ -3717,6 +3717,78 @@ async fn suggestions_are_rate_limited() {
     refused(&mut a, ErrorCode::RateLimited).await;
 }
 
+/// Stands in for YouTube's Data API: knows one video, and says nothing at all when asked for `silence-000`.
+async fn youtube_stub() -> std::net::SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            tokio::spawn(async move {
+                let mut got = Vec::new();
+                while !got.ends_with(b"\r\n\r\n") {
+                    got.push(s.read_u8().await.unwrap());
+                }
+                let got = String::from_utf8(got).unwrap();
+                if got.contains("id=silence-000") {
+                    std::future::pending::<()>().await;
+                }
+                let items = if got.contains("id=aqz-KE-bpKQ") {
+                    r#"{"id":"aqz-KE-bpKQ","snippet":{"title":"Big Buck Bunny","liveBroadcastContent":"none"},"status":{"embeddable":true,"madeForKids":false},"contentDetails":{}}"#
+                } else {
+                    ""
+                };
+                let body = format!(r#"{{"items":[{items}]}}"#);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                s.write_all((head + &body).as_bytes()).await.unwrap();
+            });
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn a_youtube_video_is_looked_up_before_it_is_suggested() {
+    let stub = youtube_stub().await;
+    let server = TestServer::with(
+        |c| {
+            c.youtube_key = vesper_server::youtube::Key::new("test-key-1");
+            c.youtube_stub = Some(stub);
+        },
+        spawn_sfu(),
+    )
+    .await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let (mut a, _) = in_call(&server, &alice, TV_PATH, room).await;
+    a.send(&ClientMsg::TvOn);
+    let tv = tv_until(&mut a, "on", Option::is_some).await.unwrap();
+    assert!(tv.youtube);
+    let video = |target: &str| ClientMsg::TvSuggest {
+        kind: TvKind::Youtube,
+        target: target.into(),
+        title: " ".into(),
+    };
+    a.send(&video("https://youtu.be/not-there-0"));
+    refused(&mut a, ErrorCode::BadMessage).await;
+    a.send(&video("https://example.com/"));
+    refused(&mut a, ErrorCode::BadMessage).await;
+    // YouTube says nothing: the rest of the socket goes on meanwhile, here with the next suggestion.
+    let t = std::time::Instant::now();
+    a.send(&video("silence-000"));
+    a.send(&video("https://youtu.be/aqz-KE-bpKQ"));
+    let opened = |t: &Option<Tv>| t.as_ref().is_some_and(|t| t.now.is_some());
+    let on = tv_until(&mut a, "opened", opened).await.unwrap();
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    let on = (on.now.unwrap(), on.clock);
+    assert_eq!(
+        (&*on.0.target, &*on.0.title),
+        ("aqz-KE-bpKQ", "Big Buck Bunny")
+    );
+    assert!(on.1.playing && on.1.count_in_ms > 0, "{:?}", on.1);
+    refused(&mut a, ErrorCode::BadMessage).await; // the silent one gave up
+}
+
 // The TV's own machine on `/ws/tv` (ADR 0023): its token opens nothing else, it hears nothing of the call, and only the
 // person with the remote reaches it.
 
