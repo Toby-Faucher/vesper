@@ -34,6 +34,10 @@ pub enum Kind {
     Speedtest,
     /// Soundboard plays. Key: user id.
     Sound,
+    /// Vesper TV suggestions. Key: user id.
+    TvSuggest,
+    /// Every other Vesper TV message: votes and the remote. Key: user id.
+    Tv,
 }
 
 impl Kind {
@@ -57,6 +61,9 @@ impl Kind {
             Kind::Speedtest => (3.0, s(20)),
             // Three in a row, then one every 4 s: a clip is up to 5 s, so nobody can keep two going at once.
             Kind::Sound => (3.0, s(4)),
+            Kind::TvSuggest => (5.0, s(10)),
+            // Enough for quick skips on the remote; each one goes to the whole call.
+            Kind::Tv => (10.0, Duration::from_millis(500)),
         }
     }
 }

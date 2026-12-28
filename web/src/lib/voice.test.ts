@@ -41,7 +41,7 @@ vi.mock('./audio/capture', () => ({
   }),
 }));
 vi.mock('../routes/CallBar.svelte', () => ({ default: {} })); // in the call chunk; its styles need a real document
-vi.mock('../routes/SharePanel.svelte', () => ({ default: {} })); // the same
+vi.mock('../routes/CallStage.svelte', () => ({ default: {} })); // the same
 vi.mock('../routes/Sun.svelte', () => ({ default: {} })); // the same
 const joinRoom = vi.fn();
 vi.mock('./join', () => ({ joinRoom: (...a: unknown[]) => joinRoom(...a) }));

@@ -21,6 +21,7 @@ pub mod metrics;
 pub mod public_addr;
 pub mod push;
 pub mod speedtest;
+pub mod tv;
 pub mod uploads;
 pub mod voice;
 pub mod ws;

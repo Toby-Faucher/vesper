@@ -1,0 +1,54 @@
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Tv } from '../gen/Tv';
+
+// session.svelte reads location and history when it loads.
+vi.stubGlobal('location', { pathname: '/', search: '', hash: '', protocol: 'http:', host: 'x' });
+vi.stubGlobal('history', { pushState: () => {}, replaceState: () => {}, state: null });
+const voice = vi.hoisted(() => ({ joinedRoom: 1 as number | null }));
+vi.mock('../voice.svelte', () => ({ voice }));
+let S: typeof import('./state.svelte');
+let claim: typeof import('../sound-claim').claimSoundError;
+let session: typeof import('../session.svelte').session;
+beforeAll(async () => {
+  ({ session } = await import('../session.svelte'));
+  S = await import('./state.svelte');
+  ({ claimSoundError: claim } = await import('../sound-claim'));
+});
+
+const TV: Tv = { holder: null, queue: [], now: null, clock: { playing: false, position_ms: 0, count_in_ms: 0 }, votes_needed: 1, ends_in_ms: 1, youtube: false, browser: false, files: [] };
+
+describe('the TV store', () => {
+  let sent: unknown[];
+  beforeEach(() => {
+    sent = [];
+    voice.joinedRoom = 1;
+    session.sig = { send: (m: unknown) => sent.push(m), onMessage: () => () => {} } as unknown as typeof session.sig;
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: null });
+  });
+
+  it('shows the TV of my call only', () => {
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: TV });
+    expect(S.tv.now).toEqual(TV);
+    voice.joinedRoom = 2;
+    expect(S.tv.now).toBeNull();
+  });
+
+  it('opens the panel when a TV comes on, and keeps it hidden through later changes', () => {
+    S.tv.open = false;
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: TV });
+    expect(S.tv.open).toBe(true);
+    S.tv.open = false;
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: { ...TV, votes_needed: 2 } });
+    expect(S.tv.open).toBe(false);
+  });
+
+  it("shows the server's words when it refuses, and leaves other errors to the call", () => {
+    expect(claim('forbidden', 'x')).toBe(false); // nothing asked
+    S.sendTv({ type: 'tv_take' });
+    expect(sent).toEqual([{ type: 'tv_take' }]);
+    expect(claim('forbidden', 'Someone else has the remote.')).toBe(true);
+    expect(S.tv.notice).toBe('Someone else has the remote.');
+    S.sendTv({ type: 'tv_take' });
+    expect(S.tv.notice).toBe('');
+  });
+});

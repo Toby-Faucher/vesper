@@ -1,0 +1,65 @@
+import type { ClientMsg } from '../gen/ClientMsg';
+import type { ServerMsg } from '../gen/ServerMsg';
+import type { Tv } from '../gen/Tv';
+import { href } from '../route';
+import { navigate, session } from '../session.svelte';
+import { asked } from '../sound-claim';
+import { voice } from '../voice.svelte';
+
+// The TV of my call (ADR 0022). The server holds it and sends all of it on every change, so this only keeps the last one
+// and when it came. Part of the lazy call chunk, which loads before a join can finish: the first `tv_state` comes right
+// after `joined`.
+
+class Store {
+  room = $state<number | null>(null);
+  last = $state.raw<Tv | null>(null);
+  /** When `last` came (performance.now()): its clock and time limit count from then. */
+  at = $state(0);
+  /** The panel is open on the call room's page. */
+  open = $state(true);
+  /** Why the server refused what I just did. */
+  notice = $state('');
+  /** The TV of the call I am in, or null while it is off. */
+  get now(): Tv | null {
+    return this.room !== null && this.room === voice.joinedRoom ? this.last : null;
+  }
+}
+export const tv = new Store();
+
+export const hasTv = () => session.features.includes('tv');
+
+/** For every socket message. */
+export function onTvMsg(m: ServerMsg): void {
+  if (m.type !== 'tv_state') return;
+  // A TV that comes on shows itself, also after someone hid the last one.
+  if (m.tv && !tv.last) tv.open = true;
+  Object.assign(tv, { room: m.room_id, last: m.tv, at: performance.now() });
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+/** Sends a TV message. The server's answer is the new state, or an error whose words show in the panel. */
+export function sendTv(m: Extract<ClientMsg, { type: `tv_${string}` }>): void {
+  clearTimeout(timer);
+  tv.notice = '';
+  asked((_, message) => {
+    tv.notice = message;
+    timer = setTimeout(() => (tv.notice = ''), 6000);
+  });
+  session.sig?.send(m);
+}
+
+/** The call bar's TV button: turns the TV on, or brings the one that is on into view. */
+export function showTv(): void {
+  if (!tv.now) sendTv({ type: 'tv_on' });
+  tv.open = true;
+  if (voice.joinedRoom !== null) navigate(href({ name: 'room', id: voice.joinedRoom }));
+}
+
+$effect.root(() => {
+  // The socket is replaced after a reconnect, so this subscribes again.
+  $effect(() => session.sig?.onMessage(onTvMsg));
+  // The call ended: its TV is not the next call's.
+  $effect(() => {
+    if (voice.joinedRoom === null) Object.assign(tv, { room: null, last: null, notice: '' });
+  });
+});

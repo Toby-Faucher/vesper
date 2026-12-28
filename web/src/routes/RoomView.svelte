@@ -1,8 +1,6 @@
 <script lang="ts">
   import type { RoomInfo } from '../lib/gen/RoomInfo';
   import { REJOINING, join, leave, loadCall, voice } from '../lib/voice.svelte';
-  import { session } from '../lib/session.svelte';
-  import { sharersIn } from '../lib/peers';
   import Status from '../lib/ui/c/Status.svelte';
   import { UI_MESSAGES } from '../lib/ui/messages-first';
   import RoomHeader from './RoomHeader.svelte';
@@ -19,7 +17,6 @@
     if (voice.joined) leave();
     if (await join(room.id)) errorEl?.focus();
   }
-  const ids = $derived(voice.joinedRoom === room.id ? sharersIn(session.state.voice, room.id, voice.userId) : []);
 </script>
 
 <RoomHeader {room} inCall={voice.joinedRoom === room.id} joining={voice.joining} onjoin={onJoin} />
@@ -33,8 +30,8 @@
 
 <!-- An open share panel sets this row's layout (SharePanel.svelte): chat beside the screens, as a drawer or a column. -->
 <div class="relative flex min-h-0 flex-1 flex-col">
-  <!-- The share panel and its tiles are in the call chunk, loaded before a join can finish. -->
-  {#if ids.length}{#await loadCall() then m}<m.SharePanel {ids} />{/await}{/if}
+  <!-- The share panel, its tiles and the TV are in the call chunk, loaded before a join can finish. -->
+  {#if voice.joinedRoom === room.id}{#await loadCall() then m}<m.CallStage />{/await}{/if}
   <!-- One element in every layout, so chat keeps its scroll and draft. -->
   <div id="room-chat" class="flex min-h-0 min-w-0 flex-1 flex-col">
     {#await chat}

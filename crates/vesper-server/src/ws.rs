@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use vesper_protocol::compat::{Refusal, TooOld, Wire};
 use vesper_protocol::{
     CLOSE_SESSION_ENDED, CLOSE_STALLED, CLOSE_UNSUPPORTED, ClientMsg, ErrorCode, MAX_MSG_BYTES, Me,
-    ServerMsg, ShareInfo, UserInfo,
+    Role, ServerMsg, ShareInfo, UserInfo,
 };
 use vesper_store::{StoreError, now_ms};
 
@@ -704,6 +704,21 @@ impl Calls {
             (Ok(ClientMsg::PlaySound { sound_id }), Some(j)) => {
                 play_sound(st, j, sound_id).await.err()
             }
+            (
+                Ok(
+                    m @ (ClientMsg::TvOn
+                    | ClientMsg::TvOff
+                    | ClientMsg::TvSuggest { .. }
+                    | ClientMsg::TvVote { .. }
+                    | ClientMsg::TvRemove { .. }
+                    | ClientMsg::TvOpen { .. }
+                    | ClientMsg::TvClose
+                    | ClientMsg::TvPass { .. }
+                    | ClientMsg::TvTake
+                    | ClientMsg::TvSet { .. }),
+                ),
+                Some(j),
+            ) => tv(st, j, m).await.err(),
             // Ends the call and the connection check, whichever runs.
             (Ok(ClientMsg::Leave), j) if j.is_some() || self.check.is_some() => {
                 self.end(st, tx);
@@ -759,6 +774,36 @@ async fn play_sound(
         .voice
         .play_sound(&j.user_id, j.session, sound_id)
         .map_err(|code| (code, "A moderator muted you.".into()))
+}
+
+/// A Vesper TV message: the rate limit first, then the role as it is now (a moderator may take the remote and turn the
+/// TV off). Who holds the remote is checked in `Voice::tv`, for every message.
+async fn tv(st: &WsState, j: &JoinResult, msg: ClientMsg) -> Result<(), (ErrorCode, String)> {
+    let limits = &st.app.limits;
+    let kind = match msg {
+        ClientMsg::TvSuggest { .. } => Kind::TvSuggest,
+        _ => Kind::Tv,
+    };
+    if limits.check(kind, &j.user_id, limits.now()).is_err() {
+        return Err((
+            ErrorCode::RateLimited,
+            "Too many TV requests. Wait a moment.".into(),
+        ));
+    }
+    let moderator = match msg {
+        ClientMsg::TvOff | ClientMsg::TvTake | ClientMsg::TvRemove { .. } => {
+            let user = st.app.store.user(&j.user_id).await.map_err(|e| {
+                tracing::error!("tv: store: {e}");
+                (ErrorCode::Internal, describe(ErrorCode::Internal).into())
+            })?;
+            user.role != Role::Member
+        }
+        _ => false,
+    };
+    st.app
+        .voice
+        .tv(&j.user_id, j.session, moderator, msg)
+        .map_err(|(code, text)| (code, text.into()))
 }
 
 /// What a `resume` names: the call, and the login session the socket belongs to.

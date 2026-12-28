@@ -147,18 +147,18 @@ transaction. Messages, reactions, reads, uploads, search, typing and voice use t
 All messages are JSON on one WebSocket per tab, tagged by `type` (`vesper-protocol/src/lib.rs`).
 
 Client to server: `join { room_id, offer }`, `answer { sdp }`, `set_voice_state { muted, deafened }`, `share_start { fps, bitrate_kbps, sound }`, `share_stop`, `watch { user_id, on }`, `point { user_id, x, y }`, `leave`, `check { offer }`,
-`typing { room_id }`, `decline_ring { room_id }`, `ping`, `resume { room_id, session, muted, deafened }`, `restart_ice`, `play_sound { sound_id }` (needs `soundboard`).
+`typing { room_id }`, `decline_ring { room_id }`, `ping`, `resume { room_id, session, muted, deafened }`, `restart_ice`, `play_sound { sound_id }` (needs `soundboard`), and with `tv` the ten `tv_*` messages (see Vesper TV).
 Server to client: `hello { me, users, rooms, voice, unread, protocol, features }` (`me.server` is the server's `version`, `build` id, `protocol` and `min_protocol`; `protocol` and `features` are what the server picked for this socket), `unsupported { protocol, min_protocol, server }`, `joined { user_id, answer, peers, session, ice_restart }`, `resumed { peers }`, `resume_failed`, `pong`, `offer { sdp }`, `peer_joined`,
 `peer_left`, `peer_state { user_id, muted, deafened, force_muted }`, `peer_share { user_id, share }` (`share` is `{ fps, bitrate_kbps, sound }` or `null`), `watchers { count }`, `point { user_id, from, x, y }`, `rooms_changed { rooms }`, `user_updated { user }`,
 `user_created { user }`,
 `force_muted { muted, until_ms? }`, `share_stopped`, `message_new { message }`, `message_updated { message }`, `typing { room_id, user_id }`,
-`read { room_id, last_read_id }`, `ring_start { room_id, user_id }`, `ring_stop { room_id }`, `error { code, message }`, with the feature `soundboard` only, `sound_play { sound_id, user_id }` and `sounds_changed { sounds }` (see Soundboard), and with the feature `custom_emoji` only, `emoji_changed { emoji }` (the whole list, after an add or delete), and with `polls` only, `poll_updated { room_id, message_id, poll }` (only from a server up to 3.0.1, after a vote). `unread` in `hello` has one `Unread` per room the user can see; a DM's also has `newest_id` (see Direct messages). It is a field older apps ignore, so protocol 2 sockets get it too. A socket or REST request without `custom_emoji` (a 2.x app) gets messages without their `:name:` reactions, and one without `polls` gets a poll as text in the body (`Poll: question` and a `- option` line each, no votes) (`compat::Wire::message`). Polls (`0018_polls.sql`): `poll_options` and `poll_votes` (one per person), keyed by the message; the question is the message body, so search and reply previews see it. A delete empties both. On the web (`PollCard.svelte`, `NewPoll.svelte`, `lib/polls.ts`, in the chat chunk) the composer's poll button (shown when the socket has `polls`) opens New poll; the card shows each option's bar and count, your vote with the accent line and a check, and takes a click to vote, change or take back. A vote comes as `message_updated` with the message's new `updated_at`, so an older copy (a history page fetched before the vote, or an earlier vote's event) never replaces it; a socket without `polls` gets it too, as the same text with the new stamp. `poll_updated` from a server up to 3.0.1 still changes the held message's poll in place (`applyChatMsg`), with no stamp. A poll has no Edit and Up skips it. The desktop app
+`read { room_id, last_read_id }`, `ring_start { room_id, user_id }`, `ring_stop { room_id }`, `error { code, message }`, with the feature `soundboard` only, `sound_play { sound_id, user_id }` and `sounds_changed { sounds }` (see Soundboard), and with the feature `custom_emoji` only, `emoji_changed { emoji }` (the whole list, after an add or delete), and with `polls` only, `poll_updated { room_id, message_id, poll }` (only from a server up to 3.0.1, after a vote), and with `tv` only, `tv_state { room_id, tv }`. `unread` in `hello` has one `Unread` per room the user can see; a DM's also has `newest_id` (see Direct messages). It is a field older apps ignore, so protocol 2 sockets get it too. A socket or REST request without `custom_emoji` (a 2.x app) gets messages without their `:name:` reactions, and one without `polls` gets a poll as text in the body (`Poll: question` and a `- option` line each, no votes) (`compat::Wire::message`). Polls (`0018_polls.sql`): `poll_options` and `poll_votes` (one per person), keyed by the message; the question is the message body, so search and reply previews see it. A delete empties both. On the web (`PollCard.svelte`, `NewPoll.svelte`, `lib/polls.ts`, in the chat chunk) the composer's poll button (shown when the socket has `polls`) opens New poll; the card shows each option's bar and count, your vote with the accent line and a check, and takes a click to vote, change or take back. A vote comes as `message_updated` with the message's new `updated_at`, so an older copy (a history page fetched before the vote, or an earlier vote's event) never replaces it; a socket without `polls` gets it too, as the same text with the new stamp. `poll_updated` from a server up to 3.0.1 still changes the held message's poll in place (`applyChatMsg`), with no stamp. A poll has no Edit and Up skips it. The desktop app
 (`model.rs`, `state.rs`, `ui/chat.rs`) draws a poll as the web's card and follows votes as the web does (a vote on a poll
 row half scrolled off the top keeps the place); a click votes, a click on yours takes it back. The composer's poll button opens New poll. A poll has no Edit,
 and Up skips it. Tests: `desktop/tests/chat.rs` `a_poll_is_made_voted_changed_and_taken_back` and `a_late_page_or_vote_event_does_not_undo_a_newer_one`, the model and view tests named `poll`.
 Error codes: `room_full`, `bad_message`, `forbidden`, `rate_limited`, `share_cap`, `internal`.
 
-1. The client opens `/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound` with its session cookie. The upgrade gets 403 unless `Origin` equals `VESPER_ORIGIN`, 401 unless the
+1. The client opens `/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv` with its session cookie. The upgrade gets 403 unless `Origin` equals `VESPER_ORIGIN`, 401 unless the
    cookie names a live session, and 503 past `VESPER_MAX_SOCKETS` (`ws.rs` `upgrade`). Then the server picks the socket's
    protocol and features ([ADR 0017](decisions/0017-protocol-contract.md), `compat.rs` `Wire::negotiate`): `min(protocol, PROTOCOL)` and the features both list.
    No `protocol` is protocol 2 with no features (a desktop app before 3.0). A `protocol` that is not a number is 400. One below
@@ -781,6 +781,30 @@ web `sounds.test.ts` and `sounds-store.test.ts`, and the e2e `two-browser.mjs` "
 Alt+1; both pages start it; Admin > Sounds lists it), and on the desktop `sounds.rs`, `model.rs`
 `the_soundboard_loads_on_hello_and_plays_only_in_a_call`, `ui/sound.rs` `a_clip_file_decodes_to_its_samples` and the view test
 `the_board_plays_a_clip_from_the_call_tray`.
+
+## Vesper TV
+
+[ADR 0022](decisions/0022-vesper-tv.md): a call in a group room has one shared TV. `tv.rs` holds its rules as pure state (`TvSet`);
+`voice.rs` keeps one per call in memory, next to presence, and sends the whole `Tv` as `tv_state` to the call on every change.
+
+- On and off: `tv_on` turns it on and gives the sender the remote. `tv_off` is for the holder, a moderator, or anyone while the
+  remote is free. It also goes off when nobody with the `tv` feature is left in the call, and after 4 hours (`TV_LIMIT`).
+- The list: `tv_suggest { kind, target, title }` (at most 20; the same thing again is a vote), `tv_vote { item_id, on }`,
+  `tv_remove { item_id }` (its owner, the holder or a moderator). A suggestion opens when more than half of the people whose app
+  has the TV voted for it (`votes_needed`). `tv_open { item_id }` is the holder's, for one that leads or ties.
+- The remote: `tv_pass { user_id }` (holder), `tv_take` (when free, or a moderator), `tv_close` and
+  `tv_set { playing, position_ms }` (holder). `Voice::tv` checks the holder for each message. When the holder leaves, it is free.
+- The clock (`TvClock`) is relative to when it was sent, so clients need no server time. A `countdown` card counts in 3 s each
+  time it starts.
+- Rate limits, per user: 5 suggestions, then one every 10 s; 10 other messages, then two a second.
+- `youtube`, `web` and `file` are on the wire and refused for now: `Tv.youtube` and `Tv.browser` are false.
+- The web app: `lib/tv/state.svelte.ts` keeps the last `tv_state` and shows a refusal's words in the panel (`sound-claim.ts`).
+  `CallStage.svelte` puts `TvPanel.svelte` beside the chat on the call room's page, or one row while hidden. All of it is in the
+  lazy call chunk. The desktop app does not ask for the feature yet, so its people do not count for votes.
+
+Tests: `tv.rs` (the rules and the clock), `tests/signaling.rs` (`a_call_votes_and_only_the_holder_controls`,
+`the_tv_follows_who_is_in_the_call`, `a_moderator_turns_a_held_tv_off`, `suggestions_are_rate_limited`), web `lib/tv/*.test.ts`,
+and the e2e `tv.mjs` (two Chromium browsers).
 
 ## Performance
 

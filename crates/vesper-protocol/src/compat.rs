@@ -318,6 +318,10 @@ mod tests {
                     options: vec![],
                 },
             },
+            "tv_state" => ServerMsg::TvState {
+                room_id: 1,
+                tv: None,
+            },
             _ => panic!("no sample for server message {t}: add one"),
         }
     }
@@ -325,6 +329,28 @@ mod tests {
     fn client_sample(t: &str) -> ClientMsg {
         match t {
             "play_sound" => ClientMsg::PlaySound { sound_id: 1 },
+            "tv_on" => ClientMsg::TvOn,
+            "tv_off" => ClientMsg::TvOff,
+            "tv_suggest" => ClientMsg::TvSuggest {
+                kind: crate::TvKind::Countdown,
+                target: String::new(),
+                title: "t".into(),
+            },
+            "tv_vote" => ClientMsg::TvVote {
+                item_id: 1,
+                on: true,
+            },
+            "tv_remove" => ClientMsg::TvRemove { item_id: 1 },
+            "tv_open" => ClientMsg::TvOpen { item_id: 1 },
+            "tv_close" => ClientMsg::TvClose,
+            "tv_pass" => ClientMsg::TvPass {
+                user_id: "b".repeat(32),
+            },
+            "tv_take" => ClientMsg::TvTake,
+            "tv_set" => ClientMsg::TvSet {
+                playing: true,
+                position_ms: 0,
+            },
             _ => panic!("no sample for client message {t}: add one"),
         }
     }
@@ -602,12 +628,13 @@ mod tests {
             .filter(|t| !v2::SERVER_TYPES.contains(&t.as_str()))
             .collect();
         // Each new message, with the feature it needs. `unsupported` never goes through a socket's adapter.
-        let gated: [(&str, Option<Feature>); 5] = [
+        let gated: [(&str, Option<Feature>); 6] = [
             ("unsupported", None),
             ("emoji_changed", Some(Feature::CustomEmoji)),
             ("sound_play", Some(Feature::Soundboard)),
             ("sounds_changed", Some(Feature::Soundboard)),
             ("poll_updated", Some(Feature::Polls)),
+            ("tv_state", Some(Feature::Tv)),
         ];
         assert_eq!(
             new_server,
@@ -621,7 +648,19 @@ mod tests {
             .into_iter()
             .filter(|t| !v2::CLIENT_TYPES.contains(&t.as_str()))
             .collect();
-        let gated_client: [(&str, Feature); 1] = [("play_sound", Feature::Soundboard)];
+        let gated_client: [(&str, Feature); 11] = [
+            ("play_sound", Feature::Soundboard),
+            ("tv_on", Feature::Tv),
+            ("tv_off", Feature::Tv),
+            ("tv_suggest", Feature::Tv),
+            ("tv_vote", Feature::Tv),
+            ("tv_remove", Feature::Tv),
+            ("tv_open", Feature::Tv),
+            ("tv_close", Feature::Tv),
+            ("tv_pass", Feature::Tv),
+            ("tv_take", Feature::Tv),
+            ("tv_set", Feature::Tv),
+        ];
         assert_eq!(
             new_client,
             gated_client
@@ -791,7 +830,7 @@ mod tests {
     #[test]
     fn features_round_trip_through_the_query() {
         let all = Features::all();
-        assert_eq!(all.query(), "custom_emoji,polls,soundboard,share_sound");
+        assert_eq!(all.query(), "custom_emoji,polls,soundboard,share_sound,tv");
         assert_eq!(Features::parse(&all.query()), all);
         assert_eq!(Features::parse(""), Features::NONE);
         let w = Wire::from_hello(3, &[Feature::Soundboard]);

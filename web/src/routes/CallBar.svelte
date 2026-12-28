@@ -23,7 +23,8 @@
   import ShareDialog from './ShareDialog.svelte';
   import Soundboard from './Soundboard.svelte';
   import { hasSoundboard } from '../lib/sounds.svelte';
-  import { monitorUp } from '../lib/share/icons';
+  import { monitorUp, tv as tvIcon } from '../lib/share/icons';
+  import { hasTv, showTv, tv } from '../lib/tv/state.svelte';
   import { canPopOut, closePopOut } from '../lib/share/pip';
   import { shares } from '../lib/share/state.svelte';
   import { hears, syncWatches, tabCounts } from '../lib/share/watch';
@@ -194,6 +195,9 @@
           <IconButton icon={monitorUp} label="Share screen" tip="up" onclick={() => (sharing = true)} />
         {/if}
       {/if}
+      {#if hasTv() && room?.kind !== 'dm'}
+        <IconButton icon={tvIcon} label={tv.now ? 'Show the TV' : 'Turn on the TV'} tip="up" pressed={!!tv.now} onclick={showTv} />
+      {/if}
       {#if hasSoundboard()}<Soundboard />{/if}
       {#if voice.settings.pushToTalk.enabled}
         <!-- Both texts share one grid cell, so the pill keeps its width while the key goes down and up. Not a live region:
@@ -228,7 +232,7 @@
       <a class="details call-details flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-fg-2" href={href({ name: 'settings', section: 'diagnostics' })}>Call details</a>
       <a class="details call-details-icon hidden size-8 shrink-0 items-center justify-center rounded-md text-fg-2" href={href({ name: 'settings', section: 'diagnostics' })} aria-label="Call details" data-tip="Call details" data-tip-up><Icon d={I.signal} /></a>
       <Button variant="danger-ghost" onclick={leave}><Icon d={I.phoneOff} />Leave</Button>
-      <IconButton icon={small ? I.chevronUp : I.chevronDown} label={small ? 'Keep the call bar open' : 'Make the call bar small'} tip="up" onclick={() => setSmall(!small)} />
+      <IconButton icon={small ? I.chevronUp : I.chevronDown} label={small ? 'Keep the call bar open' : 'Make the call bar small'} tip="up" data-tip-end onclick={() => setSmall(!small)} />
     </div>
 
     <!-- One status line, always the same height, so the bar does not jump when a notice comes and goes. The noise
