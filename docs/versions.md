@@ -123,6 +123,10 @@ The desktop client (`desktop/`, v2) has its own lockfile that records the server
 `cd desktop && cargo update -p vesper-protocol -p vesper-server -p vesper-sfu -p vesper-store -p vesper-dsp` (only those, never a
 blanket update), or the desktop CI jobs fail with `--locked`.
 
+The TV machine's program (`tv/`) is a third workspace with its own lockfile. A version bump also sets `version` in
+`tv/Cargo.toml` and `tv/nix/package.nix`, and runs `cd tv && cargo update -p vesper-protocol`, or the desktop and
+supply-chain CI jobs fail with `--locked`.
+
 A release from v2.1.0 on also attaches the desktop builds. The `desktop-package` workflow runs on the tag. Its job
 `release-files` puts every file in one artifact: `vesper-desktop-windows-x64.zip`, `vesper-desktop-windows-x64-setup.exe`,
 `vesper-desktop-linux-x64.tar.gz`, `vesper-desktop-linux-x64.AppImage`, `SHA256SUMS`, a `.minisig` signature for each
@@ -151,7 +155,7 @@ Open tabs: every `hello` and `/api/me` carries the server's version and build id
 
 Branch builds are not versions. A build from a pull request is for testing only and is never deployed to the live instance without an explicit decision.
 
-A release candidate (`vX.Y.Z-rc.N`, from v3.0.0-rc.1) is cut like a release, with three differences. The version in `Cargo.toml`, `web/package.json` and `desktop/Cargo.toml` (and its two path dependencies) is `X.Y.Z-rc.N`. The GitHub release is a prerelease: `gh release create vX.Y.Z-rc.N --prerelease --latest=false --generate-notes`. Then `releases/latest` and the desktop updater keep pointing at the last real release; check with `gh api repos/Toby-Faucher/vesper/releases/latest -q .tag_name`. A candidate goes to a staging server, not the live instance, and gets no "What's new" entry or benchmark.
+A release candidate (`vX.Y.Z-rc.N`, from v3.0.0-rc.1) is cut like a release, with three differences. The version in `Cargo.toml`, `web/package.json`, `desktop/Cargo.toml` (and its two path dependencies), `tv/Cargo.toml` and `tv/nix/package.nix` is `X.Y.Z-rc.N`. The GitHub release is a prerelease: `gh release create vX.Y.Z-rc.N --prerelease --latest=false --generate-notes`. Then `releases/latest` and the desktop updater keep pointing at the last real release; check with `gh api repos/Toby-Faucher/vesper/releases/latest -q .tag_name`. A candidate goes to a staging server, not the live instance, and gets no "What's new" entry or benchmark.
 
 ## Not an agent's decision
 
