@@ -107,7 +107,7 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
   - **Vesper TV, part 1** (#367, [ADR 0022](decisions/0022-vesper-tv.md)): a call in a group room gets one TV. People suggest and vote, more than half of the call opens a suggestion, one person holds the remote, and it counts "3, 2, 1, play" for what each person watches on their own account. Web app only: the desktop app does not show it, and its people do not count for votes. YouTube and a TV browser are not in this release.
   - **Fixes**: a viewer of a Chromium share who had a bad connection gets the full frame rate back (#363). The Linux desktop app no longer crashes when a watched share changes size or ends (#364).
   - **Build and upkeep**: a `zbus` advisory is accepted until the crates that use it move to zbus 6 (#365), and notes on what watching a share costs in the web app (#362).
-  - **Benchmark**: BENCH_LINE
+  - **Benchmark**: [v3.2.0](benchmarks/v3.2.0.md). It passes, with no limit missed and no regression against v3.1.0. bawn was not quiet during the run (1.9 cores of other work).
   - Not verified: a real call with real microphones and speakers; a real tab, screen or game shared with sound; sound capture on Windows (CI builds it and runs no sound card); Firefox and Safari as viewers of share sound; the TV in Firefox; a real 3.2.0 app against a real 3.1.0 server or the other way round; and anything on Windows outside CI.
 
 ## How a release is cut
