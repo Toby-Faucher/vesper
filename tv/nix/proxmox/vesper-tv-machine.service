@@ -1,5 +1,6 @@
 # Starts the TV's machine only behind its wall, and stops it when the wall's service stops or fails. `qm stop` and not a
-# shutdown: the machine keeps nothing, and must not run on without the wall.
+# shutdown: the machine keeps nothing, and must not run on without the wall. `--skiplock`: a backup or another task may have
+# locked it. If Proxmox's own command fails or takes too long, systemd kills the machine's process.
 [Unit]
 Description=The Vesper TV machine
 BindsTo=vesper-tv-wall.service
@@ -9,7 +10,8 @@ After=vesper-tv-wall.service pve-guests.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/qm start 120
-ExecStop=/usr/sbin/qm stop 120
+ExecStop=-/usr/bin/timeout 15 /usr/sbin/qm stop 120 --skiplock 1
+ExecStopPost=/bin/sh -c '! /usr/bin/systemctl is-active --quiet 120.scope || /usr/bin/systemctl kill --signal=KILL 120.scope'
 
 [Install]
 WantedBy=multi-user.target

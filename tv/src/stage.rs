@@ -4,7 +4,7 @@
 //!
 //! In the machine each page is a service of its own (`vesper-tv page`, started by systemd for each connection to
 //! `VESPER_TV_PAGES`). So what gets out of Chromium's sandbox is still in that service's control group, which the browser's user
-//! cannot leave, and systemd ends all of it with the page.
+//! cannot leave, and systemd ends all of it with the page (`guard.rs`).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
