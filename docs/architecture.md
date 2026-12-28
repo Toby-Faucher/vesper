@@ -817,7 +817,10 @@ Alt+1; both pages start it; Admin > Sounds lists it), and on the desktop `sounds
   that still waits is thrown away (`tvbox::Orders`, `tv/src/input.rs`).
 - The web app: `lib/tv/state.svelte.ts` keeps the last `tv_state` and shows a refusal's words in the panel (`sound-claim.ts`).
   `CallStage.svelte` puts `TvPanel.svelte` beside the chat on the call room's page, or one row while hidden. All of it is in the
-  lazy call chunk. The desktop app does not ask for the feature yet, so its people do not count for votes.
+  lazy call chunk.
+- The desktop app has a line above the call tray (`desktop/src/tv.rs`, `ui/tv.rs`): what is on, the clock, votes, and for a holder play,
+  pause, close and turn off. It cannot suggest, skip or pass the remote, and it has no YouTube player: "Open in browser" opens the call's room, to join from
+  there. A website or video file on the TV is an ordinary shared screen in it.
 
 Tests: `tv.rs` (the rules and the clock), `tests/signaling.rs` (`the_tvs_machine_shows_what_won_and_obeys_only_the_holder`,
 `the_tvs_token_opens_only_its_own_socket`, `a_tv_whose_machine_goes_away_shows_nothing`, `a_call_votes_and_only_the_holder_controls`,

@@ -29,9 +29,10 @@ Decision:
   refuses YouTube links and the page says so (decided 2026-12-27).
 - **A countdown card for everything else.** It is the same clock with a count in of 3 s, each time it starts or goes on.
 - **Behind the feature `tv`** ([0017](0017-protocol-contract.md)). Apps without it get none of it. `PROTOCOL` stays 3.
-- **The desktop app** has no web view, so it cannot show the player. It will say what is on and open Vesper in the browser. Until
-  then it does not ask for the feature. Only people whose app has the TV count for votes, so nobody can block one by not
-  seeing it.
+- **The desktop app** has no web view, so it cannot show the player. It says what is on, takes votes, and opens Vesper in
+  the browser for the rest. Someone who gets the remote there can start, pause, close and turn off. This is new after v3.2.0, whose app
+  did not ask for the feature, so its people did not count for votes. Now they do. Only people whose app has the TV count
+  for votes, so nobody on an older app can block one by not seeing it.
 
 What is loosened, and why:
 
