@@ -24,6 +24,11 @@ try {
   await a.getByRole('button', { name: 'Turn on the TV' }).click();
   await tv(a).getByText('You have the remote').waitFor();
   await tv(b).getByText('alice has the remote').waitFor();
+  // Nothing sticks out of the pane, and it cannot be scrolled sideways (a focus or a click would do it).
+  for (const p of [a, b]) {
+    const pane = await p.locator('main').evaluate((m) => ({ over: m.scrollWidth - m.clientWidth, left: ((m.scrollLeft = 50), m.scrollLeft) }));
+    assert.deepEqual(pane, { over: 0, left: 0 }, 'the pane scrolls sideways');
+  }
   await shot(a, '01-tv-on');
   console.log('the TV comes on for both: ok');
 

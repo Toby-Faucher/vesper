@@ -232,7 +232,7 @@
       <a class="details call-details flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-fg-2" href={href({ name: 'settings', section: 'diagnostics' })}>Call details</a>
       <a class="details call-details-icon hidden size-8 shrink-0 items-center justify-center rounded-md text-fg-2" href={href({ name: 'settings', section: 'diagnostics' })} aria-label="Call details" data-tip="Call details" data-tip-up><Icon d={I.signal} /></a>
       <Button variant="danger-ghost" onclick={leave}><Icon d={I.phoneOff} />Leave</Button>
-      <IconButton icon={small ? I.chevronUp : I.chevronDown} label={small ? 'Keep the call bar open' : 'Make the call bar small'} tip="up" onclick={() => setSmall(!small)} />
+      <IconButton icon={small ? I.chevronUp : I.chevronDown} label={small ? 'Keep the call bar open' : 'Make the call bar small'} tip="up" data-tip-end onclick={() => setSmall(!small)} />
     </div>
 
     <!-- One status line, always the same height, so the bar does not jump when a notice comes and goes. The noise
