@@ -40,8 +40,9 @@ impl Above {
         })
     }
 
-    /// Asks Chromium to close each of them, as a click on its own button would.
-    pub fn close(&self) -> Result<(), Error> {
+    /// Asks Chromium to close each of them, as a click on its own button would. Whether there was one.
+    pub fn close(&self) -> Result<bool, Error> {
+        let mut any = false;
         for w in self.x.query_tree(self.root)?.reply()?.children {
             // One that is gone already has no state.
             let state = self
@@ -53,12 +54,13 @@ impl Above {
                     .is_some_and(|mut atoms| atoms.any(|a| a == self.above))
             });
             if stays {
+                any = true;
                 let data = [self.delete, x11rb::CURRENT_TIME, 0, 0, 0];
                 let bye = ClientMessageEvent::new(32, w, self.protocols, data);
                 self.x.send_event(false, w, EventMask::NO_EVENT, bye)?;
             }
         }
         self.x.flush()?;
-        Ok(())
+        Ok(any)
     }
 }

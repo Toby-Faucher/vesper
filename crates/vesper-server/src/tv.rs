@@ -672,11 +672,22 @@ fn is_private(text: &str) -> bool {
         !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
     };
     let after = low.split_once(':').map(|(_, rest)| rest);
+    // "16:9", "10:30".
+    let short = |s: &str| matches!(s.len(), 1 | 2) && s.bytes().all(|b| b.is_ascii_digit());
+    let ratio = low
+        .split_once(':')
+        .is_some_and(|(a, b)| short(a) && short(b));
+    // "nas/?token=abc"
+    let asks = low.split_once('/').is_some_and(|(_, rest)| {
+        rest.split_once('?')
+            .is_some_and(|(_, query)| query.contains('='))
+    });
     local
         || low.starts_with('[')
         || low.starts_with("http:")
         || low.starts_with("https:")
-        || after.is_some_and(|rest| rest.contains('@') || port(rest))
+        || asks
+        || after.is_some_and(|rest| rest.contains('@') || port(rest) && !ratio)
 }
 
 /// `text` with percent codes for what an address cannot hold, or, unless it is an `address`, for all but letters and digits.
@@ -870,7 +881,7 @@ mod tests {
         ] {
             assert_eq!(meant(words), web(&format!("{SEARCH}{q}")), "{words}");
         }
-        for word in ["localhosting", "AC/DC", "note:this", "c:"] {
+        for word in ["localhosting", "AC/DC", "note:this", "c:", "16:9", "10:30"] {
             assert!(meant(word).1.starts_with(SEARCH), "{word}");
         }
         // Someone's own: never a search.
@@ -885,6 +896,8 @@ mod tests {
             "https:/example.com/secret",
             "HTTP:example.com",
             "[::1]/x",
+            "nas/?token=abc",
+            "my_nas.local/x?token=abc",
             "[fd00::1]:8080",
         ] {
             assert_eq!(tv.meant(private), Err(NOT_A_SITE), "{private}");

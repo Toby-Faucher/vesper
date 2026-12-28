@@ -12,13 +12,13 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process_group};
-use vesper_protocol::{ToTv, TvKind};
+use vesper_protocol::{ToTv, TvKind, TvTab};
 
 use crate::above::Above;
 use crate::tabs::Tabs;
@@ -26,6 +26,9 @@ use crate::{DISPLAY, HEIGHT, WIDTH, shared_dir, videos_dir};
 
 /// A browser that ends sooner than this after its start is not started again at once.
 const CRASH: Duration = Duration::from_secs(5);
+
+/// One that lasted this long did not end because of its first page.
+const STEADY: Duration = Duration::from_secs(60);
 
 /// A program in a process group of its own, which ends as a whole.
 struct Group(Child);
@@ -85,6 +88,10 @@ struct Page {
     _own: Option<Group>,
     /// The last address it was sent to.
     url: String,
+    /// Where the tab on the screen is, as it last said.
+    shown: Arc<Mutex<String>>,
+    /// It took the place of one that ended.
+    again: bool,
     started: Instant,
     ended: Arc<AtomicBool>,
 }
@@ -130,7 +137,9 @@ impl Page {
                     line,
                     lines: Some(lines),
                     _own: own,
+                    shown: Arc::new(Mutex::new(url.clone())),
                     url,
+                    again: false,
                     started: Instant::now(),
                     ended: Arc::default(),
                 });
@@ -148,8 +157,12 @@ impl Page {
             return Ok(());
         };
         let (mut agent, ended) = (agent.try_clone()?, self.ended.clone());
+        let shown = self.shown.clone();
         std::thread::spawn(move || {
             while let Some(line) = line(&mut lines) {
+                if let Some(url) = front(&line, &videos_dir()) {
+                    *shown.lock().unwrap_or_else(PoisonError::into_inner) = url;
+                }
                 if agent.write_all(&line).is_err() {
                     break;
                 }
@@ -163,13 +176,35 @@ impl Page {
         self.ended.load(Ordering::Acquire)
     }
 
+    /// The same again after it ended, at the page that was on the screen. One that soon ends again may do so because of that page: then
+    /// at the address that someone chose.
+    fn reopen(self) -> std::io::Result<Page> {
+        let shown = self
+            .shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let url = self.url.clone();
+        let at = if self.again && self.started.elapsed() < STEADY {
+            url.clone()
+        } else {
+            shown
+        };
+        drop(self);
+        let mut p = Page::open(at)?;
+        p.url = url;
+        p.again = true;
+        Ok(p)
+    }
+
     /// Passes on what the holder wants of its tabs.
     fn tell(&mut self, m: &ToTv) -> std::io::Result<()> {
         if let ToTv::Go { kind, target, .. } = m {
             let Some(url) = address(*kind, target, &videos_dir()) else {
                 return Ok(());
             };
-            self.url = url;
+            self.url.clone_from(&url);
+            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = url;
         }
         // One that just ended is started again, at the new address.
         let _ = writeln!(&self.line, "{}", serde_json::to_string(m)?);
@@ -259,8 +294,12 @@ pub fn page() -> Result<(), String> {
     while !chromium.ended() {
         if Instant::now() >= ask_at {
             // Without a screen there is no browser either.
-            above.close().map_err(|e| e.to_string())?;
-            tabs.tick();
+            let small = above.close().map_err(|e| e.to_string())?;
+            tabs.tick(small);
+            if tabs.lost() {
+                eprintln!("vesper-tv: Chromium mutes no tab any more: it is started again");
+                break;
+            }
             ask_at = Instant::now() + TICK;
         }
         for m in tabs.out.drain(..) {
@@ -296,6 +335,13 @@ pub fn page() -> Result<(), String> {
     drop(chromium);
     let _ = std::fs::remove_dir_all(&profile);
     Ok(())
+}
+
+/// The address of the tab on the screen in a line about the tabs. None: it has none that can be told.
+fn front(line: &[u8], videos: &Path) -> Option<String> {
+    let tabs: Vec<TvTab> = serde_json::from_slice(line).ok()?;
+    let t = tabs.into_iter().find(|t| t.active)?;
+    address(TvKind::Web, &t.url, videos).or_else(|| address(TvKind::File, &t.url, videos))
 }
 
 /// The address of what to show. A file is a plain name in the videos folder, never a path.
@@ -490,18 +536,18 @@ fn serve(agent: UnixStream) -> std::io::Result<()> {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
-        // The last page was closed, or Chromium crashed: the same page again.
+        // The last page was closed, or Chromium crashed, or it was ended to be started again.
         if let Some(p) = &mut page
             && p.ended()
         {
             if p.started.elapsed() < CRASH {
                 std::thread::sleep(CRASH);
             }
-            let url = p.url.clone();
-            drop(page.take());
-            let mut p = Page::open(url)?;
-            p.pass_on(&answer)?;
-            page = Some(p);
+            if let Some(p) = page.take() {
+                let mut p = p.reopen()?;
+                p.pass_on(&answer)?;
+                page = Some(p);
+            }
         }
     }
     Ok(())
@@ -540,6 +586,24 @@ mod tests {
         );
         for bad in ["", "..", "../etc/passwd", "/etc/passwd", ".profile"] {
             assert_eq!(at(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_new_browser_starts_where_the_screen_was() {
+        let at = |url: &str| {
+            let line = format!(
+                r#"[{{"id":1,"title":"","url":"https://other.example/","active":false}},{{"id":2,"title":"","url":"{url}","active":true}}]"#
+            );
+            front(line.as_bytes(), Path::new("/videos"))
+        };
+        assert_eq!(at("https://a.example/").unwrap(), "https://a.example/");
+        assert_eq!(
+            at("big buck.webm").unwrap(),
+            "file:///videos/big%20buck.webm"
+        );
+        for none in ["", "file:///etc/passwd", "../x"] {
+            assert_eq!(at(none), None, "{none}");
         }
     }
 

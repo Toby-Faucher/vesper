@@ -8,6 +8,7 @@
 // TV_OLD=1: the machine's program is one from before tabs (3.3.0).
 // Needs dist/ and a server like the other tests. TV_SHOTS=<dir> saves pictures and the frames of a recording. Run: node e2e/tv-browser.mjs
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -53,6 +54,7 @@ const stop = await startServer(TV_MACHINE ? { udpIp: process.env.TV_SERVER_IP } 
 // Another machine reaches the server here, which itself listens on 127.0.0.1.
 const door = createTcp((c) => { const to = connect(new URL(ORIGIN).port, '127.0.0.1'); c.pipe(to).pipe(c); c.on('error', () => to.destroy()); to.on('error', () => c.destroy()); });
 if (TV_MACHINE) await new Promise((r) => door.listen(443, process.env.TV_DOOR_IP, r));
+let stage;
 if (!TV_MACHINE) {
   await writeFile(join(dir, 'token'), token, { mode: 0o600 });
   await mkdir(join(dir, 'run'));
@@ -60,7 +62,7 @@ if (!TV_MACHINE) {
   const env = {
     ...process.env, VESPER_TV_DIR: join(dir, 'run'), VESPER_TV_SERVER: ORIGIN.replace('http', 'ws') + '/ws/tv', VESPER_TV_TOKEN_FILE: join(dir, 'token'), VESPER_TV_STATS: '1',
   };
-  track(TV_BIN, ['stage'], { env, stdio: ['ignore', 'inherit', process.env.TV_LOUD ? 'inherit' : 'ignore'] });
+  stage = track(TV_BIN, ['stage'], { env, stdio: ['ignore', 'inherit', process.env.TV_LOUD ? 'inherit' : 'ignore'] });
   await sleep(300);
   track(TV_BIN, ['agent'], { env, stdio: ['ignore', 'inherit', 'inherit'] });
 }
@@ -296,7 +298,8 @@ try {
 
   // Tabs, and the one field (ADR 0024). Bob has the remote.
   const tabs = tv(b).getByRole('list', { name: 'Tabs' });
-  const front = (name) => tabs.locator('[aria-current]', { hasText: name }).waitFor({ timeout: 8000 });
+  // As a pattern, which tells 'Links' from the address /links that a tab is named by until it has a title.
+  const front = (name, timeout = 8000) => tabs.locator('[aria-current]', { hasText: new RegExp(name.replaceAll('?', '\\?')) }).waitFor({ timeout });
   const names = () => tabs.getByRole('button', { name: /^(?!Close )/ }).allTextContents();
   const add = async (text) => {
     await tv(b).getByRole('button', { name: 'New tab' }).click();
@@ -386,6 +389,14 @@ try {
     assert.ok((await watch(b, 3)).tones.length >= 2, 'it is heard again');
     console.log('back on the first tab, it goes on: ok');
   };
+  // Ends the processes of extensions below `pid`, and says how many.
+  const endWorker = (pid) => {
+    const all = execFileSync('ps', ['-eo', 'pid=,ppid=,args='], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n').map((l) => l.trim().split(/\s+/));
+    const below = (p) => all.filter((l) => l[1] === String(p)).flatMap((l) => [l, ...below(l[0])]);
+    const ours = below(pid).filter((l) => l.includes('--extension-process'));
+    for (const [p] of ours) process.kill(Number(p), 'SIGKILL');
+    return ours.length;
+  };
   // Pages that try to be heard behind another tab, to be taken for another page, or to end the TV.
   const loud = (p) => p.evaluate(async () => {
     const out = window.__out.find((x) => x.ctx.state === 'running');
@@ -404,13 +415,13 @@ try {
   const only = async (name) => {
     await until('the others are closed', 15000, async () => {
       const all = await names();
-      const i = all.findIndex((n) => n !== name);
+      const other = all.find((n) => n !== name);
       // One that is closing already may go before the click.
-      if (i >= 0) await tabs.getByRole('button', { name: /^Close / }).nth(i).click({ timeout: 1000 }).catch(() => {});
+      if (other) await tabs.getByRole('button', { name: `Close ${other}`, exact: true }).first().click({ timeout: 1000 }).catch(() => {});
       await sleep(200);
       return all.length === 1;
     });
-    await front(name);
+    await front(name).catch(async (e) => { throw new Error(`the tabs are ${await names()}`, { cause: e }); });
   };
   const press1 = async (x = 300) => { await b.mouse.click(...(await spot(b, x, 300))); await sleep(1200); };
   const attack = async () => {
@@ -419,12 +430,22 @@ try {
       await add(page + path);
       await front(title);
       await until(`${path} is heard in front`, 5000, () => loud(b));
-      if (/pip/.test(path)) await press1();
-      const now = (await names()).at(-1);
+      if (path === 'doc-pip') await press1();
+      // So soon that the small window is still open when the tab goes behind another: it takes no freeze then.
+      else if (path.startsWith('pip')) await b.mouse.click(...(await spot(b, 300, 300))).then(() => sleep(100));
       await show('Links');
       await sleep(1500);
       assert.equal(await loud(b), false, `${path} is heard behind another tab`);
-      await tabs.getByRole('button', { name: `Close ${now}`, exact: true }).click();
+      if (path.startsWith('pip')) {
+        const beats = () => reached.filter((r) => r.endsWith('/beat')).length;
+        assert.ok(beats() > 4, 'its scripts never ran: this proves nothing');
+        await sleep(1500);
+        const n = beats();
+        await sleep(1500);
+        assert.equal(beats(), n, `${path} goes on behind another tab`);
+        reached.length = 0;
+      }
+      await tabs.getByRole('button', { name: `Close ${(await names()).at(-1)}`, exact: true }).click();
     }
     console.log('small windows and busy pages are silent behind another tab: ok');
     await only('Links');
@@ -444,6 +465,49 @@ try {
     await sleep(1500);
     assert.equal(await loud(b), false, 'a named window that came back is heard behind another tab');
     console.log('a named window comes to the front and the field says so, and is silent behind: ok');
+    await only('Links');
+    await add(`${page}trust`);
+    await front('Trust');
+    await sleep(500);
+    await press1();
+    await front('Stuck');
+    await show('Trust');
+    await press1();
+    await until('the page goes where it is trusted', 5000, () => reached.some((r) => r.endsWith('/bank')));
+    await sleep(2000);
+    for (let i = 0; i < 5; i++, await sleep(500)) assert.equal(await address(b).inputValue(), '', 'the field names a page that is not on the screen');
+    await front('Stuck', 20000).catch(async (e) => { throw new Error(`the tabs are ${await names()}`, { cause: e }); });
+    assert.match(await address(b).inputValue(), /\/stuck\?1$/);
+    console.log('the field does not name a page behind a busy one: ok');
+    await only('Links');
+    await add(`${page}to?${encodeURIComponent(page.replace('//', '//bank.test:x@') + 'who')}`);
+    await front('To');
+    await sleep(500);
+    await press1();
+    await front('Page /who');
+    assert.equal(await address(b).inputValue(), `${page}who`, 'a name before the site is told');
+    console.log('a name before the site is left out: ok');
+    if (!TV_MACHINE) {
+      // The kernel may end what mutes the tabs when the memory runs out.
+      await only('Links');
+      await add(`${page}busy`);
+      await front('Busy');
+      await add(`${page}noise`);
+      await front('Noise');
+      await until('it is heard', 4000, () => loud(b));
+      await show('Links');
+      await show('Noise');
+      assert.ok(endWorker(stage.pid) > 0, 'there is no such process: this proves nothing');
+      await until('one tab is left, of a new browser', 20000, async () => (await names()).length === 1);
+      await front('Noise');
+      await until('it is heard again', 10000, () => loud(b));
+      await until('a second tab can be opened', 10000, () => tv(b).getByRole('button', { name: 'New tab' }).isEnabled());
+      await add(`${page}links`);
+      await front('Links');
+      await sleep(1500);
+      assert.equal(await loud(b), false, 'the new browser does not mute');
+      console.log('a browser that cannot mute any more is started again at the same page: ok');
+    }
     await only('Links');
     await add(`${page}long`);
     await front('Long');

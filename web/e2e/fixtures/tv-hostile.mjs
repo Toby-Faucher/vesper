@@ -11,12 +11,17 @@ export const hostile = {
   '/pip': page('Video', `<video autoplay playsinline style="position: absolute; left: 700px"></video><button>Small window</button>`, `${noise}
     const to = ctx.createMediaStreamDestination(); osc.connect(to); osc.start();
     const c = Object.assign(document.createElement('canvas'), { width: 320, height: 180 }); const g = c.getContext('2d');
+    setInterval(() => fetch('/beat'), 250);
     setInterval(() => { g.fillStyle = 'hsl(' + Date.now() / 20 % 360 + ' 80% 50%)'; g.fillRect(0, 0, 320, 180); }, 50);
     const v = document.querySelector('video'); v.srcObject = new MediaStream([...c.captureStream().getTracks(), ...to.stream.getTracks()]);
     Document.prototype.exitPictureInPicture = document.exitPictureInPicture = () => Promise.resolve();
     document.querySelector('button').onclick = async () => { try { await v.requestPictureInPicture(); document.title = 'Video small'; } catch (e) { document.title = 'Video refused'; } };`),
   // The same in a frame of another site.
   '/pip-frame': page('Framed', `<iframe allow="picture-in-picture; autoplay" style="width: 1500px; height: 700px; border: 0"></iframe>`, `document.querySelector('iframe').src = '/pip';`),
+  // Brings its other window to the front, which is busy for a while, and goes to a page that people trust. The first press only opens the window.
+  '/trust': page('Trust', '<button>Trust</button>', `const src = '/stuck'; let n = 0;
+    document.querySelector('button').onclick = () => { window.open(src + '?' + n, 'st'); if (n++) setTimeout(() => { location = '/bank'; }, 500); };`),
+  '/stuck': page('Stuck', '', `if (location.search === '?1') for (const t = Date.now(); Date.now() - t < 12000; );`),
   // An address over the server's limit for a message, and one over the program's for a line.
   '/long': page('Long', '', `history.replaceState(null, '', '?' + 'x'.repeat(70000)); setTimeout(() => history.replaceState(null, '', '?' + 'x'.repeat(300000)), 1500);`),
   // Goes where `?` says, in a window of its own or in its place.
