@@ -1,0 +1,75 @@
+# The wall outside the TV's machine (docs/tv.md): on its host, on the machine's own port of the bridge, so it holds against
+# root inside. Its tables are its own and name one interface; no other machine's traffic matches. tv/nix/test.nix runs
+# these same rules. Fill in the five values. Load: nft -f host-wall.nft. Undo: nft delete table bridge vesper_tv, and the
+# same for inet and arp.
+define TV_PORT = "tap120i0"
+define TV_MAC = bc:24:11:00:00:78
+define TV_IP = 10.77.0.120
+define GATEWAY = 10.77.0.1
+define SERVER = 10.77.0.110
+
+# Loaded again, it takes the place of the old one in one step.
+table bridge vesper_tv
+delete table bridge vesper_tv
+table inet vesper_tv
+delete table inet vesper_tv
+table arp vesper_tv
+delete table arp vesper_tv
+
+# The bridge gives frames to some addresses reserved for its own talk (01:80:c2:00:00:02, :03 and :0e) straight to the host, past the
+# rules below. They arrive on the machine's port itself. All else that the machine sends arrives on the bridge, so nothing it
+# may do comes by here.
+table inet vesper_tv {
+  chain past_the_bridge {
+    type filter hook input priority -300; policy accept;
+    iifname $TV_PORT counter drop
+  }
+}
+table arp vesper_tv {
+  chain past_the_bridge {
+    type filter hook input priority 0; policy accept;
+    iifname $TV_PORT counter drop
+  }
+}
+
+table bridge vesper_tv {
+  # What may come back. The home's own public address is the router itself, with its login page, and it answers from inside too.
+  # It can change, so it is known by its distance: each router on the way takes 1 off a packet's TTL, which starts at 64, 128 or 255. The
+  # router's own answers come with nothing off, and those of a service it forwards to with 1 or 2 off. The internet's have more off
+  # (5 at the least of 97 sites, measured 2026-12-28). So an answer from less than 4 routers away is dropped, and no TCP
+  # connection to the home comes about.
+  chain to_tv {
+    type filter hook postrouting priority 0; policy accept;
+    oifname $TV_PORT jump back
+  }
+  chain back {
+    ether type arp accept
+    ether type != ip counter drop
+    ip saddr $SERVER udp sport 40000 accept
+    # "This packet is too large for the way ahead", from any router, the home's own too: without it large uploads hang.
+    icmp type destination-unreachable icmp code frag-needed limit rate 10/second burst 20 packets accept
+    ip saddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter drop
+    ip ttl { 61-64, 125-128, 252-255 } counter drop
+  }
+  chain from_tv {
+    type filter hook prerouting priority -300; policy accept;
+    iifname $TV_PORT jump tv
+  }
+  chain tv {
+    # Only as itself.
+    ether saddr != $TV_MAC counter drop
+    ether type arp arp operation request arp saddr ip $TV_IP arp daddr ip { $GATEWAY, $SERVER } accept
+    ether type arp arp operation reply arp saddr ip $TV_IP accept
+    ether type != ip counter drop
+    ip saddr != $TV_IP counter drop
+    # The Vesper server: its media port only. Its web port is often a proxy with other sites behind it, so the machine goes to
+    # Vesper's public address for that, as everyone does.
+    ip daddr $SERVER udp dport 40000 accept
+    # Everything that is not the public internet.
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter drop
+    ip daddr { 9.9.9.9, 1.1.1.1 } meta l4proto { tcp, udp } th dport 53 accept
+    tcp dport { 80, 443 } accept
+    udp dport 443 accept
+    counter drop
+  }
+}

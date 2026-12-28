@@ -76,6 +76,8 @@ pub struct Tv {
     pub browser: bool,
     /// The video files the TV's browser can open.
     pub files: Vec<String>,
+    /// While the TV's browser is in this call: its `user_id`, whose screen share is its picture and sound.
+    pub screen: Option<String>,
 }
 
 /// The YouTube video id in `s`: the id itself, or a link to a video on youtube.com, youtu.be or youtube-nocookie.com.

@@ -60,6 +60,7 @@ async fn start_at(web_dir: std::path::PathBuf, origin: &str) -> SocketAddr {
         metrics_bind: None,
         sounds_add: vesper_protocol::Role::Member,
         dev_autologin: None,
+        tv_token_sha256: None,
     })
     .await
     .unwrap();

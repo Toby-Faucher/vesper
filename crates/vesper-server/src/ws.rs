@@ -31,6 +31,10 @@ const CLOSE_INTERNAL: u16 = 1011;
 /// Close code for a socket that keeps sending past its rate limit (1008, "policy violation").
 pub const CLOSE_RATE_LIMITED: u16 = 1008;
 
+/// Budget of one socket for `tv_input`: 90 a second. The web app sends at most 60 moves a second, and keys and clicks.
+const INPUT_BURST: f64 = 90.0;
+const INPUT_REFILL: Duration = Duration::from_nanos(1_000_000_000 / 90);
+
 /// Inbound budget of one socket: a burst of 20 messages, then 5 a second. `answer` is exempt,
 /// since the server asks for it.
 const MSG_BURST: f64 = 20.0;
@@ -446,6 +450,7 @@ async fn handle(
         return;
     }
     let mut budget = Budget::new(std::time::Instant::now());
+    let mut inputs = Bucket::full(INPUT_BURST, std::time::Instant::now());
     let mut ping = tokio::time::interval(st.ping_interval);
     let mut last_seen = Instant::now();
     // How long the client may stay silent: shorter once it showed it sends `ping`.
@@ -488,6 +493,18 @@ async fn handle(
                 });
                 if matches!(parsed, Ok(ClientMsg::Ping)) {
                     idle = idle.min(APP_IDLE);
+                }
+                // The TV's mouse and keyboard come faster than anything else, so they have a budget of their own. Past it they are
+                // dropped without a word: the next move says where the pointer is.
+                if matches!(parsed, Ok(ClientMsg::TvInput { .. })) {
+                    let now = std::time::Instant::now();
+                    if inputs.take(INPUT_BURST, INPUT_REFILL, now).is_ok()
+                        && let Some((code, message)) =
+                            calls.dispatch(&st, &user_id, session_id, &tx, parsed).await
+                    {
+                        tx.send(ServerMsg::Error { code, message });
+                    }
+                    continue;
                 }
                 match admit_msg(&mut budget, &parsed, std::time::Instant::now()) {
                     Admit::Yes => {}
@@ -719,6 +736,10 @@ impl Calls {
                 ),
                 Some(j),
             ) => tv(st, j, m).await.err(),
+            (Ok(ClientMsg::TvInput { input }), Some(j)) => {
+                st.app.voice.tv_input(&j.user_id, j.session, input);
+                None
+            }
             // Ends the call and the connection check, whichever runs.
             (Ok(ClientMsg::Leave), j) if j.is_some() || self.check.is_some() => {
                 self.end(st, tx);

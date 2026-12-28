@@ -22,6 +22,7 @@ pub mod public_addr;
 pub mod push;
 pub mod speedtest;
 pub mod tv;
+pub mod tvbox;
 pub mod uploads;
 pub mod voice;
 pub mod ws;
@@ -314,6 +315,7 @@ pub async fn serve(
     let app = Router::new()
         .route("/health", get(health))
         .route("/ws", get(ws::upgrade))
+        .route("/ws/tv", get(tvbox::upgrade))
         // ServeDir refuses `..` and never lists directories; SPA fallback is done in `guard`. It sends
         // the `.br` or `.gz` beside a file (web/scripts/precompress.mjs; build-dsp.sh's wasm `.gz`) when
         // Accept-Encoding allows, with the original's Content-Type and `Vary: accept-encoding`.

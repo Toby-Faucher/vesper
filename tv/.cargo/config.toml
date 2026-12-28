@@ -1,0 +1,8 @@
+# As desktop/.cargo/config.toml: libvpx comes from desktop/.libvpx (scripts/build-libvpx.sh) unless the environment names
+# another, as the machine's Nix build does.
+[env]
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+VPX_LIB_DIR = { value = "../desktop/.libvpx/lib", relative = true }
+VPX_INCLUDE_DIR = { value = "../desktop/.libvpx/include", relative = true }
+VPX_VERSION = "1.17.0"
+VPX_STATIC = "1"

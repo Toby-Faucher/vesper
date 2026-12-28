@@ -1,6 +1,7 @@
 import type { ClientMsg } from '../gen/ClientMsg';
 import type { ServerMsg } from '../gen/ServerMsg';
 import type { Tv } from '../gen/Tv';
+import type { TvInput } from '../gen/TvInput';
 import { href } from '../route';
 import { navigate, session } from '../session.svelte';
 import { asked } from '../sound-claim';
@@ -47,6 +48,9 @@ export function sendTv(m: Extract<ClientMsg, { type: `tv_${string}` }>): void {
   });
   session.sig?.send(m);
 }
+
+/** The mouse and keyboard, for the TV's browser. No answer comes: the server drops what it does not take. */
+export const sendInput = (input: TvInput): void => session.sig?.send({ type: 'tv_input', input });
 
 /** The call bar's TV button: turns the TV on, or brings the one that is on into view. */
 export function showTv(): void {

@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TV test page</title>
+<!-- What the TV's browser opens in tv-browser.mjs. It tells its server each click and key it gets, so the test knows what
+arrived. The top row of blocks is the time (the test's clock in ms, 42 bits), so a viewer can tell how old the picture is; the big block
+turns white on a mouse press; and on every full second a tone sounds and the flash block lights up. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #123; color: #9ab; font: 28px sans-serif; }
+  canvas { display: block; }
+  input { position: absolute; left: 60px; top: 760px; width: 800px; font: inherit; }
+</style>
+<canvas width="1920" height="740"></canvas>
+<input aria-label="Type here">
+<script>
+  // The test's clock: the TV's machine may have another. The quickest answer of ten says how far off it is.
+  let off = 0;
+  const clock = () => Date.now() + off;
+  (async () => {
+    let best = Infinity;
+    for (let i = 0; i < 10; i++) {
+      const t0 = performance.now();
+      const there = Number(await (await fetch('/time')).text());
+      const trip = performance.now() - t0;
+      if (trip < best) [best, off] = [trip, Math.round(there + trip / 2 - Date.now())];
+    }
+  })();
+  const tell = (what) => fetch('/said', { method: 'POST', body: JSON.stringify(what) });
+  const g = document.querySelector('canvas').getContext('2d', { alpha: false });
+  const box = document.querySelector('input');
+  let pressed = false;
+  addEventListener('pointerdown', (e) => { pressed = true; tell({ down: e.button, x: e.clientX, y: e.clientY }); });
+  addEventListener('pointerup', (e) => { pressed = false; tell({ up: e.button }); });
+  addEventListener('wheel', (e) => tell({ wheel: Math.sign(e.deltaY) }));
+  box.addEventListener('input', () => tell({ typed: box.value }));
+  const block = (x, y, w, h, on) => { g.fillStyle = on ? '#fff' : '#000'; g.fillRect(x, y, w, h); };
+  const beep = 100;
+  const draw = () => {
+    const now = clock();
+    for (let i = 0; i < 42; i++) block(i * 45, 0, 45, 60, Math.floor(now / 2 ** i) % 2);
+    block(60, 120, 500, 500, pressed);
+    block(700, 120, 500, 500, now % 1000 < beep);
+    // Something that moves, so the picture is not still.
+    g.fillStyle = '#345'; g.fillRect(1300, 120, 560, 500);
+    g.fillStyle = '#fa4'; g.fillRect(1300 + (now / 4) % 500, 300, 60, 60);
+    requestAnimationFrame(draw);
+  };
+  draw();
+  // Tones on the full seconds of the same clock, 440 Hz left and 880 Hz right, for a tenth of a second.
+  const ctx = new AudioContext({ latencyHint: 'interactive' });
+  const merge = new ChannelMergerNode(ctx, { numberOfInputs: 2 });
+  const gate = new GainNode(ctx, { gain: 0 });
+  merge.connect(gate).connect(ctx.destination);
+  [440, 880].forEach((frequency, side) => {
+    const osc = new OscillatorNode(ctx, { frequency });
+    osc.connect(new GainNode(ctx, { gain: 0.5 })).connect(merge, 0, side);
+    osc.start();
+  });
+  let planned = 0;
+  setInterval(() => {
+    const next = Math.ceil(clock() / 1000 + 0.05) * 1000;
+    if (next === planned || ctx.state !== 'running') return;
+    planned = next;
+    const at = ctx.currentTime + (next - clock()) / 1000;
+    gate.gain.setValueAtTime(1, at);
+    gate.gain.setValueAtTime(0, at + beep / 1000);
+  }, 100);
+</script>

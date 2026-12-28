@@ -15,6 +15,7 @@
   import Status from '../lib/ui/c/Status.svelte';
   import TextInput from '../lib/ui/c/TextInput.svelte';
   import TvCountdown from './TvCountdown.svelte';
+  import TvScreen from './TvScreen.svelte';
   // The call's TV (ADR 0022), beside the chat: what is on, the remote, and the list people vote on. The server decides
   // everything; a button hidden here is one it would refuse. Controls sit under the picture, never on it.
   let { tv }: { tv: Tv } = $props();
@@ -22,7 +23,7 @@
   const me = $derived(session.state.me?.user);
   const staff = $derived(me?.role === 'owner' || me?.role === 'moderator');
   const mine = $derived(tv.holder === me?.user_id);
-  const others = $derived(inRoom(session.state.voice, voice.joinedRoom ?? 0).filter((p) => p.user_id !== me?.user_id));
+  const others = $derived(inRoom(session.state.voice, voice.joinedRoom ?? 0).filter((p) => p.user_id !== me?.user_id && p.user_id !== tv.screen));
   const name = (id: string) => (id === me?.user_id ? 'you' : (session.state.users[id]?.display_name ?? 'someone who left'));
   const most = $derived(Math.max(0, ...tv.queue.map((i) => i.votes.length)));
   const ranked = $derived([...tv.queue].sort((a, b) => b.votes.length - a.votes.length || a.id - b.id));
@@ -33,8 +34,10 @@
   });
 
   const KINDS: Record<TvKind, string> = { youtube: 'YouTube', countdown: 'Countdown', web: 'Website', file: 'Video file' };
-  const kinds = $derived((['youtube', 'countdown'] as const).filter((k) => k !== 'youtube' || tv.youtube));
-  let kind = $state<TvKind>('countdown');
+  const can = $derived<Record<TvKind, boolean>>({ youtube: tv.youtube, web: tv.browser, file: tv.browser && tv.files.length > 0, countdown: true });
+  const kinds = $derived((['youtube', 'web', 'file', 'countdown'] as const).filter((k) => can[k]));
+  let picked = $state<TvKind>('countdown');
+  const kind = $derived(can[picked] ? picked : 'countdown'); // the TV's machine can go away
   let title = $state('');
   let target = $state('');
   function suggest(e: SubmitEvent) {
@@ -42,6 +45,7 @@
     sendTv({ type: 'tv_suggest', kind, target, title });
     title = target = '';
   }
+  const LINK: Partial<Record<TvKind, string>> = { countdown: 'https:// link (optional)', web: 'https:// address' };
 </script>
 
 {#snippet row(i: TvItem)}
@@ -83,6 +87,8 @@
 
   {#if tv.now?.kind === 'countdown'}
     <TvCountdown item={tv.now} clock={tv.clock} at={store.at} {mine} holder={tv.holder ? name(tv.holder) : ''} />
+  {:else if tv.now?.kind === 'web' || tv.now?.kind === 'file'}
+    <TvScreen userId={tv.screen} {mine} />
   {:else}
     <div class="screen flex shrink-0 flex-col items-center justify-center gap-1 rounded-md border border-subtle text-center">
       <p class="text-sm text-fg-2">Nothing is on.</p>
@@ -93,10 +99,16 @@
 
   <form class="flex shrink-0 flex-wrap items-center gap-2" aria-label="Suggest something" onsubmit={suggest}>
     {#if kinds.length > 1}
-      <Select aria-label="What it is" bind:value={kind}>{#each kinds as k (k)}<option value={k}>{KINDS[k]}</option>{/each}</Select>
+      <Select aria-label="What it is" bind:value={() => kind, (k) => { picked = k; target = ''; }}>{#each kinds as k (k)}<option value={k}>{KINDS[k]}</option>{/each}</Select>
     {/if}
     <div class="min-w-40 flex-1"><TextInput aria-label="What to watch" placeholder={kind === 'countdown' ? 'What to watch, for example a show and episode' : 'Name (optional)'} maxlength={120} required={kind === 'countdown'} bind:value={title} /></div>
-    <div class="min-w-40 flex-1"><TextInput aria-label="Link" placeholder={kind === 'countdown' ? 'https:// link (optional)' : 'Link'} maxlength={1000} required={kind !== 'countdown'} bind:value={target} /></div>
+    <div class="min-w-40 flex-1">
+      {#if kind === 'file'}
+        <Select aria-label="File" required bind:value={target}><option value="">Pick a video</option>{#each tv.files as f (f)}<option value={f}>{f}</option>{/each}</Select>
+      {:else}
+        <TextInput aria-label="Link" placeholder={LINK[kind] ?? 'Link'} maxlength={1000} required={kind !== 'countdown'} bind:value={target} />
+      {/if}
+    </div>
     <Button type="submit">Suggest</Button>
   </form>
   {#if !tv.youtube}<p class="shrink-0 text-xs text-fg-3">YouTube is switched off on this server.</p>{/if}
