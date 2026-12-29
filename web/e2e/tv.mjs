@@ -2,7 +2,7 @@
 // both sides, bob has no controls until the remote is passed, and the TV goes off when the call empties.
 // Needs ../target/release/vesper-server and dist/ (npm run build). TV_SHOTS=<dir> saves pictures. Run: node e2e/tv.mjs
 import assert from 'node:assert/strict';
-import { browser, cli, cspViolations, openRoom, signup, startServer } from './lib.mjs';
+import { browser, cli, cspViolations, openRoom, signup, sleep, startServer } from './lib.mjs';
 
 const shot = async (page, name) => process.env.TV_SHOTS && page.screenshot({ path: `${process.env.TV_SHOTS}/${name}.png` });
 const stop = await startServer();
@@ -21,6 +21,10 @@ try {
   }
 
   const tv = (p) => p.getByRole('region', { name: 'Vesper TV' });
+  const menu = async (p, item) => {
+    await tv(p).getByRole('button', { name: 'More for the TV' }).click();
+    await p.getByRole('menuitem', { name: item, exact: true }).click();
+  };
   await a.getByRole('button', { name: 'Turn on the TV' }).click();
   await tv(a).getByText('You have the remote').waitFor();
   await tv(b).getByText('alice has the remote').waitFor();
@@ -76,11 +80,31 @@ try {
   await shot(b, '05-remote-passed');
   console.log('the remote is passed: ok');
 
-  // Hidden, it is one row; the call bar brings it back.
-  await tv(a).getByRole('button', { name: 'Hide' }).click();
+  // Theater mode: the chat is tucked away, what arrives there is counted and stays unread, and the choice is kept.
+  const box = (p) => p.getByRole('textbox', { name: 'Message', exact: true });
+  const theater = tv(a).getByRole('button', { name: 'Theater mode' });
+  const news = tv(a).getByRole('button', { name: '1 new in chat' });
+  await theater.click();
+  await box(a).waitFor({ state: 'hidden' });
+  await box(b).fill('still there?');
+  await box(b).press('Enter');
+  await news.click();
+  await box(a).waitFor();
+  assert.equal(await theater.getAttribute('aria-pressed'), 'false');
+  // Seen now, so it is read: nothing is new when the chat is tucked away again.
+  await sleep(1000);
+  await theater.click();
+  await box(a).waitFor({ state: 'hidden' });
+  assert.equal(await news.count(), 0, 'a message that was seen is counted as new');
+  console.log('theater mode tucks the chat away and keeps what arrives unread: ok');
+
+  // Hidden, it is one row, and the chat is back; the call bar brings the TV back as it was.
+  await menu(a, 'Hide the TV');
+  await box(a).waitFor();
   await a.getByText('The TV is on: Big Buck Bunny').waitFor();
   await a.getByRole('button', { name: 'Show the TV' }).click();
   await tv(a).waitFor();
+  await box(a).waitFor({ state: 'hidden' });
 
   // Bob leaves with the remote: it is free. Alice leaves too: the TV is off when she is back.
   await b.getByRole('button', { name: 'Leave' }).click();
@@ -90,6 +114,15 @@ try {
   await a.getByRole('button', { name: 'Join voice' }).click();
   await a.getByRole('button', { name: 'Turn on the TV' }).waitFor();
   assert.equal(await tv(a).count(), 0, 'the TV is on in an emptied call');
+  // The next TV, also after a reload, is in theater mode still; Turn off is in the menu.
+  await a.reload();
+  await openRoom(a, 'general');
+  await a.getByRole('button', { name: 'Join voice' }).click();
+  await a.getByRole('button', { name: 'Turn on the TV' }).click();
+  assert.equal(await theater.getAttribute('aria-pressed'), 'true', 'theater mode is forgotten');
+  await menu(a, 'Turn off the TV');
+  await tv(a).waitFor({ state: 'detached' });
+  await box(a).waitFor();
   console.log('off when the call empties: ok');
 
   assert.deepEqual([...(await cspViolations(a)), ...(await cspViolations(b))], [], 'CSP violations');

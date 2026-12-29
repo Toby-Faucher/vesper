@@ -146,7 +146,8 @@ try {
   console.log('it starts only in sight: ok');
 
   // Off the page there is no player.
-  await tv(b).getByRole('button', { name: 'Turn off' }).click();
+  await tv(b).getByRole('button', { name: 'More for the TV' }).click();
+  await b.getByRole('menuitem', { name: 'Turn off the TV' }).click();
   await value(async () => !(await a.locator('iframe').count()) && !(await b.locator('iframe').count()), 5000);
   assert.deepEqual([...(await cspViolations(a)), ...(await cspViolations(b))], [], 'CSP violations');
   assert.deepEqual([...alice.errors, ...bob.errors], [], 'page errors');

@@ -259,10 +259,13 @@
     toBottom();
   }
 
-  // Mark read only what the reader can see: the newest page, scrolled to the bottom, in a visible tab.
+  // Mark read only what the reader can see: the newest page, scrolled to the bottom, in a visible tab, chat not tucked away.
+  $effect(() => {
+    if (!chat.tucked) untrack(maybeRead);
+  });
   function maybeRead() {
     const last = log?.messages.at(-1);
-    if (!last || log?.moreAfter || !stuck || document.visibilityState !== 'visible') return;
+    if (!last || log?.moreAfter || !stuck || chat.tucked || document.visibilityState !== 'visible') return;
     if ((session.state.unread[roomId]?.last_read_id ?? 0) >= last.id || (readSent[roomId] ?? 0) >= last.id) return;
     const room = roomId;
     readSent[room] = last.id;
