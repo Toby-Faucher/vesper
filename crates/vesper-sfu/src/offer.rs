@@ -190,6 +190,7 @@ mod tests {
         assert!(o.channel && o.video && o.sound == Some(Mid::from(mids(&sdp)[2])));
         assert!(!parse(&offer(&[A, V, A]), true).unwrap().channel);
         let app = &sdp[sdp.find("m=application").unwrap()..];
-        assert!(parse(&format!("{sdp}{app}"), true).is_err(), "two of them");
+        let two = parse(&format!("{sdp}{app}"), true).unwrap_err();
+        assert!(matches!(two, JoinError::BadOffer(_)), "{two:?}");
     }
 }

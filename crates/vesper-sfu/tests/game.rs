@@ -1,14 +1,12 @@
 //! Game night (ADR 0026), end to end: a game, people with pads and people without, over loopback UDP.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use vesper_sfu::testing::{FakeClient, MediaKind};
-use vesper_sfu::{JoinOk, MediaDrop, Sfu, SfuConfig, SfuEvent, SfuHandle};
+use vesper_sfu::testing::{FakeClient, MediaKind, next_step};
+use vesper_sfu::{JoinError, JoinOk, MediaDrop, Sfu, SfuConfig, SfuEvent, SfuHandle};
 
 const WAIT: Duration = Duration::from_secs(10);
-/// Long enough for a message that gets through to be there. Nothing waits for it but the checks that nothing came.
-const QUIET: Duration = Duration::from_millis(300);
 const GAME: &str = "g";
 const A: u16 = 0x1000;
 const GUIDE: u16 = 0x0400;
@@ -25,11 +23,26 @@ fn sfu(game: bool) -> SfuHandle {
 }
 
 async fn until(what: &str, mut ok: impl FnMut() -> bool) {
-    let end = Instant::now() + WAIT;
-    while !ok() {
-        assert!(Instant::now() < end, "timed out waiting for: {what}");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    let wait = async {
+        loop {
+            let mut next = std::pin::pin!(next_step());
+            next.as_mut().enable();
+            if ok() {
+                return;
+            }
+            next.await;
+        }
+    };
+    let late = |_| panic!("timed out waiting for: {what}");
+    tokio::time::timeout(WAIT, wait).await.unwrap_or_else(late);
+}
+
+/// Whatever `from` sent before this is through the relay: `to` hears two packets of its voice, the second of them sent
+/// 20 ms later on the same socket.
+async fn through(from: &FakeClient, to: &FakeClient) {
+    let heard = to.received().len();
+    from.send_audio(2);
+    until("the voice", || to.received().len() >= heard + 2).await;
 }
 
 /// Take the answer, and answer every later offer.
@@ -85,26 +98,32 @@ async fn the_pad_of_the_player_reaches_the_game_and_no_other() {
     let a = join(&h, "a", FakeClient::with_pad()).await;
     let b = join(&h, "b", FakeClient::with_pad()).await;
     until("both channels", || a.channel_open() && b.channel_open()).await;
-
-    // Nobody plays: nobody's pad gets through.
-    assert!(a.send_message(&pad(1, A)) && b.send_message(&pad(1, A)));
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(g.messages(), Vec::<Vec<u8>>::new());
-
-    h.set_player(GAME, Some("a"));
-    until("the game to start clean", || g.messages() == [GONE]).await;
-    assert!(b.send_message(&pad(2, A)));
-    assert!(a.send_message(&pad(2, A | GUIDE)));
-    until("a's press, without Guide", || {
-        g.messages() == [&GONE[..], &state(A)]
+    until("the voices", || {
+        a.remote_tracks() == 5 && b.remote_tracks() == 5
     })
     .await;
+
+    // Nobody plays: nobody's pad gets through. The game gets its messages in order, so one would be before the next.
+    assert!(a.send_message(&pad(1, A)) && b.send_message(&pad(1, A)));
+    through(&a, &b).await;
+    through(&b, &a).await;
+    h.set_player(GAME, Some("a"));
+    until("a message", || !g.messages().is_empty()).await;
+    assert_eq!(g.messages(), [GONE]);
+
+    assert!(b.send_message(&pad(2, A)));
+    through(&b, &a).await;
+    assert!(a.send_message(&pad(2, A | GUIDE)));
+    until("a's press", || g.messages().len() == 2).await;
+    assert_eq!(g.messages()[1], state(A), "without Guide");
     // What is not a pad stays here: a key press as Brisk's own page sends it, a pad with more on it, and nothing.
     for bad in [&[0x10, 0x5B, 1, 0][..], &[0; 17], &[]] {
         a.send_message(bad);
     }
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(g.messages().len(), 2);
+    through(&a, &b).await;
+    assert!(a.send_message(&pad(3, 0x2000)));
+    until("a's next press", || g.messages().len() > 2).await;
+    assert_eq!(g.messages()[2..], [state(0x2000)]);
 
     // Taken back in the middle of a press: the game lets go, and what a still sends is dropped.
     h.set_player(GAME, None);
@@ -112,16 +131,17 @@ async fn the_pad_of_the_player_reaches_the_game_and_no_other() {
         g.messages().last().unwrap() == &GONE
     })
     .await;
-    assert!(a.send_message(&pad(3, A)));
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(g.messages().len(), 3);
+    assert!(a.send_message(&pad(4, A)));
+    through(&a, &b).await;
 
     // Passed to b, from where b's numbers are.
     h.set_player(GAME, Some("b"));
-    until("the game to start clean", || g.messages().len() == 4).await;
-    assert!(a.send_message(&pad(4, A)) && b.send_message(&pad(3, 0x2000)));
-    until("b's press", || g.messages().last() == Some(&state(0x2000))).await;
-    assert_eq!(g.messages().len(), 5);
+    until("the game to start clean", || g.messages().len() > 4).await;
+    assert!(a.send_message(&pad(5, A)));
+    through(&a, &b).await;
+    assert!(b.send_message(&pad(3, 0x4000)));
+    until("b's press", || g.messages().last() == Some(&state(0x4000))).await;
+    assert_eq!(g.messages()[3..], [&GONE[..], &GONE, &state(0x4000)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -129,6 +149,7 @@ async fn a_player_who_goes_lets_go_and_does_not_come_back_as_the_player() {
     let h = sfu(true);
     let g = game(&h).await;
     let a = join(&h, "a", FakeClient::with_pad()).await;
+    let b = join(&h, "b", FakeClient::with_pad()).await;
     until("the channel", || a.channel_open()).await;
     h.set_player(GAME, Some("a"));
     assert!(a.send_message(&pad(1, A)));
@@ -142,16 +163,14 @@ async fn a_player_who_goes_lets_go_and_does_not_come_back_as_the_player() {
     let before = g.messages().len();
     let a = join(&h, "a", FakeClient::with_pad()).await;
     until("the channel", || a.channel_open()).await;
+    until("a's voice for b", || b.remote_tracks() == 5).await;
     assert!(a.send_message(&pad(9, A)));
-    tokio::time::sleep(QUIET).await;
-    assert_eq!(
-        g.messages().len(),
-        before,
-        "a new session is not the player"
-    );
+    through(&a, &b).await;
+    h.set_player(GAME, Some("a"));
+    until("the game to start clean", || g.messages().len() > before).await;
+    assert_eq!(g.messages()[before..], [GONE], "a new session is no player");
 
     // The channel alone can close too.
-    h.set_player(GAME, Some("a"));
     assert!(a.send_message(&pad(10, A)));
     until("a press", || g.messages().last() == Some(&state(A))).await;
     a.close_channel();
@@ -238,8 +257,10 @@ async fn off_there_is_no_h264_no_delay_and_no_channel() {
         let h = off.clone();
         async move { h.join("r".into(), "x".into(), c.offer().into()).await }
     };
-    assert!(bad(FakeClient::with_pad().unwrap()).await.is_err());
-    assert!(bad(FakeClient::game().unwrap()).await.is_err());
+    for c in [FakeClient::with_pad(), FakeClient::game()] {
+        let refused = bad(c.unwrap()).await;
+        assert!(matches!(refused, Err(JoinError::BadOffer(_))));
+    }
 
     // The offers the SFU makes: with it off, no word of a game.
     for (h, has) in [(off, false), (on, true)] {

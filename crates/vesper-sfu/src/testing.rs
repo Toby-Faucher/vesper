@@ -32,6 +32,16 @@ use str0m::rtp::dependency_descriptor::{
     SharedStructure, SharedStructureTemplate,
 };
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
+use tokio::sync::Notify;
+use tokio::sync::futures::Notified;
+
+/// Every [`FakeClient`]'s steps ([`next_step`]).
+static STEPS: Notify = Notify::const_new();
+
+/// The next time any [`FakeClient`] has handled what came to it: what a test waits for changes then.
+pub fn next_step() -> Notified<'static> {
+    STEPS.notified()
+}
 
 /// Opus at 48 kHz, 20 ms frames.
 const FRAME: Duration = Duration::from_millis(20);
@@ -612,6 +622,7 @@ fn drive(mut socket: UdpSocket, shared: Arc<Mutex<State>>, stop: Arc<AtomicBool>
             }
             s.poll(&socket)
         };
+        STEPS.notify_waiters();
         // Short cap so SDP changes made through the API take effect promptly.
         let link_next = shared
             .lock()

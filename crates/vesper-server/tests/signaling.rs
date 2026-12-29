@@ -4299,6 +4299,10 @@ impl GameMachine {
             client: FakeClient::game().unwrap(),
         };
         m.send(&FromGame::Ready).await;
+        // The server answers a ping once it has read what came before it.
+        m.ws.send(Message::Ping(Default::default())).await.unwrap();
+        let pong = async { while !matches!(m.ws.next().await, Some(Ok(Message::Pong(_)))) {} };
+        tokio::time::timeout(WAIT, pong).await.expect("a pong");
         m
     }
 
@@ -4409,13 +4413,7 @@ async fn game_call(server: &TestServer) -> (Conn, String, Conn, String, GameMach
     let (mut a, a_id) = with_pad(server, &mo, room).await;
     let (b, b_id) = with_pad(server, &bob, room).await;
     let mut m = GameMachine::connect(server).await;
-    // The server reads `ready` on another task than mo's request.
-    wait_until("the machine", || {
-        a.send(&ClientMsg::GameOn);
-        std::thread::sleep(Duration::from_millis(20));
-        a.types.lock().unwrap().iter().any(|t| t == "game_state")
-    })
-    .await;
+    a.send(&ClientMsg::GameOn);
     m.play(20_000).await;
     game_until(&mut a, "the picture", shown).await;
     (a, a_id, b, b_id, m)
@@ -4462,8 +4460,10 @@ async fn a_moderator_brings_a_game_in_and_one_person_plays() {
     game_until(&mut bob, "the pad is back", free_pad).await;
     came(2).await;
     assert!(press(&bob, 3, 1));
-    // The pad's way to the relay is not the socket's: give this one time to arrive before the pad is bob's again.
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The pad's way to the relay is not the socket's. When mo hears bob, whose second packet goes 20 ms later, it is there.
+    let from = bob.client.sent().len();
+    bob.client.send_audio(2);
+    wait_until("mo hears bob", || heard(&mo.client, &bob.client, from) == 2).await;
     // Bob gives it back himself.
     mo.send(&give(&bob_id));
     game_until(&mut bob, "the pad", played_by(&bob_id)).await;
