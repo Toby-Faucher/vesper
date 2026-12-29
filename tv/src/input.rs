@@ -27,6 +27,9 @@ const ALT: u32 = 0xffe9;
 const LETTERS: &str = "àáâãäåæçèéêëìíîïñòóôõöøùúûüýßœšž€£§°¿¡«»";
 /// How long the browser takes to hear of a new key. A press sooner than that is lost.
 const LEARN: Duration = Duration::from_millis(60);
+/// The most X takes to have one. It is the browser's user's, so what broke out of the browser can stop it, and the agent must not wait
+/// for that: it is what ends the browser.
+const TAKES: Duration = Duration::from_secs(3);
 /// Input that may wait. Someone who sends more than X takes loses what waits.
 const WAITING: usize = 256;
 
@@ -67,11 +70,17 @@ fn keysym(key: &str) -> Option<u32> {
 
 /// Whether `sym` may go down while Control is held: editing, copying inside the page, and moving by words. The rest are the
 /// browser's (a new window, print, save, the address of a page's source).
-fn with_control(sym: u32) -> bool {
-    matches!(
-        sym,
-        SHIFT | CONTROL | 0xff50..=0xff57 | 0xff08 | 0xffff | 0xff0d
-    ) || u8::try_from(sym).is_ok_and(|c| b"acvxyz".contains(&c.to_ascii_lowercase()))
+///
+/// With Shift too only selecting, redo and a paste without its look: Control, Shift and C is the browser's own tools.
+fn with_control(sym: u32, shift: bool) -> bool {
+    let letters: &[u8] = if shift { b"vz" } else { b"acvxyz" };
+    match sym {
+        SHIFT | CONTROL => true,
+        // Not page up and page down: they change the browser's tab.
+        0xff50..=0xff54 | 0xff57 => true,
+        0xff08 | 0xffff | 0xff0d => !shift,
+        _ => u8::try_from(sym).is_ok_and(|c| letters.contains(&c.to_ascii_lowercase())),
+    }
 }
 
 /// An X button for a DOM one.
@@ -102,21 +111,28 @@ struct Waiting {
     /// Counts the releases, so an input that was being made ready knows it is a former holder's.
     turn: u64,
     closed: bool,
+    /// X has one now, or is opened.
+    busy: bool,
 }
 
 impl Queue {
-    /// Opens X and starts the thread. It ends with [`Queue::close`], or by itself when X is gone.
-    pub fn start() -> Result<Arc<Queue>, Error> {
-        let mut hands = Hands::open()?;
+    /// Starts the thread, which opens X. It ends with [`Queue::close`], or by itself when X is gone.
+    pub fn start() -> Arc<Queue> {
+        Queue::with(Hands::open)
+    }
+
+    fn with<D: Device>(open: impl FnOnce() -> Result<D, Error> + Send + 'static) -> Arc<Queue> {
         let queue = Arc::new(Queue::default());
+        queue.lock().busy = true;
         let q = queue.clone();
         std::thread::spawn(move || {
-            if let Err(e) = q.work(&mut hands) {
+            let worked = open().and_then(|mut hands| q.work(&mut hands));
+            if let Err(e) = worked {
                 eprintln!("vesper-tv: the input ended: {e}");
             }
             q.close();
         });
-        Ok(queue)
+        queue
     }
 
     fn lock(&self) -> MutexGuard<'_, Waiting> {
@@ -130,50 +146,76 @@ impl Queue {
         } else {
             w.inputs.extend(inputs);
         }
-        self.changed.notify_one();
+        self.changed.notify_all();
     }
 
-    /// The person let go of everything, or lost the remote, or the page is another one.
-    pub fn release(&self) {
-        self.lock().let_go();
-        self.changed.notify_one();
+    /// The person let go of everything, or lost the remote, or the page is another one. Nothing of before is given to X after this
+    /// returns. False: X did not take the last one in time.
+    pub fn release(&self) -> bool {
+        let mut w = self.lock();
+        w.let_go();
+        self.changed.notify_all();
+        let (w, _) = self
+            .changed
+            .wait_timeout_while(w, TAKES, |w| w.busy && !w.closed)
+            .unwrap_or_else(PoisonError::into_inner);
+        !w.busy
     }
 
     pub fn close(&self) {
         self.lock().closed = true;
-        self.changed.notify_one();
+        self.changed.notify_all();
     }
 
     pub fn closed(&self) -> bool {
         self.lock().closed
     }
 
-    /// Takes input until it is closed. X gets each one with the lock held, so nothing is given after `release` returns.
+    /// Has X do `f` without the lock, so nobody waits for X who does not want to.
+    fn give<'a, T>(
+        &'a self,
+        mut w: MutexGuard<'a, Waiting>,
+        f: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<(MutexGuard<'a, Waiting>, T), Error> {
+        w.busy = true;
+        drop(w);
+        let done = f();
+        let mut w = self.lock();
+        w.busy = false;
+        self.changed.notify_all();
+        Ok((w, done?))
+    }
+
+    /// Takes input until it is closed.
     fn work(&self, hands: &mut impl Device) -> Result<(), Error> {
         let mut w = self.lock();
+        w.busy = false;
+        self.changed.notify_all();
         loop {
             if w.closed {
+                drop(w);
                 return hands.release();
             }
             if std::mem::take(&mut w.release) {
-                hands.release()?;
+                (w, ()) = self.give(w, || hands.release())?;
+                continue;
             }
             let Some(input) = w.inputs.pop_front() else {
                 w = self.changed.wait(w).unwrap_or_else(PoisonError::into_inner);
                 continue;
             };
-            if hands.learn(&input)? {
-                let turn = w.turn;
-                let (back, _) = self
+            let turn = w.turn;
+            let learnt;
+            (w, learnt) = self.give(w, || hands.learn(&input))?;
+            if learnt {
+                (w, _) = self
                     .changed
                     .wait_timeout_while(w, LEARN, |w| w.turn == turn && !w.closed)
                     .unwrap_or_else(PoisonError::into_inner);
-                w = back;
-                if w.turn != turn || w.closed {
-                    continue;
-                }
             }
-            hands.take(input)?;
+            if w.turn == turn && !w.closed {
+                (w, ()) = self.give(w, || hands.take(input))?;
+            }
         }
     }
 }
@@ -274,13 +316,33 @@ impl Hands {
     /// Whether `sym` may not go down now.
     fn refused(&self, sym: u32) -> bool {
         // Alt is taken for `Nav` only: Alt+F4, Alt+D and the like are the browser's.
-        sym == ALT || self.down.contains_key(&CONTROL) && !with_control(sym)
+        sym == ALT || self.held(CONTROL) && !with_control(sym, self.held(SHIFT))
+    }
+
+    fn held(&self, sym: u32) -> bool {
+        self.down.contains_key(&sym)
     }
 
     fn press(&mut self, sym: u32) -> Result<(), Error> {
         if self.refused(sym) {
             return Ok(());
         }
+        // A key that is down goes on typing, so with Control or Shift added it could be a shortcut that is refused.
+        if sym == CONTROL || sym == SHIFT {
+            let control = sym == CONTROL || self.held(CONTROL);
+            let shift = sym == SHIFT || self.held(SHIFT);
+            let down: Vec<u32> = self.down.keys().copied().collect();
+            for s in down {
+                if control && !with_control(s, shift) {
+                    self.lift(s)?;
+                }
+            }
+        }
+        // With Caps Lock on, Control and C comes as "C": it must not bring Shift with it.
+        let sym = match u8::try_from(sym) {
+            Ok(c) if self.held(CONTROL) && !self.held(SHIFT) => u32::from(c.to_ascii_lowercase()),
+            _ => sym,
+        };
         // None: no key left to lend it.
         let Some(&(code, wants_shift)) = self.keys.get(&sym) else {
             return Ok(());
@@ -480,15 +542,72 @@ mod tests {
         assert!(thread.join().unwrap());
     }
 
+    /// An X that was stopped: it never answers.
+    struct Stopped;
+
+    impl Device for Stopped {
+        fn learn(&mut self, _: &TvInput) -> Result<bool, Error> {
+            Ok(false)
+        }
+        fn take(&mut self, _: TvInput) -> Result<(), Error> {
+            loop {
+                std::thread::park();
+            }
+        }
+        fn release(&mut self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    /// What broke out of the browser can stop X. The agent, which ends all of it, is not held up: not while X is opened, and not with
+    /// an input on its way.
+    #[test]
+    fn a_stopped_screen_does_not_stop_the_agent() {
+        let (tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let opening = Queue::with(|| -> Result<Stopped, Error> {
+                loop {
+                    std::thread::park();
+                }
+            });
+            opening.push(vec![key("a")]);
+            let mut said = vec![opening.closed(), opening.release()];
+            opening.close();
+            let q = Queue::with(|| Ok(Stopped));
+            assert!(q.release(), "one that works is let go of");
+            q.push(vec![key("a")]);
+            while !q.lock().busy {
+                std::thread::yield_now();
+            }
+            q.push(vec![key("b")]);
+            said.extend([q.closed(), q.release()]);
+            q.close();
+            tx.send(said).unwrap();
+        });
+        let said = done.recv_timeout(3 * TAKES).expect("the agent hangs");
+        assert_eq!(said, [false; 4]);
+    }
+
     #[test]
     fn control_keeps_to_editing() {
         for ok in ["c", "V", "ArrowLeft", "Backspace", "Shift"] {
-            assert!(with_control(keysym(ok).unwrap()), "{ok}");
+            assert!(with_control(keysym(ok).unwrap(), false), "{ok}");
+        }
+        for ok in ["Z", "V", "ArrowLeft", "End", "Control"] {
+            assert!(with_control(keysym(ok).unwrap(), true), "{ok}");
         }
         for no in [
             "n", "t", "w", "o", "s", "p", "u", "j", "h", "l", "r", "Tab", "+", "é",
         ] {
-            assert!(!with_control(keysym(no).unwrap()), "{no}");
+            assert!(!with_control(keysym(no).unwrap(), false), "{no}");
+            assert!(!with_control(keysym(no).unwrap(), true), "{no}");
+        }
+        // The browser's tools and its other tabs, and "clear browsing data".
+        for no in ["PageUp", "PageDown"] {
+            assert!(!with_control(keysym(no).unwrap(), false), "{no}");
+        }
+        for no in ["C", "c", "A", "X", "Delete", "PageUp"] {
+            assert!(!with_control(keysym(no).unwrap(), true), "{no}");
         }
     }
 }

@@ -55,15 +55,18 @@ pub enum Feature {
     ShareSound,
     /// The call's shared TV (ADR 0022).
     Tv,
+    /// The TV's one field and its browser's tabs (ADR 0024): `tv_go` and `tv_tab`.
+    TvTabs,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 5] = [
+    pub const ALL: [Feature; 6] = [
         Feature::CustomEmoji,
         Feature::Polls,
         Feature::Soundboard,
         Feature::ShareSound,
         Feature::Tv,
+        Feature::TvTabs,
     ];
 
     /// The name on the wire and in the upgrade URL.
@@ -74,6 +77,7 @@ impl Feature {
             Feature::Soundboard => "soundboard",
             Feature::ShareSound => "share_sound",
             Feature::Tv => "tv",
+            Feature::TvTabs => "tv_tabs",
         }
     }
 
@@ -237,6 +241,17 @@ pub enum ClientMsg {
         #[ts(type = "number")]
         position_ms: i64,
     },
+    /// What someone typed in the TV's one field: a link, a file's name or words to search for. The server finds out which.
+    /// The holder goes there at once, in a new tab of the browser with `new_tab`; from anyone else it is a suggestion.
+    TvGo {
+        text: String,
+        new_tab: bool,
+    },
+    /// Holder: show or close a tab of the TV's browser.
+    TvTab {
+        tab: u32,
+        to: TvTabTo,
+    },
     /// Holder: the TV's mouse and keyboard, while its browser is on.
     TvInput {
         input: TvInput,
@@ -275,6 +290,7 @@ impl ClientMsg {
             | ClientMsg::TvTake
             | ClientMsg::TvSet { .. }
             | ClientMsg::TvInput { .. } => Some(Feature::Tv),
+            ClientMsg::TvGo { .. } | ClientMsg::TvTab { .. } => Some(Feature::TvTabs),
         }
     }
 }

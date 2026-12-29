@@ -24,6 +24,7 @@ use crate::api_rooms::{listed, visible_room};
 use crate::auth::{cookie_token, hash_token};
 use crate::hub::{CLOSE_TOO_SLOW, Inbox, Outbox, outbox_for};
 use crate::limits::{Bucket, Kind};
+use crate::tv::youtube_link;
 use crate::voice::JoinResult;
 
 /// Close code when the server cannot build `Hello` (1011, "internal error").
@@ -726,6 +727,8 @@ impl Calls {
                     m @ (ClientMsg::TvOn
                     | ClientMsg::TvOff
                     | ClientMsg::TvSuggest { .. }
+                    | ClientMsg::TvGo { .. }
+                    | ClientMsg::TvTab { .. }
                     | ClientMsg::TvVote { .. }
                     | ClientMsg::TvRemove { .. }
                     | ClientMsg::TvOpen { .. }
@@ -806,8 +809,22 @@ async fn tv(
     msg: ClientMsg,
 ) -> Result<(), (ErrorCode, String)> {
     let limits = &st.app.limits;
+    // What the text of a `tv_go` links to on YouTube.
+    let video = match &msg {
+        ClientMsg::TvGo { text, .. } => youtube_link(text),
+        ClientMsg::TvSuggest {
+            kind: TvKind::Youtube,
+            target,
+            ..
+        } => youtube_id(target),
+        _ => None,
+    };
     let kind = match msg {
         ClientMsg::TvSuggest { .. } => Kind::TvSuggest,
+        // An address of the holder's is no suggestion, but a video is looked up at YouTube.
+        ClientMsg::TvGo { .. } if video.is_some() || !st.app.voice.holds_remote(&j.user_id) => {
+            Kind::TvSuggest
+        }
         _ => Kind::Tv,
     };
     if limits.check(kind, &j.user_id, limits.now()).is_err() {
@@ -816,33 +833,34 @@ async fn tv(
             "Too many TV requests. Wait a moment.".into(),
         ));
     }
-    if let ClientMsg::TvSuggest {
-        kind: TvKind::Youtube,
-        target,
-        title,
-    } = &msg
-        && let Some(yt) = &st.app.youtube
-        && let Some(id) = youtube_id(target)
+    if let Some(yt) = &st.app.youtube
+        && let Some(id) = video
     {
         // Beside the socket: YouTube may take seconds, and this person's call goes on meanwhile. `Voice::tv` checks that they
         // are still in it.
         let (yt, voice, tx) = (yt.clone(), st.app.voice.clone(), tx.clone());
         let (user_id, session) = (j.user_id.clone(), j.session);
-        let (id, title) = (id.to_string(), title.clone());
+        let id = id.to_string();
         tokio::spawn(async move {
             let done = match yt.look_up(&id).await {
-                Ok(v) => {
-                    let msg = ClientMsg::TvSuggest {
-                        kind: TvKind::Youtube,
-                        target: id,
-                        title: if title.trim().is_empty() {
-                            v.title
-                        } else {
-                            title
-                        },
-                    };
-                    voice.tv(&user_id, session, false, msg)
-                }
+                Ok(v) => match msg {
+                    ClientMsg::TvGo { text, new_tab } => {
+                        voice.tv_go(&user_id, session, &text, new_tab, Some(v.title))
+                    }
+                    ClientMsg::TvSuggest { kind, title, .. } => {
+                        let msg = ClientMsg::TvSuggest {
+                            kind,
+                            target: id,
+                            title: if title.trim().is_empty() {
+                                v.title
+                            } else {
+                                title
+                            },
+                        };
+                        voice.tv(&user_id, session, false, msg)
+                    }
+                    _ => Ok(()),
+                },
                 Err(why) => Err((ErrorCode::BadMessage, why)),
             };
             if let Err((code, message)) = done {
@@ -853,6 +871,13 @@ async fn tv(
             }
         });
         return Ok(());
+    }
+    if let ClientMsg::TvGo { text, new_tab } = &msg {
+        return st
+            .app
+            .voice
+            .tv_go(&j.user_id, j.session, text, *new_tab, None)
+            .map_err(|(code, text)| (code, text.into()));
     }
     let moderator = match msg {
         ClientMsg::TvOff | ClientMsg::TvTake | ClientMsg::TvRemove { .. } => {

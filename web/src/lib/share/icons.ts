@@ -29,3 +29,7 @@ export const galleryVerticalEnd = 'M7 2h10M5 6h14M5 10h14a2 2 0 0 1 2 2v8a2 2 0 
 export const columns2 = 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2zM12 3v18' as IconPath;
 export const volume2 = 'M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298zM16 9a5 5 0 0 1 0 6M19.364 18.364a9 9 0 0 0 0-12.728' as IconPath;
 export const volumeX = 'M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298zM22 9L16 15M16 9L22 15' as IconPath;
+export const arrowLeft = 'm12 19-7-7 7-7M19 12H5' as IconPath;
+export const arrowRight = 'M5 12h14M12 5l7 7-7 7' as IconPath;
+export const rotateCw = 'M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5' as IconPath;
+export const plus = 'M5 12h14M12 5v14' as IconPath;

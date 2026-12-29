@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use vesper_protocol::{
     CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, ClientMsg, ErrorCode, FromTv, MAX_MSG_BYTES, Peer,
-    Role, RoomInfo, ServerMsg, ShareInfo, ToTv, Tv, TvInput, TvKind,
+    Role, RoomInfo, ServerMsg, ShareInfo, ToTv, Tv, TvInput, TvKind, TvTab, TvTabTo,
 };
 use vesper_server::hub::QUEUE;
 use vesper_sfu::testing::FakeClient;
@@ -3063,7 +3063,8 @@ async fn restart_ice_needs_a_call() {
 
 // The protocol contract (ADR 0017): a desktop app from before 3.0 opens `/ws` with no protocol and must keep working.
 
-const V3_PATH: &str = "/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv";
+const V3_PATH: &str =
+    "/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv,tv_tabs";
 
 fn hello_wire(c: &Conn) -> (u16, Vec<vesper_protocol::Feature>) {
     let ServerMsg::Hello {
@@ -3537,7 +3538,7 @@ async fn an_offer_with_share_sound_needs_the_feature() {
 // Vesper TV (ADR 0022): the call shares one TV, the server checks who holds the remote, and apps without the feature see
 // nothing of it.
 
-const TV_PATH: &str = "/ws?protocol=3&features=tv";
+const TV_PATH: &str = "/ws?protocol=3&features=tv,tv_tabs";
 
 /// The next state of the TV that `f` accepts.
 async fn tv_until(c: &mut Conn, what: &str, f: impl Fn(&Option<Tv>) -> bool) -> Option<Tv> {
@@ -3830,7 +3831,7 @@ impl Machine {
             client: FakeClient::with_share_sound_and_no_voice().unwrap(),
         };
         let files = files.iter().map(|f| f.to_string()).collect();
-        m.send(&FromTv::Ready { files }).await;
+        m.send(&FromTv::Ready { files, tabs: 3 }).await;
         m
     }
 
@@ -3887,6 +3888,7 @@ async fn website_on(a: &mut Conn, b: &mut Conn, m: &mut Machine) {
     let open = ToTv::Open {
         kind: TvKind::Web,
         target: "https://example.com".into(),
+        page: Some(1),
     };
     assert_eq!(m.next().await, Some(open));
 }
@@ -3976,6 +3978,132 @@ async fn the_tvs_machine_shows_what_won_and_obeys_only_the_holder() {
     .await;
 }
 
+/// The holder steers the browser that runs; the others' addresses are suggestions. Nothing the machine says of an earlier browser
+/// is shown.
+#[tokio::test]
+async fn the_holder_steers_the_tvs_tabs() {
+    let server = tv_server().await;
+    let (mut a, mut b, mut m, a_id, _) = tv_call(&server).await;
+    let tab = |id, url: &str, active| TvTab {
+        id,
+        title: format!("Page {id}"),
+        url: url.into(),
+        active,
+    };
+    let two = vec![
+        tab(1, "https://example.com/", false),
+        tab(2, "https://example.org/", true),
+    ];
+    let tabs = |page, tabs: &[TvTab]| FromTv::Tabs {
+        page,
+        tabs: tabs.to_vec(),
+    };
+    m.send(&tabs(0, &[tab(9, "https://old.example/", true)]))
+        .await;
+    m.send(&tabs(1, &two)).await;
+    let tv = tv_until(&mut b, "the tabs", |t| {
+        let tabs = t.as_ref().and_then(|t| t.tabs.as_ref());
+        assert!(tabs.is_none_or(|t| t.iter().all(|t| t.id != 9)));
+        tabs.is_some_and(|t| t.len() == 2)
+    })
+    .await
+    .unwrap();
+    assert_eq!((tv.tabs_max, tv.now.unwrap().title.as_str()), (3, "Page 2"));
+
+    // Bob has no remote.
+    let show = ClientMsg::TvTab {
+        tab: 1,
+        to: TvTabTo::Show,
+    };
+    b.send(&show);
+    refused(&mut b, ErrorCode::Forbidden).await;
+    let go = |text: &str| ClientMsg::TvGo {
+        text: text.into(),
+        new_tab: true,
+    };
+    b.send(&go("example.net"));
+    let tv = tv_until(&mut a, "bob's suggestion", |t| {
+        t.as_ref().is_some_and(|t| !t.queue.is_empty())
+    })
+    .await
+    .unwrap();
+    assert_eq!(tv.queue[0].target, "https://example.net");
+    a.send(&go("file:///etc/passwd"));
+    refused(&mut a, ErrorCode::BadMessage).await;
+    a.send(&show);
+    a.send(&go("two words"));
+    let next = async |m: &mut Machine| loop {
+        match m.next().await {
+            Some(ToTv::Watchers { .. }) => {}
+            o => break o.unwrap(),
+        }
+    };
+    let shown = ToTv::Tab {
+        tab: 1,
+        to: TvTabTo::Show,
+    };
+    assert_eq!(next(&mut m).await, shown, "nothing of bob's before it");
+    let ToTv::Go {
+        target, new_tab, ..
+    } = next(&mut m).await
+    else {
+        panic!("the holder's words go to the browser that runs");
+    };
+    assert!(target.ends_with("two%20words") && new_tab);
+
+    // Closing the last tab closes the browser.
+    m.send(&tabs(1, &two[..1])).await;
+    tv_until(&mut a, "one tab", |t| {
+        let tabs = t.as_ref().and_then(|t| t.tabs.as_ref());
+        tabs.is_some_and(|t| t.len() == 1)
+    })
+    .await;
+    a.send(&ClientMsg::TvTab {
+        tab: 1,
+        to: TvTabTo::Close,
+    });
+    assert_eq!(next(&mut m).await, ToTv::Close);
+    assert!(server.state.voice.holds_remote(&a_id));
+}
+
+/// 3.3.0's machine says nothing of tabs, and a 3.3.0 app has no `tv_tabs`.
+#[tokio::test]
+async fn a_tv_and_an_app_from_before_tabs_go_on() {
+    let server = tv_server().await;
+    let room = general(&server).await;
+    let alice = server.account("alice", Role::Member).await;
+    let bob = server.account("bob", Role::Member).await;
+    let (mut a, _) = in_call(&server, &alice, TV_PATH, room).await;
+    let old = "/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv";
+    let (mut b, _) = in_call(&server, &bob, old, room).await;
+    let mut m = Machine {
+        ws: tv_socket(&server, Some(TV_TOKEN), "/ws/tv").await.unwrap(),
+        client: FakeClient::with_share_sound_and_no_voice().unwrap(),
+    };
+    let ready = r#"{"type":"ready","files":["bunny.webm"]}"#;
+    m.ws.send(Message::text(ready)).await.unwrap();
+    website_on(&mut a, &mut b, &mut m).await;
+    let tv = tv_until(&mut b, "a page on", |t| {
+        t.as_ref().is_some_and(|t| t.now.is_some())
+    })
+    .await
+    .unwrap();
+    assert_eq!((tv.tabs, tv.tabs_max), (None, 0));
+    let go = ClientMsg::TvGo {
+        text: "bunny.webm".into(),
+        new_tab: true,
+    };
+    b.send(&go);
+    refused(&mut b, ErrorCode::BadMessage).await;
+    a.send(&go);
+    let next = ToTv::Open {
+        kind: TvKind::File,
+        target: "bunny.webm".into(),
+        page: Some(2),
+    };
+    assert_eq!(m.next().await, Some(next), "the page is replaced");
+}
+
 #[tokio::test]
 async fn the_tvs_token_opens_only_its_own_socket() {
     let server = tv_server().await;
@@ -4005,7 +4133,11 @@ async fn the_tvs_token_opens_only_its_own_socket() {
     let mut m = Machine::connect(&server, &[]).await;
     let offer = m.client.offer().to_string();
     m.send(&FromTv::Join { offer }).await;
-    m.send(&FromTv::Ready { files: vec![] }).await; // a second one is not expected: the end of the socket
+    m.send(&FromTv::Ready {
+        files: vec![],
+        tabs: 0,
+    })
+    .await; // a second one is not expected: the end of the socket
     assert_eq!(m.next().await, None);
     assert!(server.state.voice.peers(|_| true).is_empty());
 }

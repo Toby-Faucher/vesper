@@ -7,7 +7,7 @@
     "hbomax.com", "primevideo.com", "paramountplus.com", "peacocktv.com", "tv.apple.com", "hidive.com"
   ],
   "URLAllowlist": ["file:///videos/"],
-  "DeveloperToolsAvailability": 2,
+  "DeveloperToolsAvailability": 1,
   "ExtensionInstallBlocklist": ["*"],
   "BlockExternalExtensions": true,
   "PasswordManagerEnabled": false,

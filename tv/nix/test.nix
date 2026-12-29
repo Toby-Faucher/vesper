@@ -41,7 +41,54 @@ let
     s.connect("/run/vesper-tv-pages")
     s.sendall(sys.argv[1].encode() + b"\n")
     print("page:", s.recv(9), flush=True)
-    s.recv(1)
+    while s.recv(4096):  # what it says of its tabs
+        pass
+  '';
+  # Asks for a page, then for each other address in a tab of its own, and says what tabs there are in the end.
+  steer = pkgs.writeText "steer.py" ''
+    import json, socket, sys, time
+    s = socket.socket(socket.AF_UNIX)
+    s.connect("/run/vesper-tv-pages")
+    s.sendall(sys.argv[1].encode() + b"\n")
+    said = s.makefile("rb")
+    assert said.readline() == b"up\n"
+    time.sleep(4)
+    for a in sys.argv[2:]:
+        kind = "web" if ":" in a else "file"
+        s.sendall(json.dumps({"type": "go", "kind": kind, "target": a, "new_tab": True}).encode() + b"\n")
+        time.sleep(1.5)
+    s.shutdown(socket.SHUT_WR)
+    print(said.readlines()[-1].decode())
+  '';
+  # The server's side of the TV's socket for one page. Once /run/go is there it says what a holder does, and then that the call ended.
+  # `orders`: no word of the end, only more orders than a stage that takes none has room for.
+  server-says = pkgs.writeText "says.py" ''
+    import asyncio, json, os, sys, websockets
+    async def tv(ws):
+        async def say(**m):
+            await ws.send(json.dumps(m))
+        if os.path.exists("/run/said"):
+            return await ws.wait_closed()
+        open("/run/said", "w").close()
+        await ws.recv()
+        await say(type="open", kind="web", target="http://site.test/", page=1)
+        while not os.path.exists("/run/go"):
+            await asyncio.sleep(0.1)
+        if sys.argv[1] == "orders":
+            for i in range(20000):
+                await say(type="go", kind="web", target="http://site.test/" + "x" * 900, new_tab=False)
+        # A few minutes of a holder's mouse, more than waits on the way to a screen that takes none.
+        for i in range(20000):
+            await say(type="input", input={"type": "move", "x": i % 100 / 100, "y": 0.5})
+            if i % 100 == 0:
+                await asyncio.sleep(0.02)
+        if sys.argv[1] != "orders":
+            await say(type="close")
+        await ws.wait_closed()
+    async def main():
+        async with websockets.serve(tv, "0.0.0.0", 443):
+            await asyncio.Future()
+    asyncio.run(main())
   '';
   # Holds the guard as the agent does.
   guard = pkgs.writeText "guard.py" ''
@@ -128,6 +175,8 @@ pkgs.testers.runNixOSTest {
   nodes.tv = { config, ... }: {
     imports = [ ./module.nix ];
     virtualisation = { inherit cores; memorySize = memory; vlans = [ 1 ]; };
+    # The test's own setting stops a machine whose memory runs out. The real one ends a page.
+    boot.kernel.sysctl."vm.panic_on_oom" = 0;
     networking = static "10.77.0.120" // { defaultGateway = "10.77.0.1"; };
     systemd.network.links."10-tv" = { matchConfig.OriginalName = "eth1"; linkConfig.MACAddress = mac; };
     vesperTv = {
@@ -214,7 +263,7 @@ pkgs.testers.runNixOSTest {
         status, out = world.execute(
             "cd /w/web && HOME=/tmp TV_MACHINE=1 TV_TOKEN_FILE=/w/token TV_SERVER_IP=10.77.0.110 TV_DOOR_IP=203.0.113.20 E2E_UDP_PORT=40000 TV_PAGE=http://site.test/ "
             "TV_SHOTS=/shots ${lib.optionalString (video != null) "TV_FILE=film.${lib.last (lib.splitString "." video)} "}"
-            "E2E_CHROMIUM=${lib.getExe pkgs.chromium} VESPER_SERVER_BIN=${server}/bin/vesper-server timeout 260 node e2e/tv-browser.mjs 2>&1 | grep -v INFO", timeout=290)
+            "E2E_CHROMIUM=${lib.getExe pkgs.chromium} VESPER_SERVER_BIN=${server}/bin/vesper-server timeout 420 node e2e/tv-browser.mjs 2>&1 | grep -v INFO", timeout=450)
         print(out)
         print("the viewers' machine:", world.succeed("cat /proc/loadavg; nproc"))
         world.copy_from_vm("/shots")
@@ -238,6 +287,18 @@ pkgs.testers.runNixOSTest {
         tv.wait_until_fails("pgrep -u tv-browser", timeout=6)
     if ${if call then "True" else "False"}:
         call()
+
+    # The agent itself, and what broke out of the browser stops the program that the agent speaks to, or the screen. The end of the call
+    # still ends all of it.
+    for says, stopped in [("close", "vesper-tv (stage|page)"), ("orders", "vesper-tv (stage|page)"), ("close", "Xvfb"), ("close", "vesper-tv|Xvfb|pulseaudio|[c]hromium")]:
+        world.succeed(f"rm -f /run/go /run/said; systemd-run --unit=says ${pkgs.python3.withPackages (p: [ p.websockets ])}/bin/python3 ${server-says} {says}")
+        tv.wait_until_succeeds("pgrep -u tv-browser -f 'type=[r]enderer'", timeout=40)
+        tv.sleep(4)
+        tv.succeed(f"pkill -STOP -u tv-browser -f '{stopped}'")
+        world.succeed("touch /run/go")
+        tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv && ! pgrep -u tv-browser", timeout=20)
+        world.succeed("systemctl stop says")
+        print(f"{says}, with {stopped} stopped: all of it ends: ok")
 
     # The users of the machine.
     def curl(user, url):
@@ -302,6 +363,23 @@ pkgs.testers.runNixOSTest {
     tv.succeed("systemctl stop screen7")
     print("a frozen page ends too, and the next one opens: ok")
 
+    # The holder's address bar goes past the vote, so what it is told to open meets the program's rules and the policy again.
+    asked = lambda path: int(world.succeed(f"journalctl -u web80 -o cat | grep -c 'GET {path}' || true"))
+    tv.succeed("systemd-run --unit=screen7b --uid=tv-browser -- ${pkgs.xvfb}/bin/Xvfb :7 -screen 0 1920x1080x24 -ac -nolisten tcp")
+    tv.wait_until_succeeds("test -S /tmp/.X11-unix/X7")
+    tv.succeed("systemd-run --unit=on3 --uid=tv-agent -- ${lib.getExe pkgs.python3} ${guard}")
+    tv.wait_until_succeeds("test -S /run/vesper-tv/stage", timeout=10)
+    def steer(*to):
+        return json.loads(tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -- ${lib.getExe pkgs.python3} ${steer} http://site.test/ " + " ".join(f"'{t}'" for t in to)))
+    tabs = steer("http://site.test/second", "file:///etc/passwd", "chrome://settings", "javascript:1", "../etc/passwd", "http://youtube.com/watchme", "http://10.77.0.1/home")
+    print(tabs)
+    assert asked("/second") == 1 and asked("/watchme") == 0 and asked("/home") == 0, "the address bar opens what is blocked"
+    assert [t["url"] for t in tabs] == ["http://site.test/", "http://site.test/second", "http://youtube.com/watchme", "http://10.77.0.1/home"], "an address that is no website got to Chromium"
+    assert len(steer(*[f"http://site.test/n{i}" for i in range(12)])) == 5, "the cap does not hold"
+    tv.succeed("systemctl stop on3 screen7b")
+    tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv", timeout=6)
+    print("the address bar opens nothing that is blocked: ok")
+
     # The browser's own rules, with the same user and policy. What a page shows is told by its screen: the page Chromium puts in
     # place of a forbidden one has no address on it, so all of them look the same.
     tv.succeed("systemd-run --unit=screen --uid=tv-browser -- ${pkgs.xvfb}/bin/Xvfb :9 -screen 0 1280x720x24 -nolisten tcp")
@@ -311,7 +389,6 @@ pkgs.testers.runNixOSTest {
         seen = tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -E DISPLAY=:9 -- ${pkgs.xwd}/bin/xwd -root -silent | sha256sum")
         tv.succeed("systemctl stop page; rm -rf /tmp/h")
         return seen
-    asked = lambda path: int(world.succeed(f"journalctl -u web80 -o cat | grep -c 'GET {path}' || true"))
     blank = screen("about:blank")
     before = asked("/ ")
     open_page = screen("http://site.test/")

@@ -40,6 +40,8 @@ pub enum Kind {
     Tv,
     /// Each connection and each message of the TV's own machine. One key: a new socket gets no new budget.
     TvBox,
+    /// What the TV's machine says of its tabs. What is over it is dropped.
+    TvTabs,
 }
 
 impl Kind {
@@ -68,6 +70,8 @@ impl Kind {
             Kind::Tv => (10.0, Duration::from_millis(500)),
             // It says three things to show a page, and connects again every 5 s while the server is away.
             Kind::TvBox => (20.0, s(1)),
+            // The machine waits 300 ms between two.
+            Kind::TvTabs => (20.0, Duration::from_millis(250)),
         }
     }
 }

@@ -352,6 +352,14 @@ mod tests {
                     to: crate::TvNav::Back,
                 },
             },
+            "tv_go" => ClientMsg::TvGo {
+                text: "example.com".into(),
+                new_tab: true,
+            },
+            "tv_tab" => ClientMsg::TvTab {
+                tab: 1,
+                to: crate::TvTabTo::Show,
+            },
             "tv_set" => ClientMsg::TvSet {
                 playing: true,
                 position_ms: 0,
@@ -653,7 +661,7 @@ mod tests {
             .into_iter()
             .filter(|t| !v2::CLIENT_TYPES.contains(&t.as_str()))
             .collect();
-        let gated_client: [(&str, Feature); 12] = [
+        let gated_client: [(&str, Feature); 14] = [
             ("play_sound", Feature::Soundboard),
             ("tv_on", Feature::Tv),
             ("tv_off", Feature::Tv),
@@ -665,6 +673,8 @@ mod tests {
             ("tv_pass", Feature::Tv),
             ("tv_take", Feature::Tv),
             ("tv_set", Feature::Tv),
+            ("tv_go", Feature::TvTabs),
+            ("tv_tab", Feature::TvTabs),
             ("tv_input", Feature::Tv),
         ];
         assert_eq!(
@@ -836,7 +846,10 @@ mod tests {
     #[test]
     fn features_round_trip_through_the_query() {
         let all = Features::all();
-        assert_eq!(all.query(), "custom_emoji,polls,soundboard,share_sound,tv");
+        assert_eq!(
+            all.query(),
+            "custom_emoji,polls,soundboard,share_sound,tv,tv_tabs"
+        );
         assert_eq!(Features::parse(&all.query()), all);
         assert_eq!(Features::parse(""), Features::NONE);
         let w = Wire::from_hello(3, &[Feature::Soundboard]);
