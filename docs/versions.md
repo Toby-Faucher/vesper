@@ -123,6 +123,14 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
   - **Desktop app**: nothing changes in what it shows.
   - **Benchmark**: [v3.4.0](benchmarks/v3.4.0.md).
   - Not verified: tabs on a real TV machine, on Proxmox or over the internet; tabs with heavy real websites; the address bar in Firefox or Safari, or on a real phone; and a real call with real microphones and speakers.
+- **v3.5.0**: the TV in the web app gets a bigger picture, a start screen and full screen with controls. Upgrade notes from v3.4.0: no migration, no new setting, no compose change, and `PROTOCOL` stays 3. **The TV machine does not change**: a v3.4.0 CD stays. What is in it:
+  - **Picture and theater mode** (#380): the picture is as large as fits, with one row under it. Theater mode tucks the chat away; what arrives meanwhile stays unread and is counted in the row. Turning the TV off moved into the row's menu.
+  - **Start screen** (#381): while nothing is on, the TV offers the addresses you typed before (at most six, kept in your browser only, removed when you sign out), the machine's video files and a countdown.
+  - **Remote and full screen** (#382): one press on a name passes the remote. With the remote, full screen keeps tabs, the address bar and the row; without it the row fades and comes back with the mouse, a touch or a key.
+  - **Size budget**: all JavaScript may now be 224 kB instead of 220, for code that loads later (#380).
+  - **Server and desktop app**: no change to what they do.
+  - **Benchmark**: [v3.5.0](benchmarks/v3.5.0.md).
+  - Not verified: the new layout in Firefox or Safari, on a real phone or with a screen reader; theater mode while a screen is shared; a list of video files from a real TV machine.
 
 ## How a release is cut
 
