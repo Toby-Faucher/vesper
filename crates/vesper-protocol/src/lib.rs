@@ -6,8 +6,10 @@ pub mod passkeys;
 pub use passkeys::*;
 pub mod sounds;
 pub use sounds::*;
+pub mod game;
 pub mod tv;
 pub mod tvbox;
+pub use game::*;
 pub use tv::*;
 pub use tvbox::*;
 pub mod compat;
@@ -57,16 +59,20 @@ pub enum Feature {
     Tv,
     /// The TV's one field and its browser's tabs (ADR 0024): `tv_go` and `tv_tab`.
     TvTabs,
+    /// A game in the call that one person plays (ADR 0026), and a data channel in the join offer for the pad. Only a server
+    /// with `VESPER_GAME_TOKEN_SHA256` lists it.
+    Game,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 6] = [
+    pub const ALL: [Feature; 7] = [
         Feature::CustomEmoji,
         Feature::Polls,
         Feature::Soundboard,
         Feature::ShareSound,
         Feature::Tv,
         Feature::TvTabs,
+        Feature::Game,
     ];
 
     /// The name on the wire and in the upgrade URL.
@@ -78,6 +84,7 @@ impl Feature {
             Feature::ShareSound => "share_sound",
             Feature::Tv => "tv",
             Feature::TvTabs => "tv_tabs",
+            Feature::Game => "game",
         }
     }
 
@@ -256,6 +263,16 @@ pub enum ClientMsg {
     TvInput {
         input: TvInput,
     },
+    /// Moderator: bring the game in (ADR 0026). Every `game_*` message needs `game` and a call in a group room, and is answered
+    /// with `game_state` to the whole call, or `error`.
+    GameOn,
+    /// Take it out again. Whoever brought it in may, and a moderator.
+    GameOff,
+    /// Give the pad to `user_id`: whoever brought the game in may. With none, take it back: they, a moderator and the one who
+    /// has it may.
+    GamePad {
+        user_id: Option<String>,
+    },
 }
 
 impl ClientMsg {
@@ -291,6 +308,9 @@ impl ClientMsg {
             | ClientMsg::TvSet { .. }
             | ClientMsg::TvInput { .. } => Some(Feature::Tv),
             ClientMsg::TvGo { .. } | ClientMsg::TvTab { .. } => Some(Feature::TvTabs),
+            ClientMsg::GameOn | ClientMsg::GameOff | ClientMsg::GamePad { .. } => {
+                Some(Feature::Game)
+            }
         }
     }
 }
@@ -466,6 +486,13 @@ pub enum ServerMsg {
         room_id: i64,
         tv: Option<Tv>,
     },
+    /// To everyone in a call: its game after any change, or none once it is gone. Also after `joined` when one is in, and
+    /// after every `resumed`.
+    GameState {
+        #[ts(type = "number")]
+        room_id: i64,
+        game: Option<Game>,
+    },
 }
 
 pub(crate) fn protocol_unsaid() -> u16 {
@@ -509,6 +536,7 @@ impl ServerMsg {
             }
             ServerMsg::PollUpdated { .. } => Some(Feature::Polls),
             ServerMsg::TvState { .. } => Some(Feature::Tv),
+            ServerMsg::GameState { .. } => Some(Feature::Game),
         }
     }
 }

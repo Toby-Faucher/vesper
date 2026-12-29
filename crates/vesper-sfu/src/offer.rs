@@ -35,12 +35,15 @@ pub(crate) struct Offer {
     pub video: bool,
     /// The m-line of the client's share sound. A client with one can be offered others' share sound.
     pub sound: Option<Mid>,
+    /// The offer had a data channel, for a gamepad.
+    pub channel: bool,
 }
 
 /// A client needs one audio m-line (its voice) and may have one video m-line (its screen), and with that a second audio
 /// m-line (the screen's sound). More would let one client make the SFU hold (and offer others) arbitrarily many tracks.
 /// The two audio m-lines are told apart by their order in the offer, so each m-line of such an offer needs a mid of its own.
-pub(crate) fn parse(offer: &str) -> Result<Offer, JoinError> {
+/// `game`: there may be one m-line for data channels too (`game.rs`).
+pub(crate) fn parse(offer: &str, game: bool) -> Result<Offer, JoinError> {
     // Each m-line with its `a=mid`.
     let mut m_lines: Vec<(&str, Option<&str>)> = vec![];
     for line in offer.lines() {
@@ -53,7 +56,8 @@ pub(crate) fn parse(offer: &str) -> Result<Offer, JoinError> {
     let count = |kind: &str| m_lines.iter().filter(|(l, _)| l.starts_with(kind)).count();
     let (audio, video) = (count("m=audio "), count("m=video "));
     let shape = matches!((audio, video), (1, 0 | 1) | (2, 1));
-    if !shape || m_lines.len() != audio + video {
+    let channels = if game { count("m=application ") } else { 0 };
+    if !shape || channels > 1 || m_lines.len() != audio + video + channels {
         return Err(JoinError::BadOffer(format!(
             "expected one audio and at most one video m-line, or two audio and one video, got {audio} audio and {video} \
              video of {} (first: {:?})",
@@ -65,7 +69,10 @@ pub(crate) fn parse(offer: &str) -> Result<Offer, JoinError> {
         let mids: Vec<&str> = m_lines.iter().filter_map(|(_, mid)| *mid).collect();
         let distinct = mids.iter().enumerate().all(|(i, m)| !mids[..i].contains(m));
         // `Mid` cuts a longer one short, and then two could be equal.
-        if mids.len() != 3 || !distinct || mids.iter().any(|m| m.is_empty() || m.len() > 16) {
+        if mids.len() != m_lines.len()
+            || !distinct
+            || mids.iter().any(|m| m.is_empty() || m.len() > 16)
+        {
             return Err(JoinError::BadOffer(
                 "each m-line of an offer with share sound needs a mid of its own".into(),
             ));
@@ -83,6 +90,7 @@ pub(crate) fn parse(offer: &str) -> Result<Offer, JoinError> {
         sdp,
         video: video == 1,
         sound,
+        channel: channels == 1,
     })
 }
 
@@ -115,12 +123,16 @@ mod tests {
     fn the_second_audio_line_is_the_share_sound() {
         for (kinds, at) in [([A, V, A], 2), ([A, A, V], 1), ([V, A, A], 2)] {
             let sdp = offer(&kinds);
-            let o = parse(&sdp).unwrap();
+            let o = parse(&sdp, false).unwrap();
             assert!(o.video);
             assert_eq!(o.sound, Some(Mid::from(mids(&sdp)[at])), "{kinds:?}");
         }
         for kinds in [vec![A], vec![A, V], vec![V, A]] {
-            assert_eq!(parse(&offer(&kinds)).unwrap().sound, None, "{kinds:?}");
+            assert_eq!(
+                parse(&offer(&kinds), false).unwrap().sound,
+                None,
+                "{kinds:?}"
+            );
         }
     }
 
@@ -134,7 +146,7 @@ mod tests {
             vec![A, A, A, V],
             vec![A, A, V, V],
         ] {
-            let JoinError::BadOffer(why) = parse(&offer(&kinds)).unwrap_err() else {
+            let JoinError::BadOffer(why) = parse(&offer(&kinds), false).unwrap_err() else {
                 panic!("{kinds:?}: not a bad offer");
             };
             assert!(why.starts_with("expected one audio"), "{kinds:?}: {why}");
@@ -153,11 +165,31 @@ mod tests {
         ] {
             assert_ne!(bad, sdp);
             assert_eq!(
-                parse(&bad).unwrap_err(),
+                parse(&bad, false).unwrap_err(),
                 JoinError::BadOffer(
                     "each m-line of an offer with share sound needs a mid of its own".into()
                 )
             );
         }
+    }
+
+    #[test]
+    fn a_data_channel_only_where_games_are_on() {
+        let mut rtc = Rtc::builder().build(Instant::now());
+        let mut change = rtc.sdp_api();
+        for k in [A, V, A] {
+            change.add_media(k, Direction::SendOnly, None, None, None);
+        }
+        change.add_channel("pad".into());
+        let sdp = change.apply().unwrap().0.to_sdp_string();
+        let JoinError::BadOffer(why) = parse(&sdp, false).unwrap_err() else {
+            panic!("not a bad offer");
+        };
+        assert!(why.starts_with("expected one audio"), "{why}");
+        let o = parse(&sdp, true).unwrap();
+        assert!(o.channel && o.video && o.sound == Some(Mid::from(mids(&sdp)[2])));
+        assert!(!parse(&offer(&[A, V, A]), true).unwrap().channel);
+        let app = &sdp[sdp.find("m=application").unwrap()..];
+        assert!(parse(&format!("{sdp}{app}"), true).is_err(), "two of them");
     }
 }

@@ -21,11 +21,13 @@ use tokio_tungstenite::MaybeTlsStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use vesper_protocol::{
-    CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, ClientMsg, ErrorCode, FromTv, MAX_MSG_BYTES, Peer,
-    Role, RoomInfo, ServerMsg, ShareInfo, ToTv, Tv, TvInput, TvKind, TvTab, TvTabTo,
+    CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, ClientMsg, ErrorCode, Feature, FromGame, FromTv, Game,
+    MAX_MSG_BYTES, Peer, Role, RoomInfo, ServerMsg, ShareInfo, ToGame, ToTv, Tv, TvInput, TvKind,
+    TvTab, TvTabTo,
 };
 use vesper_server::hub::QUEUE;
 use vesper_sfu::testing::FakeClient;
+use vesper_sfu::{Sfu, SfuConfig};
 
 /// Generous: CI machines can be slow and ICE/DTLS takes a few round trips.
 const WAIT: Duration = Duration::from_secs(10);
@@ -3118,7 +3120,10 @@ async fn a_protocol_2_app_makes_a_full_call_with_a_protocol_3_app() {
     )
     .await;
     assert_eq!(hello_wire(&a), (2, vec![]));
-    assert_eq!(hello_wire(&b), (3, vesper_protocol::Feature::ALL.to_vec()));
+    // Everything but games: this server has no game token.
+    let mut features = vesper_protocol::Feature::ALL.to_vec();
+    features.retain(|f| *f != Feature::Game);
+    assert_eq!(hello_wire(&b), (3, features));
 
     // Join, and voice both ways.
     let (mut a, a_id, _) = a.join_as(room).await;
@@ -4264,4 +4269,309 @@ async fn a_new_dm_leaves_the_tv_in_the_call() {
     let (status, ..) = server.call(post("/api/dms", body, &alice)).await;
     assert!(status.is_success(), "{status}");
     assert_eq!((before, server.state.voice.peers(|_| true).len()), (3, 3));
+}
+
+/// What a test's game machine signs in with.
+const GAME_TOKEN: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
+const GAME_PATH: &str = "/ws?protocol=3&features=share_sound,game";
+
+async fn game_server() -> TestServer {
+    let hash = vesper_server::auth::hash_token(GAME_TOKEN);
+    let sfu = Sfu::spawn(SfuConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        game: true,
+        ..Default::default()
+    });
+    TestServer::with(|c| c.game_token_sha256 = hash, sfu.unwrap()).await
+}
+
+/// The machine a game runs on, played by a fake client.
+struct GameMachine {
+    ws: Ws,
+    client: FakeClient,
+}
+
+impl GameMachine {
+    async fn connect(server: &TestServer) -> GameMachine {
+        let ws = tv_socket(server, Some(GAME_TOKEN), "/ws/game").await;
+        let mut m = GameMachine {
+            ws: ws.unwrap(),
+            client: FakeClient::game().unwrap(),
+        };
+        m.send(&FromGame::Ready).await;
+        m
+    }
+
+    async fn send(&mut self, m: &FromGame) {
+        let text = serde_json::to_string(m).unwrap();
+        self.ws.send(Message::text(text)).await.unwrap();
+    }
+
+    /// The next message, or `None` once the server closed the socket.
+    async fn next(&mut self) -> Option<ToGame> {
+        loop {
+            let m = tokio::time::timeout(WAIT, self.ws.next())
+                .await
+                .expect("a message for the game's machine");
+            match m {
+                Some(Ok(Message::Text(t))) => return Some(serde_json::from_str(&t).unwrap()),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                _ => return None,
+            }
+        }
+    }
+
+    /// Joins the call that asked for it and shows its picture at `bitrate_kbps`.
+    async fn play(&mut self, bitrate_kbps: u32) {
+        assert_eq!(self.next().await, Some(ToGame::Open));
+        self.client = FakeClient::game().unwrap();
+        let offer = self.client.offer().to_string();
+        self.send(&FromGame::Join { offer }).await;
+        let Some(ToGame::Answer { sdp }) = self.next().await else {
+            panic!("no answer to the game's offer");
+        };
+        self.client.accept_answer(&sdp).unwrap();
+        wait_until("the game's pad channel", || self.client.channel_open()).await;
+        self.send(&FromGame::Share {
+            fps: 60,
+            bitrate_kbps,
+        })
+        .await;
+    }
+
+    /// Waits for the order to leave.
+    async fn closed(&mut self) {
+        while self.next().await.expect("the order to leave") != ToGame::Close {}
+    }
+
+    /// The buttons of each pad message that came, `None` for "let go of everything". That comes whenever the pad changes
+    /// hands, so also before anyone played and twice in a row: those are left out.
+    fn buttons(&self) -> Vec<Option<u16>> {
+        let one = |m: &Vec<u8>| (m.len() == 12).then(|| u16::from_le_bytes([m[0], m[1]]));
+        let mut all: Vec<_> = self.client.messages().iter().map(one).collect();
+        all.dedup_by(|b, a| a.is_none() && b.is_none());
+        if all.first() == Some(&None) {
+            all.remove(0);
+        }
+        all
+    }
+}
+
+async fn game_until(c: &mut Conn, what: &str, f: impl Fn(&Option<Game>) -> bool) -> Option<Game> {
+    let is = |m: &ServerMsg| matches!(m, ServerMsg::GameState { game, .. } if f(game));
+    let ServerMsg::GameState { game, .. } = c.until(what, is).await else {
+        unreachable!()
+    };
+    game
+}
+
+fn shown(g: &Option<Game>) -> bool {
+    g.as_ref().is_some_and(|g| g.screen.is_some())
+}
+
+fn played_by(id: &str) -> impl Fn(&Option<Game>) -> bool {
+    move |g| g.as_ref().is_some_and(|g| g.player.as_deref() == Some(id))
+}
+
+fn free_pad(g: &Option<Game>) -> bool {
+    g.as_ref().is_some_and(|g| g.player.is_none())
+}
+
+fn give(id: &str) -> ClientMsg {
+    ClientMsg::GamePad {
+        user_id: Some(id.into()),
+    }
+}
+
+const TAKE_BACK: ClientMsg = ClientMsg::GamePad { user_id: None };
+
+/// Someone in the call with an app that sends a gamepad.
+async fn with_pad(server: &TestServer, s: &Session, room: i64) -> (Conn, String) {
+    let client = Arc::new(FakeClient::with_pad().unwrap());
+    let c = Conn::open_at(server, s, GAME_PATH, false, client).await;
+    let (c, id, _) = c.join_as(room).await;
+    wait_until("the pad channel", || c.client.channel_open()).await;
+    (c, id)
+}
+
+fn press(c: &Conn, seq: u32, buttons: u16) -> bool {
+    let mut m = [0; 16];
+    m[..4].copy_from_slice(&seq.to_le_bytes());
+    m[4..6].copy_from_slice(&buttons.to_le_bytes());
+    c.client.send_message(&m)
+}
+
+/// Mo, a moderator, and bob in a call with a game on screen that mo brought in.
+async fn game_call(server: &TestServer) -> (Conn, String, Conn, String, GameMachine) {
+    let room = general(server).await;
+    let mo = server.account("mo", Role::Moderator).await;
+    let bob = server.account("bob", Role::Member).await;
+    let (mut a, a_id) = with_pad(server, &mo, room).await;
+    let (b, b_id) = with_pad(server, &bob, room).await;
+    let mut m = GameMachine::connect(server).await;
+    // The server reads `ready` on another task than mo's request.
+    wait_until("the machine", || {
+        a.send(&ClientMsg::GameOn);
+        std::thread::sleep(Duration::from_millis(20));
+        a.types.lock().unwrap().iter().any(|t| t == "game_state")
+    })
+    .await;
+    m.play(20_000).await;
+    game_until(&mut a, "the picture", shown).await;
+    (a, a_id, b, b_id, m)
+}
+
+#[tokio::test]
+async fn a_moderator_brings_a_game_in_and_one_person_plays() {
+    let server = game_server().await;
+    let (mut mo, mo_id, mut bob, bob_id, m) = game_call(&server).await;
+    let room = general(&server).await;
+    let game = game_until(&mut bob, "the picture", shown).await.unwrap();
+    assert_eq!((&game.host, &game.player), (&mo_id, &None));
+    let mut both = [mo_id.clone(), bob_id.clone()];
+    both.sort();
+    assert_eq!(game.able, both);
+    let peers = server.state.voice.peers(|_| true);
+    let screen = game.screen.unwrap();
+    let peer = peers.iter().find(|p| p.user_id == screen).unwrap();
+    assert_eq!(peer.name, "Game");
+
+    // Bob is no moderator: he can neither take the pad nor turn the game off, and what his pad says goes nowhere.
+    for ask in [give(&bob_id), TAKE_BACK, ClientMsg::GameOff] {
+        bob.send(&ask);
+        refused(&mut bob, ErrorCode::Forbidden).await;
+    }
+    assert!(press(&bob, 1, 1));
+    // Carol's app has no pad, so she cannot get it, and it hears nothing about the game.
+    let carol = server.account("carol", Role::Member).await;
+    let (carol, carol_id) = in_call(&server, &carol, TV_PATH, room).await;
+    mo.send(&give(&carol_id));
+    refused(&mut mo, ErrorCode::BadMessage).await;
+
+    mo.send(&give(&bob_id));
+    game_until(&mut bob, "the pad", played_by(&bob_id)).await;
+    assert!(press(&bob, 2, 0x0001 | 0x0400), "A and Guide");
+    assert!(press(&mo, 1, 0x0002), "mo does not play now");
+    let came = |n: usize| {
+        let m = &m;
+        async move { wait_until("pad messages", || m.buttons().len() >= n).await }
+    };
+    came(1).await;
+    // Taken back in the middle of the press: the game lets go, and nothing of bob's comes after that.
+    mo.send(&TAKE_BACK);
+    game_until(&mut bob, "the pad is back", free_pad).await;
+    came(2).await;
+    assert!(press(&bob, 3, 1));
+    // The pad's way to the relay is not the socket's: give this one time to arrive before the pad is bob's again.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Bob gives it back himself.
+    mo.send(&give(&bob_id));
+    game_until(&mut bob, "the pad", played_by(&bob_id)).await;
+    assert!(press(&bob, 4, 0x1000));
+    came(3).await;
+    bob.send(&TAKE_BACK);
+    game_until(&mut mo, "bob is done", free_pad).await;
+    came(4).await;
+    assert_eq!(m.buttons(), [Some(1), None, Some(0x1000), None]);
+
+    let types = carol.types.lock().unwrap().clone();
+    assert!(!types.iter().any(|t| t.starts_with("game")), "{types:?}");
+}
+
+#[tokio::test]
+async fn leaving_lets_go_of_the_pad_and_the_game_goes_with_its_host() {
+    let server = game_server().await;
+    let (mut mo, _, mut bob, bob_id, mut m) = game_call(&server).await;
+    mo.send(&give(&bob_id));
+    game_until(&mut bob, "the pad", played_by(&bob_id)).await;
+    assert!(press(&bob, 1, 1));
+    wait_until("the press", || m.buttons() == [Some(1)]).await;
+    bob.send(&ClientMsg::Leave);
+    game_until(&mut mo, "bob left", |g| {
+        free_pad(g) && g.as_ref().is_some_and(|g| g.able.len() == 1)
+    })
+    .await;
+    wait_until("nothing is held", || m.buttons() == [Some(1), None]).await;
+
+    // Bob is back. The host leaves in the middle of his press.
+    let user = server.state.store.user(&bob_id).await.unwrap();
+    let bob = server.session(&user).await;
+    let (mut bob, _) = with_pad(&server, &bob, general(&server).await).await;
+    game_until(&mut bob, "the game at the join", shown).await;
+    mo.send(&give(&bob_id));
+    game_until(&mut bob, "the pad", played_by(&bob_id)).await;
+    assert!(press(&bob, 1, 2));
+    wait_until("the press", || m.buttons().len() == 3).await;
+    mo.send(&ClientMsg::Leave);
+    game_until(&mut bob, "no game", Option::is_none).await;
+    // The order to leave is also the order to let go: its media may be gone before the relay's word for that arrives.
+    m.closed().await;
+    wait_until("the machine is out", || {
+        server.state.voice.peers(|_| true).len() == 1
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_game_whose_machine_goes_away_is_gone() {
+    let server = game_server().await;
+    let (mut mo, _, _bob, _, m) = game_call(&server).await;
+    drop(m);
+    game_until(&mut mo, "no game", Option::is_none).await;
+    assert_eq!(server.state.voice.peers(|_| true).len(), 2);
+    mo.send(&ClientMsg::GameOn);
+    refused(&mut mo, ErrorCode::BadMessage).await;
+
+    // A machine that wants more than the call has room for is told no, and so is the person who brought it in.
+    let mut m = GameMachine::connect(&server).await;
+    mo.send(&ClientMsg::GameOn);
+    m.play(60_000).await;
+    refused(&mut mo, ErrorCode::BadMessage).await;
+    m.closed().await;
+}
+
+#[tokio::test]
+async fn the_games_token_opens_only_its_own_socket() {
+    let server = game_server().await;
+    let status = async |token, path| http_status(tv_socket(&server, token, path).await);
+    assert_eq!(status(None, "/ws/game").await, 401);
+    assert_eq!(status(Some(TV_TOKEN), "/ws/game").await, 401);
+    assert_eq!(status(Some(GAME_TOKEN), "/ws").await, 401, "not an account");
+    assert_eq!(status(Some(GAME_TOKEN), "/ws/tv").await, 404);
+    // It speaks its own few messages. A client's message ends its socket, and it joins no call that did not ask for it.
+    let mut m = GameMachine::connect(&server).await;
+    let typed = serde_json::to_string(&ClientMsg::Typing { room_id: 1 }).unwrap();
+    m.ws.send(Message::text(typed)).await.unwrap();
+    assert_eq!(m.next().await, None);
+    let mut m = GameMachine::connect(&server).await;
+    let offer = m.client.offer().to_string();
+    m.send(&FromGame::Join { offer }).await;
+    m.send(&FromGame::Ready).await; // a second one is not expected: the end of the socket
+    assert_eq!(m.next().await, None);
+    assert!(server.state.voice.peers(|_| true).is_empty());
+}
+
+/// Without the setting this is the server it was: no socket for a machine, no game in a client's greeting, and a client's
+/// game messages and data channel are refused as they were before there were games.
+#[tokio::test]
+async fn without_the_setting_there_are_no_games() {
+    let server = TestServer::new().await;
+    let room = general(&server).await;
+    let closed = tv_socket(&server, Some(GAME_TOKEN), "/ws/game").await;
+    assert_eq!(http_status(closed), 404);
+    let owner = server.account("olive", Role::Owner).await;
+    let (mut c, id) = in_call(&server, &owner, GAME_PATH, room).await;
+    assert_matches!(&c.hello, ServerMsg::Hello { features, .. } if features == &[Feature::ShareSound]);
+    for ask in [ClientMsg::GameOn, ClientMsg::GameOff, give(&id), TAKE_BACK] {
+        c.send(&ask);
+        refused(&mut c, ErrorCode::BadMessage).await;
+    }
+    let types = c.types.lock().unwrap().clone();
+    assert!(!types.iter().any(|t| t.starts_with("game")), "{types:?}");
+    // The same person with an offer that has a pad's channel: no call.
+    c.send(&ClientMsg::Leave);
+    let pad = Arc::new(FakeClient::with_pad().unwrap());
+    let mut c = Conn::open_at(&server, &owner, GAME_PATH, false, pad).await;
+    c.join(room);
+    refused(&mut c, ErrorCode::BadMessage).await;
 }

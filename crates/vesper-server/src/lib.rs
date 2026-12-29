@@ -14,6 +14,7 @@ pub mod auth;
 pub mod avatars;
 pub mod cli;
 pub mod config;
+pub mod gamebox;
 pub mod hub;
 pub mod image_size;
 pub mod limits;
@@ -139,6 +140,7 @@ pub async fn start(cfg: Config) -> std::io::Result<(SocketAddr, JoinHandle<std::
         bind: cfg.udp_bind,
         advertised,
         recv_buffer: cfg.udp_recv_buffer,
+        game: cfg.game_token_sha256.is_some(),
         ..Default::default()
     })?;
     // Not in start_with_sfu: tests crash the SFU on purpose and must survive it.
@@ -328,6 +330,7 @@ pub async fn serve(
         .route("/health", get(health))
         .route("/ws", get(ws::upgrade))
         .route("/ws/tv", get(tvbox::upgrade))
+        .route("/ws/game", get(gamebox::upgrade))
         // ServeDir refuses `..` and never lists directories; SPA fallback is done in `guard`. It sends
         // the `.br` or `.gz` beside a file (web/scripts/precompress.mjs; build-dsp.sh's wasm `.gz`) when
         // Accept-Encoding allows, with the original's Content-Type and `Vary: accept-encoding`.

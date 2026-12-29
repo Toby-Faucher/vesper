@@ -49,6 +49,8 @@ class Voice {
   settings = $state<AudioSettings>(loadSettings(storage));
   joinedBitrate = $state(64); // set at join
   pc = $state.raw<RTCPeerConnection>();
+  /** The channel my gamepad goes out on, where the server has games. */
+  pad = $state.raw<RTCDataChannel>();
   deviceError = $state('');
   /** A saved mic or speaker was gone, so the default one is used. */
   notice = $state('');
@@ -438,6 +440,7 @@ function teardown() {
   clearShares();
   voice.pc?.close();
   voice.pc = undefined;
+  voice.pad = undefined;
   voice.deviceError = '';
   clearTimeout(noticeTimer);
   voice.notice = '';
@@ -552,6 +555,7 @@ export async function join(roomId: number): Promise<boolean> {
     const r = await code.joinRoom(sig, {
       roomId: room, stream, bitrateKbps: voice.settings.bitrateKbps, dtx: voice.settings.dtx,
       sound: session.features.includes('share_sound'),
+      pad: session.features.includes('game'),
       onError: (err) => claimSoundError((err as { code?: string }).code, (err as { said?: string }).said) || (voice.error = shareRefused(err) ?? (shareLimited(err) ? SHARE_CUT : err.message)),
       // ICE restarts did not bring the media back: join the room again, as after a failed resume.
       onLost: () => rejoinLater(room),
@@ -585,6 +589,7 @@ export async function join(roomId: number): Promise<boolean> {
     callRebind = r.rebind;
     voice.userId = r.userId;
     voice.pc = r.pc;
+    voice.pad = r.pad;
     voice.joinedBitrate = voice.settings.bitrateKbps;
     video = r.video;
     sound = r.sound;

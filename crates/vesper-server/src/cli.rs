@@ -16,6 +16,7 @@ pub const USAGE: &str = "usage: vesper-server [command]
   create-owner              print a one-use owner invite link, valid 24 h (only while no owner exists)
   tv-token                  print a new token for the TV's machine and the VESPER_TV_TOKEN_SHA256 for
                             this server (docs/tv.md)
+  game-token                the same for a game's machine and VESPER_GAME_TOKEN_SHA256 (docs/game-night.md)
   invite [--role member|moderator] [--uses N] [--hours H]
                             print an invite link (default: member, 1 use, 168 h)
   reset-password <username> print a one-use link that sets a new password, valid 24 h; any account,
@@ -58,7 +59,17 @@ pub async fn run(args: &[String], cfg: &Config) -> Result<Option<String>, String
     match cmd.as_str() {
         "tv-token" => {
             allow(&[])?;
-            Ok(Some(tv_token()))
+            Ok(Some(machine_token(
+                "the TV's machine",
+                "VESPER_TV_TOKEN_SHA256",
+            )))
+        }
+        "game-token" => {
+            allow(&[])?;
+            Ok(Some(machine_token(
+                "the game's machine",
+                "VESPER_GAME_TOKEN_SHA256",
+            )))
         }
         "create-owner" => {
             allow(&[])?;
@@ -77,10 +88,10 @@ pub async fn run(args: &[String], cfg: &Config) -> Result<Option<String>, String
     }
 }
 
-/// `tv-token`: a new token for the TV's machine and the hash the server keeps. Neither is stored or logged here.
-fn tv_token() -> String {
+/// `tv-token` and `game-token`: a new token for a machine and the hash the server keeps. Neither is stored or logged here.
+fn machine_token(whose: &str, var: &str) -> String {
     let (token, hash) = crate::auth::new_token();
-    let mut out = format!("token, for the TV's machine only: {token}\nVESPER_TV_TOKEN_SHA256=");
+    let mut out = format!("token, for {whose} only: {token}\n{var}=");
     for b in hash {
         out += &format!("{b:02x}");
     }

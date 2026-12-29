@@ -16,12 +16,13 @@ use tokio::sync::mpsc as tmpsc;
 use tracing::{debug, warn};
 
 use crate::client::{Client, ClientId, Propagated};
+use crate::game;
 use crate::keyframe::KeyframeCounters;
 use crate::offer::{self, Role};
 use crate::recv::Reader;
 use crate::send::Writer;
 use crate::stats::{Counters, MediaDrop, classify};
-use crate::{Command, JoinError, JoinOk, SfuConfig, SfuEvent};
+use crate::{As, Command, JoinError, JoinOk, SfuConfig, SfuEvent};
 
 /// Upper bound on one loop iteration's socket wait, so commands (joins, answers) are picked up
 /// within this time even when the socket is idle.
@@ -57,6 +58,7 @@ pub(crate) fn run(
         });
         if clients.len() != before {
             clients.iter_mut().for_each(Client::origin_left);
+            player_left(&mut clients);
             publish_live(&clients, stats);
         }
 
@@ -218,7 +220,7 @@ fn handle_command(
             room,
             user,
             offer,
-            send_only,
+            who,
             reply,
         } => {
             let (mut client, answer_sdp, events) = match new_client(
@@ -236,7 +238,8 @@ fn handle_command(
                     return;
                 }
             };
-            client.send_only = send_only;
+            client.send_only = who != As::Person;
+            client.game = who == As::Game;
             // Superseded: the retain at the top of the loop closes and removes them. Every one, not the
             // first: two re-joins in one command drain leave an ended session ahead of a live one.
             for old in clients.iter_mut().filter(|c| c.user == user) {
@@ -300,6 +303,13 @@ fn handle_command(
                 }
             }
         }
+        Command::SetPlayer { game, player } => {
+            let id = player.and_then(|p| live(clients, &p).map(|c| (c.id, c.room.clone())));
+            if let Some(c) = live(clients, &game).filter(|c| c.game) {
+                let id = id.filter(|(_, room)| *room == c.room).map(|(id, _)| id);
+                c.set_player(id);
+            }
+        }
         Command::Hold { user, on } => {
             if let Some(c) = live(clients, &user) {
                 c.hold(on);
@@ -326,6 +336,17 @@ fn live<'a>(clients: &'a mut [Client], user: &str) -> Option<&'a mut Client> {
         .find(|c| c.user == user && c.rtc.is_alive())
 }
 
+/// A client left the SFU: a game it played lets go of its buttons.
+fn player_left(clients: &mut [Client]) {
+    for i in 0..clients.len() {
+        if let Some(p) = clients[i].player.as_ref().map(|p| p.id)
+            && !clients.iter().any(|c| c.id == p)
+        {
+            clients[i].set_player(None);
+        }
+    }
+}
+
 fn new_client(
     room: &str,
     user: &str,
@@ -336,8 +357,8 @@ fn new_client(
     keyframes: &Arc<KeyframeCounters>,
 ) -> Result<(Client, String, tmpsc::UnboundedReceiver<SfuEvent>), JoinError> {
     let bad = |e: &dyn std::fmt::Display| JoinError::BadOffer(e.to_string());
-    let offer = offer::parse(offer)?;
-    let mut rtc = Rtc::builder()
+    let offer = offer::parse(offer, cfg.game)?;
+    let mut builder = Rtc::builder()
         .clear_codecs()
         .enable_opus(true, false)
         .enable_vp8(true)
@@ -347,8 +368,13 @@ fn new_client(
             Extension::with_serializer(dd::URI, dd::Serializer),
         )
         // Each viewer's receiver reports, every second, for the temporal layers it gets (`layers::Chooser`).
-        .set_stats_interval(Some(Duration::from_secs(1)))
-        .build(Instant::now());
+        .set_stats_interval(Some(Duration::from_secs(1)));
+    if cfg.game {
+        builder = builder
+            .enable_h264(true)
+            .set_extension(game::PLAYOUT_DELAY_ID, Extension::PlayoutDelay);
+    }
+    let mut rtc = builder.build(Instant::now());
     for addr in advertised {
         match Candidate::host(*addr, "udp") {
             Ok(c) => {
@@ -406,6 +432,16 @@ fn propagate(
         Propagated::KeyframeRequest(viewer, mid, kind) => {
             return forward_keyframe_request(clients, *viewer, *mid, *kind);
         }
+        Propagated::Pad(from, message) => {
+            // From anyone but the player it goes nowhere.
+            let game = clients
+                .iter_mut()
+                .find(|c| c.player.as_ref().is_some_and(|p| p.id == *from));
+            if let Some(game) = game {
+                game.pad_in(message.as_deref());
+            }
+            return;
+        }
         Propagated::Noop | Propagated::Timeout(_) => return,
     };
     let Some(at) = clients.iter().position(|c| c.id == origin) else {
@@ -441,6 +477,7 @@ fn propagate(
         }
     }
     let (room, user) = (&sender.room, &sender.user);
+    let player = sender.player.as_ref().map(|p| p.id);
     for client in before
         .iter_mut()
         .chain(after.iter_mut())
@@ -455,11 +492,15 @@ fn propagate(
                         data,
                         role.kind(),
                         layered.as_ref(),
+                        role == Role::Screen && player == Some(client.id),
                         stats,
                     );
                 }
             }
-            Propagated::KeyframeRequest(..) | Propagated::Noop | Propagated::Timeout(_) => {}
+            Propagated::KeyframeRequest(..)
+            | Propagated::Pad(..)
+            | Propagated::Noop
+            | Propagated::Timeout(_) => {}
         }
     }
 }

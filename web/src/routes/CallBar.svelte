@@ -23,8 +23,9 @@
   import ShareDialog from './ShareDialog.svelte';
   import Soundboard from './Soundboard.svelte';
   import { hasSoundboard } from '../lib/sounds.svelte';
-  import { monitorUp, tv as tvIcon } from '../lib/share/icons';
+  import { gamepad, monitorUp, tv as tvIcon } from '../lib/share/icons';
   import { hasTv, showTv, tv } from '../lib/tv/state.svelte';
+  import { canBring, game, showGame } from '../lib/game/state.svelte';
   import { canPopOut, closePopOut } from '../lib/share/pip';
   import { shares } from '../lib/share/state.svelte';
   import { hears, syncWatches, tabCounts } from '../lib/share/watch';
@@ -198,6 +199,9 @@
       {/if}
       {#if hasTv() && room?.kind !== 'dm'}
         <IconButton icon={tvIcon} label={tv.now ? 'Show the TV' : 'Turn on the TV'} tip="up" pressed={!!tv.now} onclick={showTv} />
+      {/if}
+      {#if canBring() && room?.kind !== 'dm'}
+        <IconButton icon={gamepad} label={game.now ? 'Show the game' : 'Bring a game in'} tip="up" pressed={!!game.now} onclick={showGame} />
       {/if}
       {#if hasSoundboard()}<Soundboard />{/if}
       {#if voice.settings.pushToTalk.enabled}

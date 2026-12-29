@@ -8,12 +8,15 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use str0m::change::{SdpAnswer, SdpPendingOffer};
+use str0m::channel::ChannelId;
+use str0m::format::Codec;
 use str0m::media::{Direction, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid};
 use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, warn};
 
 use crate::clock::{ShareClock, shift_from_zero};
+use crate::game::{self, Buffer, Player};
 use crate::keyframe::{KeyframeCounters, KeyframeLimiter, Verdict};
 use crate::layers::{Chooser, LayerFilter, LayerRates, LayerReader, Layered};
 use crate::meter::RateMeter;
@@ -25,6 +28,13 @@ use crate::{SfuConfig, SfuEvent};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ClientId(u64);
 
+#[cfg(test)]
+impl ClientId {
+    pub fn for_test() -> ClientId {
+        ClientId(u64::MAX)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct TrackIn {
     pub origin: ClientId,
@@ -33,15 +43,18 @@ pub(crate) struct TrackIn {
     pub user: String,
     pub mid: Mid,
     pub role: Role,
+    /// It is a game's (`game.rs`).
+    pub game: bool,
 }
 
 /// The MSID stream id `track` has for a viewer. Browsers play the tracks of one stream in sync, so for a viewer with share
 /// sound (`sound`) a screen and its sound are a stream of their own, apart from the voice. A viewer without it (an older
-/// build) knows a screen by the bare user id.
+/// build) knows a screen by the bare user id. So is a game's picture for everyone: in a stream with its sound the browser
+/// would hold it back until the sound is there.
 fn stream_id(track: &TrackIn, sound: bool) -> String {
     match track.role {
         Role::Voice => track.user.clone(),
-        Role::Screen if !sound => track.user.clone(),
+        Role::Screen if !sound || track.game => track.user.clone(),
         Role::Screen | Role::ShareSound => format!("{}-share", track.user),
     }
 }
@@ -61,6 +74,8 @@ struct TrackOut {
     top: u8,
     /// What this viewer's RTP times of a share are moved by ([`shift_from_zero`]), from the first frame on. Voice: 0.
     shift: Option<u64>,
+    /// What this viewer's browser was last told of holding a game's picture back.
+    buffer: Option<Buffer>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +122,8 @@ pub(crate) enum Propagated {
     MediaData(ClientId, MediaData, Option<Layered>),
     /// A viewer asked for a keyframe on one of its outgoing (forwarded) m-lines.
     KeyframeRequest(ClientId, Mid, KeyframeRequestKind),
+    /// A message on this client's pad channel. None: the channel closed.
+    Pad(ClientId, Option<Vec<u8>>),
 }
 
 pub(crate) struct Client {
@@ -123,6 +140,12 @@ pub(crate) struct Client {
     pub sound: Option<Mid>,
     /// It gets nobody's tracks (`SfuHandle::join_send_only`).
     pub send_only: bool,
+    /// It is a game (`SfuHandle::join_game`): the one kind of session that may send H.264, and the pad goes to it.
+    pub game: bool,
+    /// Who plays this game.
+    pub player: Option<Player>,
+    /// The open data channel for the pad.
+    pad: Option<ChannelId>,
     /// The server says this client is sharing: its video is forwarded to its watchers.
     pub sharing: bool,
     /// The server says its share has sound: while it shares, that goes to its watchers too.
@@ -185,6 +208,9 @@ impl Client {
             video: false,
             sound: None,
             send_only: false,
+            game: false,
+            player: None,
+            pad: None,
             sharing: false,
             sharing_sound: false,
             watching: HashSet::new(),
@@ -363,6 +389,7 @@ impl Client {
                         user: self.user.clone(),
                         mid: m.mid,
                         role,
+                        game: self.game,
                     });
                     let weak = Arc::downgrade(&track);
                     self.tracks_in.push(track);
@@ -379,6 +406,24 @@ impl Client {
                     Propagated::Noop
                 }
                 Event::KeyframeRequest(r) => Propagated::KeyframeRequest(self.id, r.mid, r.kind),
+                // Only a client whose offer had a data channel gets these, and `offer::parse` takes one only while
+                // `SfuConfig::game` is on.
+                Event::ChannelOpen(id, label) => {
+                    if label == game::CHANNEL && self.pad.is_none() {
+                        self.pad = Some(id);
+                    } else {
+                        self.rtc.direct_api().close_data_channel(id);
+                    }
+                    Propagated::Noop
+                }
+                Event::ChannelClose(id) if self.pad == Some(id) => {
+                    self.pad = None;
+                    Propagated::Pad(self.id, None)
+                }
+                // A game has nothing to say here.
+                Event::ChannelData(d) if self.pad == Some(d.id) && d.binary && !self.game => {
+                    Propagated::Pad(self.id, Some(d.data))
+                }
                 _ => Propagated::Noop,
             },
         }
@@ -393,6 +438,11 @@ impl Client {
             .map_or(Role::Voice, |t| t.role);
         if !role.shared() {
             return Propagated::MediaData(self.id, data, None);
+        }
+        // H.264 has no layers for a slow viewer here and not every app shows it, so a share stays VP8 (ADR 0026).
+        if !self.game && data.params.spec().codec == Codec::H264 {
+            stats.media_dropped(role.kind(), MediaDrop::NotSharing);
+            return Propagated::Noop;
         }
         // Read before the drop below: a dependency descriptor's structure rides on a keyframe, and a keyframe dropped
         // here (it beat the share's start to the SFU) must still teach the reader the layers, or every later frame reads
@@ -638,16 +688,50 @@ impl Client {
             chooser: Chooser::default(),
             top: 0,
             shift: (!role.shared()).then_some(0),
+            buffer: None,
         });
         self.tracks_changed = true;
     }
 
+    /// Send `message` to this game on its pad channel. A game that cannot be told to let go of the buttons is ended.
+    fn tell_game(&mut self, message: &[u8]) {
+        let Some(mut channel) = self.pad.and_then(|id| self.rtc.channel(id)) else {
+            return;
+        };
+        if !matches!(channel.write(true, message), Ok(true)) && message == game::GONE {
+            warn!("game {} does not take the pad's messages: ended", self.user);
+            self.rtc.disconnect();
+        }
+    }
+
+    /// `player` plays this game from now on, or nobody. What the one before held is let go of first.
+    pub fn set_player(&mut self, player: Option<ClientId>) {
+        self.tell_game(game::GONE);
+        self.player = player.map(|id| Player::new(id, Instant::now()));
+    }
+
+    /// `message` came from the player's pad. None: their channel closed.
+    pub fn pad_in(&mut self, message: Option<&[u8]>) {
+        let Some(message) = message else {
+            return self.tell_game(game::GONE);
+        };
+        let taken = self
+            .player
+            .as_mut()
+            .and_then(|p| p.take(message, Instant::now()));
+        if let Some(state) = taken {
+            self.tell_game(&state);
+        }
+    }
+
+    /// `plays`: this client plays the game that `data` is the picture of.
     pub fn handle_media_data_out(
         &mut self,
         origin: ClientId,
         data: &MediaData,
         kind: MediaKind,
         layered: Option<&Layered>,
+        plays: bool,
         stats: &Counters,
     ) {
         // `origin` is sending, so it is still here and so are its tracks.
@@ -687,6 +771,12 @@ impl Client {
             .shift
             .get_or_insert_with(|| shift_from_zero(data.time));
         let time = MediaTime::new(data.time.numer() + shift, data.time.frequency());
+        let track = &mut self.tracks_out[at];
+        track.buffer = Buffer::next(plays, track.buffer);
+        let writer = match track.buffer.map(Buffer::bounds) {
+            Some((min, max)) => writer.playout_delay(min, max),
+            None => writer,
+        };
         if let Err(e) = writer.write(pt, data.network_time, time, data.data.clone()) {
             warn!("client {} write failed: {e:?}", self.user);
             stats.media_dropped(kind, MediaDrop::WriteFailed);
@@ -716,6 +806,7 @@ mod tests {
             user: "a".into(),
             mid: Mid::from(mid),
             role,
+            game: false,
         })
     }
 
