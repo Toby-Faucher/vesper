@@ -1965,11 +1965,11 @@ mod tests {
     fn the_socket_says_this_builds_protocol_and_features() {
         assert_eq!(
             ws_url("https://vesper.example.com"),
-            "wss://vesper.example.com/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv,tv_tabs"
+            "wss://vesper.example.com/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv,tv_tabs,game"
         );
         assert_eq!(
             ws_url("http://10.0.0.5:8080"),
-            "ws://10.0.0.5:8080/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv,tv_tabs"
+            "ws://10.0.0.5:8080/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv,tv_tabs,game"
         );
     }
 
