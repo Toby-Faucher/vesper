@@ -6,6 +6,7 @@ import { href } from '../route';
 import { navigate, session } from '../session.svelte';
 import { asked } from '../sound-claim';
 import { voice } from '../voice.svelte';
+import { loadTvRecent, saveTvRecent, withRecent } from './recent';
 
 // The TV of my call (ADR 0022). The server holds it and sends all of it on every change, so this only keeps the last one
 // and when it came. Part of the lazy call chunk, which loads before a join can finish: the first `tv_state` comes right
@@ -29,6 +30,8 @@ class Store {
   watching = $state(false);
   /** Why the server refused what I just did. */
   notice = $state('');
+  /** The addresses I typed before, for the start screen. */
+  recent = $state.raw<string[]>([]);
   /** The TV of the call I am in, or null while it is off. */
   get now(): Tv | null {
     return this.room !== null && this.room === voice.joinedRoom ? this.last : null;
@@ -46,6 +49,31 @@ export function setTheater(on: boolean): void {
   }
 }
 
+// What I typed is kept once the server took it: its answer is a new state, or an error. A state that was on its way
+// before the error keeps it too, so the error takes it out again.
+let typed = '';
+let undo = () => {};
+let account = '';
+function settle(): void {
+  typed = '';
+  undo = () => {};
+}
+function keep(): void {
+  const [was, id] = [tv.recent, account];
+  const set = (list: string[]) => saveTvRecent(storage, id, (tv.recent = list));
+  set(withRecent(was, typed));
+  typed = '';
+  undo = () => set(was);
+}
+export function loadRecent(userId: string): void {
+  account = userId;
+  tv.recent = loadTvRecent(storage, userId);
+}
+export function forgetRecent(userId: string): void {
+  settle();
+  saveTvRecent(storage, userId, (tv.recent = []));
+}
+
 export const hasTv = () => session.features.includes('tv');
 
 /** For every socket message. */
@@ -55,6 +83,7 @@ export function onTvMsg(m: ServerMsg): void {
   if (m.tv && !tv.last) tv.open = true;
   if (!m.tv) tv.watching = false;
   Object.assign(tv, { room: m.room_id, last: m.tv, at: performance.now() });
+  if (typed) keep();
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -62,7 +91,10 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 export function sendTv(m: Extract<ClientMsg, { type: `tv_${string}` }>): void {
   clearTimeout(timer);
   tv.notice = '';
+  settle();
   asked((_, message) => {
+    undo();
+    settle();
     tv.notice = message;
     timer = setTimeout(() => (tv.notice = ''), 6000);
   });
@@ -71,9 +103,9 @@ export function sendTv(m: Extract<ClientMsg, { type: `tv_${string}` }>): void {
 
 /** What someone typed in the TV's field. A server from before the field gets a suggestion of the kind the text looks like. */
 export function sendText(text: string, new_tab: boolean): void {
-  if (session.features.includes('tv_tabs')) return sendTv({ type: 'tv_go', text, new_tab });
   const kind = /youtu\.?be/i.test(text) ? 'youtube' : tv.last?.files.includes(text) ? 'file' : 'web';
-  sendTv({ type: 'tv_suggest', kind, target: text, title: '' });
+  sendTv(session.features.includes('tv_tabs') ? { type: 'tv_go', text, new_tab } : { type: 'tv_suggest', kind, target: text, title: '' });
+  typed = text;
 }
 
 /** The mouse and keyboard, for the TV's browser. No answer comes: the server drops what it does not take. */

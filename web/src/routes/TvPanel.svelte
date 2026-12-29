@@ -21,6 +21,7 @@
   import TvBar from './TvBar.svelte';
   import TvCountdown from './TvCountdown.svelte';
   import TvScreen from './TvScreen.svelte';
+  import TvStart from './TvStart.svelte';
   import TvYouTube from './TvYouTube.svelte';
   // The call's TV (ADR 0022), beside the chat: what is on, the remote, and the list people vote on. The server decides
   // everything; a button hidden here is one it would refuse. Controls sit around the picture, never on it: a browser's own
@@ -111,7 +112,8 @@
 <section class="tv flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto px-4 pt-2 pb-3" class:theater={store.theater} aria-label="Vesper TV">
   {#if store.notice}<Status kind="error">{store.notice}</Status>{/if}
 
-  {#if bar && mine}<TvBar {tv} {mine} />{/if}
+  <!-- Above the picture for the holder; also for everyone while nothing is on, where the start screen points to it. -->
+  {#if bar && (mine || !tv.now)}<TvBar {tv} {mine} focus={mine && !tv.now} />{/if}
   {#if screen}
     <TvScreen userId={tv.screen} {mine} bar={controls} />
   {:else if tv.now?.kind === 'countdown'}
@@ -119,15 +121,12 @@
   {:else if tv.now}
     {#key tv.now.id}<TvYouTube item={tv.now} clock={tv.clock} at={store.at} {mine} />{/key}
   {:else}
-    <div class="screen flex shrink-0 flex-col items-center justify-center gap-1 rounded-md border border-subtle text-center">
-      <p class="text-sm text-fg-2">Nothing is on.</p>
-      <p class="text-xs text-fg-3">{mine && bar ? 'Type where to go above. What the others suggest' : 'Suggest something below. It'} opens when more than half of the call votes for it.</p>
-    </div>
+    <TvStart {tv} {mine} me={me?.user_id ?? ''} oncountdown={() => (counting = true)} />
   {/if}
   {#if !screen}{@render controls()}{/if}
-  {#if bar && !mine}<TvBar {tv} {mine} />{/if}
+  {#if bar && !mine && tv.now}<TvBar {tv} {mine} />{/if}
   {#if counting || !bar}
-    <form class="flex shrink-0 flex-wrap items-center gap-2" aria-label="Suggest a countdown" onsubmit={suggest}>
+    <form class="flex shrink-0 flex-wrap items-center gap-2" aria-label="Suggest a countdown" onsubmit={suggest} {@attach (f) => void (counting && f.querySelector('input')?.focus())}>
       <div class="min-w-40 flex-1"><TextInput aria-label="What to watch" placeholder="What to watch, for example a show and episode" maxlength={120} required bind:value={title} /></div>
       <div class="min-w-40 flex-1"><TextInput aria-label="Link" placeholder="https:// link (optional)" maxlength={1000} bind:value={target} /></div>
       <Button type="submit">Suggest</Button>
@@ -156,5 +155,4 @@
     .theater { flex: 1; max-height: none; }
   }
   .queue { max-height: 9.5rem; overflow-y: auto; }
-  .screen { aspect-ratio: 16 / 9; max-height: 55vh; background: var(--bg-raised); }
 </style>

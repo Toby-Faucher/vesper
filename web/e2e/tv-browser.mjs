@@ -637,6 +637,27 @@ try {
     await tv(b).getByText('Nothing is on.').waitFor();
     await shot(b, '20-nothing-on');
     console.log('the last tab closes the browser: ok');
+    // The start screen: the field has the focus, and what bob typed before is one press away, for bob only.
+    assert.ok(await address(b).evaluate((e) => e === document.activeElement), 'the field has no focus on the start screen');
+    const again = tv(b).getByRole('list', { name: 'Go there again' });
+    // The last tab of what was just opened goes, and the start screen is back.
+    const shut = async () => {
+      await tabs.getByRole('button', { name: /^Close / }).click();
+      await tv(b).getByText('Nothing is on.').waitFor();
+    };
+    await address(b).fill(`${page}again`);
+    await b.keyboard.press('Enter');
+    await front('Page /again');
+    await shut();
+    const offered = (await again.getByRole('button').allTextContents()).map((t) => t.trim());
+    assert.ok(offered[0].endsWith('/again') && offered.every((t) => t.includes('.') && !t.includes('netflix') && !t.startsWith('file:')), `offered: ${offered}`);
+    assert.ok(!(await tv(a).getByRole('list', { name: 'Suggest again' }).allTextContents()).join().includes('/again'), 'alice sees what bob typed');
+    await again.getByRole('button').first().click();
+    await front('Page /again');
+    await shut();
+    await tv(b).getByRole('button', { name: 'Forget these' }).click();
+    assert.equal(await again.count(), 0);
+    console.log('the start screen: focus, going there again, and forgetting: ok');
     await address(b).fill(page);
     await b.keyboard.press('Enter');
     await playing(b);
