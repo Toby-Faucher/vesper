@@ -7,7 +7,7 @@ reads them once at start; changing one needs a restart. A bad value (for example
 Fixed, not configurable: the room size cap (12, `max_room_size`) and the WebSocket ping period (25 s, `ping_interval`).
 
 With Docker, only the variables listed under `environment:` in `compose.yaml` reach the server; a line in `.env` alone does nothing.
-`deploy/compose.yaml` lists `VESPER_ORIGIN`, `VESPER_PUBLIC_HOST`, `VESPER_TV_TOKEN_SHA256` and `VESPER_YOUTUBE_API_KEY`, each filled from `.env`.
+`deploy/compose.yaml` lists `VESPER_ORIGIN`, `VESPER_PUBLIC_HOST`, `VESPER_TV_TOKEN_SHA256`, `VESPER_GAME_TOKEN_SHA256` and `VESPER_YOUTUBE_API_KEY`, each filled from `.env`.
 For any other, add a line. `docker compose config` prints the values, secrets too: use it with `-q`.
 
 ## Server (`vesper-server`)
@@ -36,6 +36,7 @@ For any other, add a line. `docker compose config` prints the values, secrets to
 | `VESPER_DEV_AUTOLOGIN` | **Staging only.** A username: every visitor without a session (`GET /api/me`, and `POST /api/login` with any name and password) gets a new session for that account, with no password. The server refuses to start with it unless `VESPER_ENV=staging`, and logs a warning at start and at each sign in. Until the account exists nobody is signed in. Never set it on a real server. See [deploy.md](deploy.md#staging). Empty counts as unset. | unset | `config.rs`, `api_accounts.rs` |
 | `VESPER_ENV` | Only `staging` means something: it allows `VESPER_DEV_AUTOLOGIN`. | unset | `config.rs` |
 | `VESPER_TV_TOKEN_SHA256` | Turns on the TV's browser ([tv.md](tv.md)): the SHA-256, as 64 hex characters, of the token its machine signs in to `/ws/tv` with. `vesper-server tv-token` makes a token and prints this line. Unset: there is no such endpoint, and a call's TV has no websites or video files. Another value stops the server. Empty counts as unset. | unset (off) | `config.rs` |
+| `VESPER_GAME_TOKEN_SHA256` | Turns on game night ([game-night.md](game-night.md)): the SHA-256, as 64 hex characters, of the token the game's machine signs in to `/ws/game` with. `vesper-server game-token` makes a token and prints this line. Unset: there is no such endpoint, the relay takes no H.264 and no gamepad, and no client hears of games. Another value stops the server. Empty counts as unset. | unset (off) | `config.rs` |
 | `VESPER_YOUTUBE_API_KEY` | A secret. Turns YouTube on for a call's TV ([ADR 0022](decisions/0022-vesper-tv.md)): a key for the YouTube Data API v3, with which the server asks YouTube about each suggested video. It goes to `www.googleapis.com` in a header only, never to a log or a client. Restrict it to that API and to the server's address. Unset or empty: the TV refuses YouTube links and says so. | unset (off) | `config.rs`, `youtube.rs` |
 | `VESPER_YOUTUBE_API_STUB` | **Tests only.** `ip:port` on loopback, asked over plain http in place of YouTube. Another address stops the server. | unset | `config.rs`, `youtube.rs` |
 | `RUST_LOG` | Logs go to stderr. Log filter in `tracing_subscriber` `EnvFilter` syntax, for example `info,vesper_sfu=debug`. | `info` | `main.rs` |

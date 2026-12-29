@@ -4,7 +4,7 @@ import type { Feature } from './gen/Feature';
 export const PROTOCOL = 3;
 
 /** Every feature this app asks for: `vesper_protocol::Feature::ALL`, in that order. */
-export const FEATURES: readonly Feature[] = ['custom_emoji', 'polls', 'soundboard', 'share_sound', 'tv', 'tv_tabs'];
+export const FEATURES: readonly Feature[] = ['custom_emoji', 'polls', 'soundboard', 'share_sound', 'tv', 'tv_tabs', 'game'];
 
 /** The socket upgrade's query, so the server knows what this app reads. */
 export const WIRE_QUERY = `protocol=${PROTOCOL}&features=${FEATURES}`;

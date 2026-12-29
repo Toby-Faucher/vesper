@@ -102,8 +102,8 @@ impl Orders {
     }
 }
 
-/// Whether `h` carries the TV's token. The compared values are hashes, so the time it takes says nothing of the token.
-fn allowed(h: &HeaderMap, want: &[u8; 32]) -> bool {
+/// Whether `h` carries the machine's token. The compared values are hashes, so the time it takes says nothing of the token.
+pub(crate) fn allowed(h: &HeaderMap, want: &[u8; 32]) -> bool {
     h.get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))

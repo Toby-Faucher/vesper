@@ -38,6 +38,7 @@ fn config(data: &TempDir) -> Config {
         sounds_add: vesper_protocol::Role::Member,
         dev_autologin: None,
         tv_token_sha256: None,
+        game_token_sha256: None,
         youtube_key: None,
         youtube_stub: None,
     }

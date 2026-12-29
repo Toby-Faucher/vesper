@@ -42,6 +42,10 @@ pub enum Kind {
     TvBox,
     /// What the TV's machine says of its tabs. What is over it is dropped.
     TvTabs,
+    /// Bringing a game in, and its pad. Key: user id.
+    Game,
+    /// Each connection and each message of the game's machine. One key, as for the TV's.
+    GameBox,
 }
 
 impl Kind {
@@ -72,6 +76,8 @@ impl Kind {
             Kind::TvBox => (20.0, s(1)),
             // The machine waits 300 ms between two.
             Kind::TvTabs => (20.0, Duration::from_millis(250)),
+            Kind::Game => (10.0, Duration::from_millis(500)),
+            Kind::GameBox => (20.0, s(1)),
         }
     }
 }

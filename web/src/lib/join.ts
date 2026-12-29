@@ -25,6 +25,8 @@ export async function joinRoom(
     dtx?: boolean;
     /** Offer an m-line for a share's sound, which also gets us others'. Only where `hello.features` has `share_sound`. */
     sound?: boolean;
+    /** Offer the data channel a gamepad goes out on (ADR 0026). Only where `hello.features` has `game`. */
+    pad?: boolean;
     onError?: (e: Error) => void;
     /** `id` is the sender's user_id: their voice, their screen and its sound share it, told apart by kind. */
     onRemoteStream?: (id: string, s: MediaStream, kind: Kind) => void;
@@ -41,6 +43,8 @@ export async function joinRoom(
   pc: RTCPeerConnection; peers: Peer[]; userId: string; off: () => void; video: RTCRtpSender;
   /** The sender of my share's sound, with `opts.sound`. */
   sound?: RTCRtpSender;
+  /** The gamepad's channel, with `opts.pad`. */
+  pad?: RTCDataChannel;
   /** The mids of share sound, mine and others': their stats are not a voice's. */
   soundMids: ReadonlySet<string>;
   /** The call's number for `resume` (0 from an older server: no resume). */
@@ -73,6 +77,9 @@ export async function joinRoom(
   const video = addShareSender(pc);
   // Its sound's, after it: the second audio m-line is what makes it that. Also with no track until a share has sound.
   const sound = opts.sound ? pc.addTransceiver('audio', { direction: 'sendonly' }).sender : undefined;
+
+  // A late state of the pad is worth nothing: lost ones are not sent again, and none waits for one before it.
+  const pad = opts.pad ? pc.createDataChannel('pad', { ordered: false, maxRetransmits: 0 }) : undefined;
 
   // Each sender's current track per kind, keyed `kind:user_id` (the SFU labels MSID with the user_id). Every new track gets
   // a stream of its own: after a rejoin Firefox reuses the MediaStream with that id and keeps the old, ended track in it.
@@ -174,7 +181,7 @@ export async function joinRoom(
       ice?.stop();
       off();
     };
-    return { pc, peers, userId: user_id, off: end, video, sound, soundMids, session, rebind };
+    return { pc, peers, userId: user_id, off: end, video, sound, pad, soundMids, session, rebind };
   } catch (e) {
     ice?.stop();
     off();

@@ -13,8 +13,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
 use vesper_protocol::compat::{Refusal, TooOld, Wire};
 use vesper_protocol::{
-    CLOSE_SESSION_ENDED, CLOSE_STALLED, CLOSE_UNSUPPORTED, ClientMsg, ErrorCode, MAX_MSG_BYTES, Me,
-    Role, ServerMsg, ShareInfo, TvKind, UserInfo, youtube_id,
+    CLOSE_SESSION_ENDED, CLOSE_STALLED, CLOSE_UNSUPPORTED, ClientMsg, ErrorCode, Feature,
+    MAX_MSG_BYTES, Me, Role, ServerMsg, ShareInfo, TvKind, UserInfo, youtube_id,
 };
 use vesper_store::{StoreError, now_ms};
 
@@ -301,6 +301,7 @@ pub async fn upgrade(
     };
     // The protocol is picked after the session check, so only a signed-in client learns the server's version.
     let wire = match Wire::negotiate(q.protocol.as_deref(), q.features.as_deref()) {
+        Ok(w) if st.app.cfg.game_token_sha256.is_none() => w.without(Feature::Game),
         Ok(w) => w,
         Err(Refusal::BadProtocol) => {
             st.stats.refuse(Refused::BadProtocol);
@@ -743,6 +744,10 @@ impl Calls {
                 st.app.voice.tv_input(&j.user_id, j.session, input);
                 None
             }
+            (
+                Ok(m @ (ClientMsg::GameOn | ClientMsg::GameOff | ClientMsg::GamePad { .. })),
+                Some(j),
+            ) => game(st, j, m).await.err(),
             // Ends the call and the connection check, whichever runs.
             (Ok(ClientMsg::Leave), j) if j.is_some() || self.check.is_some() => {
                 self.end(st, tx);
@@ -892,6 +897,28 @@ async fn tv(
     st.app
         .voice
         .tv(&j.user_id, j.session, moderator, msg)
+        .map_err(|(code, text)| (code, text.into()))
+}
+
+/// A game message: the rate limit first, then the role as it is now. The rest is checked in `Voice::game`.
+async fn game(st: &WsState, j: &JoinResult, msg: ClientMsg) -> Result<(), (ErrorCode, String)> {
+    let limits = &st.app.limits;
+    // Taking the pad back is never refused for having asked too much: it is the way to stop someone.
+    let back = matches!(
+        msg,
+        ClientMsg::GameOff | ClientMsg::GamePad { user_id: None }
+    );
+    if !back && limits.check(Kind::Game, &j.user_id, limits.now()).is_err() {
+        let why = "Too many game requests. Wait a moment.";
+        return Err((ErrorCode::RateLimited, why.into()));
+    }
+    let user = st.app.store.user(&j.user_id).await.map_err(|e| {
+        tracing::error!("game: store: {e}");
+        (ErrorCode::Internal, describe(ErrorCode::Internal).into())
+    })?;
+    st.app
+        .voice
+        .game(&j.user_id, j.session, user.role != Role::Member, msg)
         .map_err(|(code, text)| (code, text.into()))
 }
 
