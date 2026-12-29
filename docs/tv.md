@@ -159,9 +159,9 @@ two Chromium in another virtual machine on the same host, so the network adds ne
 | Processor, moving test page | about 40 % of both cores |
 | Processor, 1080p 60 fps VP9 film | 62 to 67 % of both cores on average, 86 % for the second it starts |
 | Processor, no page | 1 % |
-| The ad blocker: memory used in the machine, one page of our own | 490 MB with it, 454 MB without |
+| The ad blocker: memory used in the machine, one page of our own | 490 to 508 MB with it, 454 to 472 MB without |
 | The ad blocker: memory of the browser alone, light pages, 1 and 5 tabs | 359 and 470 MB with it, 290 and 340 MB without |
-| The ad blocker: from asking for a page to its first request | 0.49 s with it, 0.48 s without (median of 5) |
+| The ad blocker: from asking for a page to its first request | 0.49 to 0.51 s with it, 0.45 to 0.48 s without (medians of 5, two runs) |
 | From the start of the CD image to its server | 19 to 25 s, a 931 MB image (911 MB without the ad blocker) |
 | Picture sent, film | 30 fps, 4.8 to 5.4 Mbps (the default ceiling, `VESPER_TV_KBPS`) |
 | Picture sent, test page | 30 fps, 0.5 to 0.8 Mbps |
@@ -174,7 +174,7 @@ The browser's memory was measured on bawn itself, in a control group with the pa
 IMDb's "are you human" page as the sixth). With a limit of 620 MB the kernel ended two of the pages, and the browser and its other tabs went on.
 
 The rows about the ad blocker are from 2026-12-29. The browser alone was measured on bawn itself, outside the machine. The mode before the strongest, without the
-list for cookie banners, took 330 and 404 MB there. With the ad blocker the end to end test used 1589 MB at the most, with 380 MB left. The other rows are from before it.
+list for cookie banners, took 330 and 404 MB there. With the ad blocker the end to end test used 1614 MB at the most, with 355 MB left. The other rows are from before it.
 
 Checked in that test: ads and trackers of a page of ours do not load, from the first page and in a new tab, and its own content does; without the ad blocker they all come. Checked too: a page's user, the agent, and root with the inside wall gone reach no home, tailnet, metadata or host address, nor the home's own public one,
 and all of those answer once the outside wall is taken away. Files outside the video folder, Chromium's own pages and YouTube do not open,
