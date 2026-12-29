@@ -22,7 +22,7 @@ Decision:
   Chromium goes on; that tab loads again when it is shown.
 - **Tabs that are not shown are frozen**: no scripts and no sound. A video in one is paused, and stays so until someone plays it.
 - **Chromium mutes them too.** A page that is busy without end never hears that it is frozen, and played on. Only an extension may mute a tab. Our policy lets
-  none in, and that stays. Chromium has one built in ("Google Hangouts"), with a worker that only the pipe can reach, so the program has that one do it, twice a
+  none in but the ad blocker ([0025](0025-tv-ad-blocker.md)), and that stays. Chromium has one built in ("Google Hangouts"), with a worker that only the pipe can reach, so the program has that one do it, twice a
   second and at each change. The mute is the browser's own, so no page can undo it. Until that worker has answered, there is one tab at most.
 - **A browser that cannot mute any more is started again**, at the page on the screen; the other tabs go. The kernel may end that worker when the memory runs out, and Chromium does not
   bring it back: a hidden tab could be heard, and a tab that was muted stayed silent. The program waits about 3 seconds. A new browser whose worker never answers has one tab and is not

@@ -87,7 +87,7 @@ fn is_page(info: &Value) -> Option<bool> {
 }
 
 /// A worker of an extension that is a part of Chromium and is always there. An extension may mute tabs, which nothing else can, and
-/// the policy lets in no other one. Only the DevTools pipe gets to it.
+/// the only other one that the policy lets in is the ad blocker (`tv/nix/adblock`), which is left alone. Only the DevTools pipe gets to it.
 const WORKER: &str = "chrome-extension://nkeimhogjdpnpccoofpliimaahmaaome/";
 /// Asked this often without an answer, it is taken for one that gives none.
 const PATIENCE: u8 = 6;

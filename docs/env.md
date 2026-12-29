@@ -59,6 +59,7 @@ Set by `tv/nix/module.nix`; [tv.md](tv.md) says what the machine is. The first s
 | `VESPER_TV_DIR` | The folder the agent and the stage share: their socket, the sound server's, and the screen's memory. | `/run/vesper-tv` | `tv/src/main.rs` |
 | `VESPER_TV_VIDEOS` | The folder of video files. Both read it. | `/videos` | `tv/src/main.rs` |
 | `VESPER_TV_CHROMIUM` | The browser to run (page). | `chromium` | `tv/src/stage.rs` |
+| `VESPER_TV_PROFILE` | A folder that each page's new profile is a copy of (page). The machine has the ad blocker in it. Unset: an empty profile, and no ad blocker. | unset | `tv/src/stage.rs` |
 | `VESPER_TV_PAGES` | The socket where systemd starts `vesper-tv page`, a service for each page (stage). Unset: the stage starts it itself, for tests. | unset | `tv/src/stage.rs` |
 
 ## Build and tooling

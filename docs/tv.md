@@ -18,7 +18,7 @@ everyone who watches  <-- share, VP8 and Opus -- server <-- UDP -- agent <-- scr
 `tv/` is one program with four roles, for two users of the machine:
 
 - `vesper-tv stage`, user `tv-browser`: the X screen (Xvfb) and the sound server. It runs nothing while no page is on.
-- `vesper-tv page`, user `tv-browser`: one Chromium with an empty profile in memory. In the machine each page is a systemd service of its
+- `vesper-tv page`, user `tv-browser`: one Chromium with a new profile in memory, which has the ad blocker in it and nothing else. In the machine each page is a systemd service of its
   own, one at a time. It steers the tabs over Chromium's DevTools pipe, which nothing else can reach
   ([ADR 0024](decisions/0024-tv-tabs-and-one-field.md)). When the page closes, systemd ends everything that it started, also what got out of Chromium's sandbox, and
   deletes its profile and its `/tmp`.
@@ -28,7 +28,7 @@ everyone who watches  <-- share, VP8 and Opus -- server <-- UDP -- agent <-- scr
 - `vesper-tv agent`, user `tv-agent`: has the token, talks to the server, encodes the screen and gives the input to X. It never runs a
   page, and the browser's user can read neither its token nor its memory.
 
-`tv/nix/module.nix` is the whole machine as a NixOS module: the services, the browser's policy (`tv/policy.json`), and the
+`tv/nix/module.nix` is the whole machine as a NixOS module: the services, the browser's policy (`tv/policy.json`), the ad blocker (`tv/nix/adblock`), and the
 firewall. `tv/nix/image.nix` makes a CD image of it.
 
 ## Tabs
@@ -41,6 +41,35 @@ Words that look like an address at home or a password are refused, not looked fo
 
 Five tabs at most. Tabs that are not shown are frozen, and Chromium mutes them, and a video in one stays paused when it is shown again. All of it is
 gone when the browser closes. A machine whose CD is from before tabs goes on without them: rebuild the CD to get them.
+
+## Ads
+
+The browser has an ad blocker, uBlock Origin Lite, in its strongest mode ([ADR 0025](decisions/0025-tv-ad-blocker.md)). It is on from the first page, in every
+tab, and nobody in the call sets anything up or sees anything of it. It stops requests to ad and tracker servers and hides what is left of an ad on the page. It
+also hides many cookie banners.
+
+**What still shows ads:**
+
+- **YouTube.** The TV does not show YouTube in this browser: each person's own browser or app has YouTube's own player, and `youtube.com` is blocked
+  in the machine. So YouTube's ads come as they do for that person anywhere else. A blocker in someone's own browser is theirs alone.
+- **Ads that a site sends from its own address**, like the rest of its page or inside its video, unless a list names them. Which sites that is was not tried.
+- **Ads newer than the image.** The lists change every few days, and the ones here stay as they were when the image was built.
+- **Files from the video folder.** Nothing is taken out of a film.
+- **Sites that object to a blocker** may show a notice, or nothing. We do nothing to hide the blocker from them. Its stock lists have some rules of that kind.
+
+Tested against pages of our own only. No claim is made about any real website.
+
+**What it may do.** It can read and change every page in this browser (`<all_urls>`), block requests, run its scripts in pages and keep its settings.
+That is as much as a page's own scripts can, for all sites at once, so its authors are trusted with what is typed on the TV. It has no right to
+downloads, the history, cookies, other extensions or programs. The firewall holds for it as for any page, and its profile goes with the page.
+
+**What a hostile page gains.** It can tell that the blocker is there, and its number. It cannot open the blocker's pages, in a frame, a window or by a redirect, and nothing it can say to it
+switches it off. A bug in the blocker's scripts would be one more way to reach other tabs of the same browser.
+
+**A site that breaks with it** cannot be opened without it yet. Until there is a way, that site needs someone's screen share.
+
+**New lists** come with a new image: put the newest version and its sha256 in `tv/nix/adblock/default.nix` (the command is at its top) whenever
+`tv/nix/nixpkgs.nix` gets a newer commit. The build stops if the blocker does not come up as it should, or if its manifest lets websites open something new.
 
 ## The two walls
 
@@ -101,7 +130,7 @@ that sends with an unusual first TTL. Check it from inside the machine when the 
    for `bridge`, `inet` and `arp`, then `qm destroy <id> --purge`.
 3. Delete `/etc/vesper-tv`, the two service files, the image and the seed, then `systemctl daemon-reload`. Take the machine's number out of the backup job's list.
 
-There is no login, no SSH and no update inside the machine. To update it, take a newer commit in `tv/nix/nixpkgs.nix`, build a new image
+There is no login, no SSH and no update inside the machine. To update it, take a newer commit in `tv/nix/nixpkgs.nix` and the newest ad blocker in `tv/nix/adblock/default.nix`, build a new image
 and restart from that. Do it often: the image's Chromium is as old as that commit. A restart
 forgets everything.
 
@@ -130,7 +159,10 @@ two Chromium in another virtual machine on the same host, so the network adds ne
 | Processor, moving test page | about 40 % of both cores |
 | Processor, 1080p 60 fps VP9 film | 62 to 67 % of both cores on average, 86 % for the second it starts |
 | Processor, no page | 1 % |
-| From the start of the CD image to its server | 21 to 25 s, a 911 MB image |
+| The ad blocker: memory used in the machine, one page of our own | 490 MB with it, 454 MB without |
+| The ad blocker: memory of the browser alone, light pages, 1 and 5 tabs | 359 and 470 MB with it, 290 and 340 MB without |
+| The ad blocker: from asking for a page to its first request | 0.49 s with it, 0.48 s without (median of 5) |
+| From the start of the CD image to its server | 19 to 25 s, a 931 MB image (911 MB without the ad blocker) |
 | Picture sent, film | 30 fps, 4.8 to 5.4 Mbps (the default ceiling, `VESPER_TV_KBPS`) |
 | Picture sent, test page | 30 fps, 0.5 to 0.8 Mbps |
 | From the last vote to the page | 1.1 to 1.6 s |
@@ -141,12 +173,15 @@ two Chromium in another virtual machine on the same host, so the network adds ne
 The browser's memory was measured on bawn itself, in a control group with the page service's limit (archive.org, Wikipedia, BBC, Vimeo, GitHub, and
 IMDb's "are you human" page as the sixth). With a limit of 620 MB the kernel ended two of the pages, and the browser and its other tabs went on.
 
-Checked in that test: a page's user, the agent, and root with the inside wall gone reach no home, tailnet, metadata or host address, nor the home's own public one,
+The rows about the ad blocker are from 2026-12-29. The browser alone was measured on bawn itself, outside the machine. The mode before the strongest, without the
+list for cookie banners, took 330 and 404 MB there. With the ad blocker the end to end test used 1589 MB at the most, with 380 MB left. The other rows are from before it.
+
+Checked in that test: ads and trackers of a page of ours do not load, from the first page and in a new tab, and its own content does; without the ad blocker they all come. Checked too: a page's user, the agent, and root with the inside wall gone reach no home, tailnet, metadata or host address, nor the home's own public one,
 and all of those answer once the outside wall is taken away. Files outside the video folder, Chromium's own pages and YouTube do not open,
 and a download leaves no file. The same holds for what the address bar is told to open, and no more than five tabs come up.
 Windows, links, back and forward from a page get to nothing blocked either: YouTube, Netflix, a home address as a plain number, inside an IPv6 address and behind a public name,
 files, Chromium's own pages, and `data:`. 25 pages of 400 MB, five at a time, do not end the TV (at the most 1724 MB used and 246 MB left; the kernel ended two of them). A page cannot be heard behind another tab with a small window (picture-in-picture),
 a named window, or by being busy without end, also in a frame of another site; and an address of 300 KB ends nothing.
 
-Not checked: a real graphics-heavy website, a film over 60 seconds, Firefox and the desktop app as viewers of the TV, viewers over the
+Not checked: the ad blocker on any real website, a real graphics-heavy website, a film over 60 seconds, Firefox and the desktop app as viewers of the TV, viewers over the
 internet, and all of it on Proxmox.
