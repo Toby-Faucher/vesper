@@ -17,6 +17,17 @@ export function whatsNew(seen: string | null, current: string, notes: readonly N
 
 export const RELEASE_NOTES: readonly Note[] = [
   {
+    version: '3.4.0',
+    items: [
+      'The TV\'s browser has tabs, once your server owner rebuilds the TV\'s machine.',
+      'One address bar takes a website, a search, a YouTube link or a file name.',
+      'With the remote, what you type opens at once. Others suggest and vote.',
+      'A tab that is not shown is paused and muted.',
+      'Where the TV can open things, the countdown is behind its own button.',
+      'On a phone, the chat now sits under the TV.',
+    ],
+  },
+  {
     version: '3.3.0',
     items: [
       'Desktop: the app now shows the call\'s TV, and you can vote from it.',

@@ -116,6 +116,13 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
   - **Fixes**: when the TV refuses something, the web app says why (#372). `deploy/compose.yaml` passes the TV's settings to the server, and two tests no longer fail by chance (#375).
   - **Benchmark**: [v3.3.0](benchmarks/v3.3.0.md). It reads FAIL because the v3.2.0 report it compares against was taken on a busy machine. Run back to back on a quiet bawn, v3.3.0 has no regression against v3.2.0: see "Rechecked" at its end.
   - Not verified: YouTube with a real API key, with advertisements, or in Firefox or Safari; the TV's browser on Proxmox, over the internet, or with a heavy real website; a website or video file on the TV seen in the desktop app; the desktop TV line on Windows; a container started from the new compose file; a real call with real microphones and speakers; and a real 3.3.0 app against a real 3.2.0 server or the other way round.
+- **v3.4.0**: the TV's browser gets tabs and one address bar. Upgrade notes from v3.3.0: no migration, no new setting, no compose change, and `PROTOCOL` stays 3, so the apps and the server can be upgraded in any order. Tabs are a new feature on the wire (`tv_tabs`, with `tv_go` and `tv_tab`). **Rebuild the TV machine's CD to get tabs and the hardening below.** A CD built for v3.3.0 keeps working without them. What is in it:
+  - **Tabs and one address bar** (#377, [ADR 0024](decisions/0024-tv-tabs-and-one-field.md), [tv.md](tv.md)): whoever holds the remote has up to five tabs, back, forward, reload and one bar above the picture. The bar takes an address, a video file's name, a YouTube link or words to search for. The holder needs no vote for what they type; what others type is a suggestion with votes. A tab that is not shown is frozen and muted, and a video in it stays paused until played.
+  - **Layout**: where the TV has the bar, the countdown is behind a button. On a phone the chat sits under the TV.
+  - **Hardening**: closes a rare case where a page could be left behind on the TV's machine after a call.
+  - **Desktop app**: nothing changes in what it shows.
+  - **Benchmark**: [v3.4.0](benchmarks/v3.4.0.md).
+  - Not verified: tabs on a real TV machine, on Proxmox or over the internet; tabs with heavy real websites; the address bar in Firefox or Safari, or on a real phone; and a real call with real microphones and speakers.
 
 ## How a release is cut
 
