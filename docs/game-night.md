@@ -29,7 +29,9 @@ To turn it off, empty the variable and restart. Nothing is stored.
 - That person is its host. Under the picture they press **Give ... the pad**. It lists the people whose app can send one: the web app, for now.
 - The player connects a gamepad and presses a button on it, because a browser shows a pad only after that. They open the picture in full screen.
 - **Take the pad back** works at once, for the host and for any moderator. The player has **Give the pad back**.
+- When the connection of the host or the player to the server drops, the pad is taken back at once and nothing stays pressed. The call waits 60 seconds for them. When they are back, the host gives the pad again.
 - When the player leaves the call, everything they pressed is let go. When the host leaves, or presses **Turn off the game**, the game is out of the call.
+- When the game's own media connection breaks, even for a moment, or its sender joins again, the game leaves the call and nothing stays pressed. The host is told so, and brings it in again.
 - Nothing is pressed while the player's page is hidden or another window has the focus.
 
 ## What the player can send
@@ -44,7 +46,8 @@ without `seq`. One byte in its place means: nobody plays, let go of everything.
 - **The picture and the pad do not stop when the game is not in front.** If it quits or crashes, the player sees and steers what is behind it: Steam, or a desktop.
 - **Steam is signed in as you**, unless you gave the machine an account of its own: its store, its friends, its chats.
 - Some pads or settings open Steam with other buttons than Guide. A long press on Back does so in some streaming hosts. Not checked.
-- When the host's connection breaks without a goodbye, the call waits 60 seconds for it, and so does the game. When the player's does, the pad stays theirs that long, with nothing pressed.
+- **The server does not see every broken connection at once.** A closed one it does. When the host's network goes silent instead, the relay misses it after about 20 seconds and the server after at most 50, and until then the player plays on. Any moderator can take the pad back meanwhile. A player whose network is silent sends nothing, and the game lets go after 1 second.
+- **Whoever holds the game token can fill the server's memory**, with H.264 pictures that never end. The memory is freed when that connection ends. A person in the call cannot: the relay drops their H.264 before it is put together. So keep the token as safe as a password, and turn the setting off when you do not play.
 
 So stay in the call, watch, and have **Take the pad back** at hand.
 
@@ -52,7 +55,8 @@ So stay in the call, watch, and have **Take the pad back** at hand.
 
 - The desktop app shows no picture of it: it decodes VP8 only. It has the sound.
 - One game, one player at a time.
-- A game takes its whole bitrate for each viewer, and the server's limit for one share is 30 Mbit/s.
+- A game takes its whole bitrate of the server's upload for each viewer.
+- The server refuses a stream over 60 fps or 30 Mbit/s and says so to the host. Set the sender's machine below both.
 - Firefox: not verified with H.264.
 
 ## Measured

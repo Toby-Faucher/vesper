@@ -291,6 +291,19 @@ impl Client {
             .map(|p| p.spec().codec.kind())
     }
 
+    /// Whether the RTP packet `data` stops at the socket: H.264, or a repeat of it, from someone who is no game. A share
+    /// stays VP8 (ADR 0026), and str0m gathers the pieces of an H.264 frame without a limit, so it must not see them.
+    pub fn refuses(&self, data: &[u8]) -> bool {
+        if self.game || !matches!(data, [128..=191, second, ..] if !(192..=223).contains(second)) {
+            return false;
+        }
+        let pt = (data[1] & 0x7f).into();
+        let params = self.rtc.codec_config().params().iter();
+        params
+            .filter(|p| p.spec().codec == Codec::H264)
+            .any(|p| p.pt() == pt || p.resend() == Some(pt))
+    }
+
     pub fn poll_output(&mut self, out: &mut Writer<'_>, stats: &Counters) -> Propagated {
         if !self.rtc.is_alive() {
             return Propagated::Noop;
@@ -438,11 +451,6 @@ impl Client {
             .map_or(Role::Voice, |t| t.role);
         if !role.shared() {
             return Propagated::MediaData(self.id, data, None);
-        }
-        // H.264 has no layers for a slow viewer here and not every app shows it, so a share stays VP8 (ADR 0026).
-        if !self.game && data.params.spec().codec == Codec::H264 {
-            stats.media_dropped(role.kind(), MediaDrop::NotSharing);
-            return Propagated::Noop;
         }
         // Read before the drop below: a dependency descriptor's structure rides on a keyframe, and a keyframe dropped
         // here (it beat the share's start to the SFU) must still teach the reader the layers, or every later frame reads

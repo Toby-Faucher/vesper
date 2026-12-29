@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use str0m::media::{KeyframeRequestKind, Mid};
+use str0m::media::{KeyframeRequestKind, MediaKind, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::{Extension, dependency_descriptor as dd};
 use str0m::{Candidate, Input, Rtc};
@@ -199,6 +199,10 @@ fn route<'c>(
         return None;
     };
     stats.packet_in(classify(data, |pt| client.kind_of_pt(pt)));
+    if client.refuses(data) {
+        stats.media_dropped(MediaKind::Video, MediaDrop::NotSharing);
+        return None;
+    }
     let destination = client.local_addr_for(source, socket_addr);
     client.handle_input(receive(data, source, destination)?);
     Some(client)
@@ -522,5 +526,51 @@ fn forward_keyframe_request(
     };
     if let Some(origin) = clients.iter_mut().find(|c| c.id == track.origin) {
         origin.request_keyframe(track.mid, kind, Instant::now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use str0m::format::Codec;
+    use str0m::media::Direction;
+
+    use super::*;
+
+    /// Its packets and their repeats both: str0m gathers what comes either way.
+    #[test]
+    fn h264_stops_at_the_socket_unless_it_is_a_games() {
+        let mut app = Rtc::builder().enable_h264(true).build(Instant::now());
+        let mut change = app.sdp_api();
+        for kind in [MediaKind::Audio, MediaKind::Video] {
+            change.add_media(kind, Direction::SendOnly, None, None, None);
+        }
+        let offer = change.apply().unwrap().0.to_sdp_string();
+        let addr = "127.0.0.1:9".parse().unwrap();
+        let cfg = SfuConfig {
+            game: true,
+            ..Default::default()
+        };
+        let counters = Arc::default();
+        let joined = new_client("r", "a", &offer, &[addr], addr, &cfg, &counters);
+        let mut client = joined.unwrap().0;
+        let params = client.rtc.codec_config().params().to_vec();
+        let mut h264 = 0;
+        for p in &params {
+            for pt in std::iter::once(p.pt()).chain(p.resend()) {
+                let is = p.spec().codec == Codec::H264;
+                h264 += usize::from(is);
+                // With and without the marker bit.
+                for second in [*pt, *pt | 0x80] {
+                    assert_eq!(client.refuses(&[0x80, second, 0]), is, "{p:?}");
+                }
+            }
+        }
+        assert!(h264 >= 2, "a type and its repeats");
+        assert!(!client.refuses(&[0x80, 200, 0]), "RTCP");
+        assert!(!client.refuses(&[]));
+        client.game = true;
+        for p in &params {
+            assert!(!client.refuses(&[0x80, *p.pt(), 0]));
+        }
     }
 }

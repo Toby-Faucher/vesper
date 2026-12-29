@@ -63,7 +63,8 @@ pub(crate) fn classify(data: &[u8], kind_of: impl FnOnce(u8) -> Option<MediaKind
 pub enum MediaDrop {
     /// A force-muted user's audio.
     Muted,
-    /// Video from a session the server has not marked as sharing.
+    /// Video from a session the server has not marked as sharing. H.264 from a person counts here too, one per packet:
+    /// it stops at the socket.
     NotSharing,
     /// The video frame that cut a share for staying over `SfuConfig::share_ceiling_bps`. The frames after it count
     /// as [`MediaDrop::NotSharing`].

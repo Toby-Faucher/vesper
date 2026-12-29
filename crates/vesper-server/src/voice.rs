@@ -422,9 +422,14 @@ fn share_kbps(info: &ShareInfo) -> u64 {
 /// The lowest bitrate a share may ask for (kbps).
 const MIN_SHARE_KBPS: u32 = 500;
 
+/// The highest frame rate and bitrate (kbps) a share may ask for.
+pub const MAX_SHARE_FPS: u8 = 60;
+pub const MAX_SHARE_KBPS: u32 = 30_000;
+
 /// The frame rates and bitrates a share may ask for. The clients offer 5, 15, 30 and 60 fps (Sharp starts at 15).
 fn valid_share(info: &ShareInfo) -> bool {
-    (1..=60).contains(&info.fps) && (MIN_SHARE_KBPS..=30_000).contains(&info.bitrate_kbps)
+    (1..=MAX_SHARE_FPS).contains(&info.fps)
+        && (MIN_SHARE_KBPS..=MAX_SHARE_KBPS).contains(&info.bitrate_kbps)
 }
 
 fn sfu_error(who: &str, e: JoinError) -> ErrorCode {
@@ -763,8 +768,10 @@ impl Voice {
                 return;
             };
             m.away = Some(token);
+            let room = m.room;
             // Under the lock, like every SFU command that must not pass a leave.
             self.0.sfu.hold(user_id, true);
+            self.away_from_game(&mut st, room, user_id);
         }
         let grace = *self.0.grace.lock().unwrap_or_else(PoisonError::into_inner);
         let (voice, user_id) = (self.clone(), user_id.to_string());
@@ -834,7 +841,11 @@ impl Voice {
         }
         // Always: the TV may have been turned off meanwhile.
         tx.send(st.tv_msg(room.id));
-        tx.send(st.game_msg(room.id));
+        if st.has_game(room.id) {
+            st.send_game(room.id); // they can have the pad again
+        } else {
+            tx.send(st.game_msg(room.id));
+        }
         if changed {
             st.tell(&self.0.hub, room.id, state, &[tx]);
         }

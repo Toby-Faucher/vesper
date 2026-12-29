@@ -16,6 +16,7 @@ use vesper_protocol::{ErrorCode, FromGame, MAX_MSG_BYTES, ServerMsg, ShareInfo, 
 use crate::hub::outbox_for;
 use crate::limits::Kind;
 use crate::tvbox::allowed;
+use crate::voice::{MAX_SHARE_FPS, MAX_SHARE_KBPS};
 use crate::ws::WsState;
 
 /// Orders waiting for the machine. There are few: a machine this far behind is gone.
@@ -47,6 +48,14 @@ fn for_game(m: ServerMsg) -> Option<ToGame> {
         ServerMsg::Watchers { count } => Some(ToGame::Watchers { count }),
         _ => None,
     }
+}
+
+/// Why a stream over the limits of a share is not shown.
+fn too_much() -> String {
+    let mbit = MAX_SHARE_KBPS / 1000;
+    format!(
+        "The game's stream is over the limit of {MAX_SHARE_FPS} fps and {mbit} Mbit/s. Lower it, then bring the game in again."
+    )
 }
 
 async fn handle(mut socket: WebSocket, st: WsState) {
@@ -115,10 +124,11 @@ async fn handle(mut socket: WebSocket, st: WsState) {
                         if let Err(e) = voice.gamebox_share(id, info) {
                             tracing::warn!("the game could not be shown: {e:?}");
                             let why = match e {
-                                ErrorCode::ShareCap => "There is no room for the game: too much is shared in this call.",
-                                _ => "The game could not be shown.",
+                                ErrorCode::ShareCap => "There is no room for the game: too much is shared in this call.".into(),
+                                ErrorCode::BadMessage => too_much(),
+                                _ => "The game could not be shown.".to_string(),
                             };
-                            voice.gamebox_failed(id, e, why);
+                            voice.gamebox_failed(id, e, &why);
                         }
                     }
                     (bad, _) => {

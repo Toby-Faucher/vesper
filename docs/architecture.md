@@ -843,10 +843,12 @@ picks for a socket (`Wire::without`), and the SFU runs with `SfuConfig.game` fal
 - `voice/game.rs` holds who brought it in (`host`) and who has the pad (`player`), next to presence, and sends the whole `Game` as `game_state` on every change. `game_on` is a moderator's.
   `game_pad { user_id }` is the host's, for someone whose app has the feature and offered the channel (`Game.able`). `game_pad { user_id: null }` is for the host, a moderator or the player, and is never
   rate limited. `game_off` is for the host or a moderator. The role is read from the store for each message.
+  When the socket of the host or the player drops (`Voice::hold`), nobody has the pad, and who is away is not in `able`.
 - `game_on` tells the machine `open`; it answers with `join` and enters the call as "Game" (`SfuHandle::join_game`), then `share` starts an ordinary share with sound, at the rate it asks for or not at all.
+  A second `join` ends the game: the machine gets `close`.
   Its picture has the bare `user_id` as MSID stream id also with sound, so a browser does not hold it back to keep it in step with the sound, which has `<user_id>-share` as always.
 - In the SFU (`game.rs`, `client.rs`): a person's offer may have one data channel m-line. Of its channels the first one labelled `pad` is kept, and others are closed. `SfuHandle::set_player` says whose
-  messages reach the game. Each is checked, numbered and stripped of Guide (`Player::take`), and nothing else a channel brings is passed on. `Buffer` says which playout delay goes on a frame for whom.
+  messages reach the game. H.264 from anyone but the game is dropped in `room.rs` `route`, before str0m (`Client::refuses`). Each is checked, numbered and stripped of Guide (`Player::take`), and nothing else a channel brings is passed on. `Buffer` says which playout delay goes on a frame for whom.
 - The web app: `lib/game/pad.ts` reads the pad every 4 ms while it is mine and sends it on a change and ten times a second. `lib/game/state.svelte.ts` keeps the last `game_state`. `GameBar.svelte` is the row under the shared screens.
 
 Tests: `vesper-sfu/tests/game.rs` and its unit tests, `tests/signaling.rs` (the ones with `game` in their name; `without_the_setting_there_are_no_games` is the one for "off"), web `lib/game/pad.test.ts`.

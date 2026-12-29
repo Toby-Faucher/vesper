@@ -28,20 +28,29 @@ const moderator = () => !!session.state.me && session.state.me.user.role !== 'me
 /** Who may bring one in and turn it off. The server checks it. */
 export const canBring = () => hasGame() && moderator();
 
-/** For every socket message. */
-export function onGameMsg(m: ServerMsg): void {
-  if (m.type === 'game_state') Object.assign(game, { room: m.room_id, last: m.game });
+let timer: ReturnType<typeof setTimeout> | undefined;
+function notice(text: string): void {
+  clearTimeout(timer);
+  game.notice = text;
+  timer = setTimeout(() => (game.notice = ''), 6000);
 }
 
-let timer: ReturnType<typeof setTimeout> | undefined;
+/** For every socket message. */
+export function onGameMsg(m: ServerMsg): void {
+  if (m.type !== 'game_state') return;
+  // It went without a word of why, and I brought it in: its stream ended, or a moderator turned it off.
+  if (!m.game && game.now?.host === voice.userId && !ending && !game.notice) notice('The game left the call. If nobody turned it off, its stream or connection broke. Bring it in again.');
+  if (!m.game) ending = false;
+  Object.assign(game, { room: m.room_id, last: m.game });
+}
+
+/** I turned it off. */
+let ending = false;
 /** Sends a game message. The server's answer is the new state, or an error whose words show above the chat. */
 export function sendGame(m: Extract<ClientMsg, { type: `game_${string}` }>): void {
-  clearTimeout(timer);
   game.notice = '';
-  asked((_, message) => {
-    game.notice = message;
-    timer = setTimeout(() => (game.notice = ''), 6000);
-  });
+  ending = m.type === 'game_off';
+  asked((_, message) => notice(message));
   session.sig?.send(m);
 }
 

@@ -227,12 +227,13 @@ async fn only_a_game_may_send_h264() {
     h.set_sharing("a", true);
     h.watch("b", "a", true);
     a.use_h264();
-    a.send_video(10, 1000);
+    a.send_video(10, 20_000);
     let dropped = || {
         h.stats()
             .media_dropped(MediaKind::Video, MediaDrop::NotSharing)
     };
-    until("the drops", || dropped() >= 9).await;
+    // More drops than frames: the packets stop at the socket. str0m keeps an H.264 frame that never ends, without a limit.
+    until("the drops", || dropped() >= 100).await;
     assert_eq!(b.received_video().len(), 0);
 }
 

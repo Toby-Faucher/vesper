@@ -3,7 +3,8 @@
 //!
 //! The rule: a moderator brings the game in, and hands the pad to one person at a time. The game is theirs: when they leave
 //! the call it leaves too, so nobody plays on that machine while they are away. The pad comes back at once when they, any
-//! moderator or the player says so, and when the player leaves.
+//! moderator or the player says so, when the player leaves, and when the socket of the host or the player drops: a host
+//! without one could not take it back.
 
 use tokio::sync::mpsc;
 use vesper_protocol::{
@@ -37,6 +38,13 @@ struct OnGame {
     player: Option<String>,
 }
 
+impl super::Member {
+    /// Whether they can have the pad: their app sends one, and their socket is there.
+    fn plays(&self) -> bool {
+        self.can_play && self.away.is_none()
+    }
+}
+
 impl State {
     fn on_in(&self, room: i64) -> Option<(&GameBox, &OnGame)> {
         let b = self.game.as_ref()?;
@@ -50,7 +58,7 @@ impl State {
             let mut able: Vec<String> = self
                 .members
                 .iter()
-                .filter(|(_, m)| m.room == room_id && m.can_play)
+                .filter(|(_, m)| m.room == room_id && m.plays())
                 .map(|(id, _)| id.clone())
                 .collect();
             able.sort_unstable();
@@ -118,6 +126,18 @@ impl Voice {
             return self.end_game(st);
         }
         if played {
+            self.give_pad(st, None);
+        }
+        st.send_game(room);
+    }
+
+    /// The socket of `user_id` in `room`'s call dropped, and the call waits for a new one. If they play or are the host,
+    /// nobody has the pad until the host hands it out again.
+    pub(super) fn away_from_game(&self, st: &mut State, room: i64, user_id: &str) {
+        let Some((_, on)) = st.on_in(room) else {
+            return;
+        };
+        if on.host == user_id || on.player.as_deref() == Some(user_id) {
             self.give_pad(st, None);
         }
         st.send_game(room);
@@ -195,7 +215,7 @@ impl Voice {
                 if !shown {
                     return Err((ErrorCode::BadMessage, "The game has no picture yet."));
                 }
-                let able = |m: &super::Member| m.room == room && m.can_play;
+                let able = |m: &super::Member| m.room == room && m.plays();
                 if !st.members.get(&player).is_some_and(able) {
                     return Err((ErrorCode::BadMessage, "Their app cannot send a gamepad."));
                 }

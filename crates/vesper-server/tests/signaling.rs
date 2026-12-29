@@ -4398,20 +4398,32 @@ async fn with_pad(server: &TestServer, s: &Session, room: i64) -> (Conn, String)
     (c, id)
 }
 
-fn press(c: &Conn, seq: u32, buttons: u16) -> bool {
+fn pad_message(seq: u32, buttons: u16) -> [u8; 16] {
     let mut m = [0; 16];
     m[..4].copy_from_slice(&seq.to_le_bytes());
     m[4..6].copy_from_slice(&buttons.to_le_bytes());
-    c.client.send_message(&m)
+    m
+}
+
+fn press(c: &Conn, seq: u32, buttons: u16) -> bool {
+    c.client.send_message(&pad_message(seq, buttons))
 }
 
 /// Mo, a moderator, and bob in a call with a game on screen that mo brought in.
 async fn game_call(server: &TestServer) -> (Conn, String, Conn, String, GameMachine) {
-    let room = general(server).await;
     let mo = server.account("mo", Role::Moderator).await;
     let bob = server.account("bob", Role::Member).await;
-    let (mut a, a_id) = with_pad(server, &mo, room).await;
-    let (b, b_id) = with_pad(server, &bob, room).await;
+    game_call_of(server, &mo, &bob).await
+}
+
+async fn game_call_of(
+    server: &TestServer,
+    mo: &Session,
+    bob: &Session,
+) -> (Conn, String, Conn, String, GameMachine) {
+    let room = general(server).await;
+    let (mut a, a_id) = with_pad(server, mo, room).await;
+    let (b, b_id) = with_pad(server, bob, room).await;
     let mut m = GameMachine::connect(server).await;
     a.send(&ClientMsg::GameOn);
     m.play(20_000).await;
@@ -4525,9 +4537,79 @@ async fn a_game_whose_machine_goes_away_is_gone() {
     // A machine that wants more than the call has room for is told no, and so is the person who brought it in.
     let mut m = GameMachine::connect(&server).await;
     mo.send(&ClientMsg::GameOn);
-    m.play(60_000).await;
-    refused(&mut mo, ErrorCode::BadMessage).await;
+    m.play(40_000).await;
+    let why = mo.until("why", |m| matches!(m, ServerMsg::Error { .. }));
+    assert_matches!(why.await, ServerMsg::Error { message, .. } if message.contains("60 fps and 30 Mbit/s"));
     m.closed().await;
+}
+
+/// It lost its way to the relay in the middle of a game and joins on a new one. That is the end of the game, not a new
+/// start: whoever had the pad may have something pressed.
+#[tokio::test]
+async fn a_game_that_joins_again_is_out_of_the_call() {
+    let server = game_server().await;
+    let (mut mo, _, _bob, bob_id, mut m) = game_call(&server).await;
+    mo.send(&give(&bob_id));
+    game_until(&mut mo, "the pad", played_by(&bob_id)).await;
+    let again = FakeClient::game().unwrap();
+    let offer = again.offer().to_string();
+    m.send(&FromGame::Join { offer }).await;
+    game_until(&mut mo, "no game", Option::is_none).await;
+    m.closed().await;
+    wait_until("the machine is out", || {
+        server.state.voice.peers(|_| true).len() == 2
+    })
+    .await;
+}
+
+/// The socket of the host, or of bob who plays, dies in the middle of bob's press. The media of both goes on, so only the
+/// server can stop him.
+async fn a_socket_drops_while_bob_plays(host: bool) {
+    let server = game_server().await;
+    let room = general(&server).await;
+    let mo = server.account("mo", Role::Moderator).await;
+    let bob = server.account("bob", Role::Member).await;
+    let (mut a, _, b, b_id, m) = game_call_of(&server, &mo, &bob).await;
+    a.send(&give(&b_id));
+    game_until(&mut a, "the pad", played_by(&b_id)).await;
+    assert!(press(&b, 1, 1));
+    wait_until("the press", || m.buttons() == [Some(1)]).await;
+
+    let (a_client, b_client) = (a.client.clone(), b.client.clone());
+    let (gone, who, mut stays) = if host { (a, &mo, b) } else { (b, &bob, a) };
+    let (media, call) = (gone.client.clone(), gone.session);
+    gone.drop_abruptly();
+    let alone = |g: &Option<Game>| free_pad(g) && g.as_ref().is_some_and(|g| g.able.len() == 1);
+    let now = game_until(&mut stays, "nobody plays", alone).await;
+    assert_ne!(now.unwrap().able[0], who.user.user_id, "they are away");
+    // He presses on. When mo's app hears him, whose second packet goes 20 ms later, that is through the relay.
+    assert!(b_client.send_message(&pad_message(2, 2)));
+    let from = b_client.sent().len();
+    b_client.send_audio(2);
+    wait_until("bob is heard", || heard(&a_client, &b_client, from) == 2).await;
+
+    // Back on a new socket: they can have the pad and hand it out again, and only from then on he plays.
+    let mut back = Conn::open_at(&server, who, GAME_PATH, false, media).await;
+    back.send(&resume_msg(room, call));
+    let both = |g: &Option<Game>| g.as_ref().is_some_and(|g| g.able.len() == 2);
+    let now = game_until(&mut stays, "both are there", both).await;
+    assert!(free_pad(&now));
+    let mo = if host { &mut back } else { &mut stays };
+    mo.send(&give(&b_id));
+    game_until(mo, "the pad", played_by(&b_id)).await;
+    assert!(b_client.send_message(&pad_message(3, 4)));
+    wait_until("the new press", || m.buttons().last() == Some(&Some(4))).await;
+    assert_eq!(m.buttons(), [Some(1), None, Some(4)]);
+}
+
+#[tokio::test]
+async fn nobody_plays_while_the_hosts_socket_is_gone() {
+    a_socket_drops_while_bob_plays(true).await;
+}
+
+#[tokio::test]
+async fn a_player_whose_socket_is_gone_does_not_play() {
+    a_socket_drops_while_bob_plays(false).await;
 }
 
 #[tokio::test]
