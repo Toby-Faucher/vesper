@@ -249,7 +249,7 @@ async fn off_there_is_no_h264_no_delay_and_no_channel() {
     for sdp in [answer(off.clone()).await, answer(on.clone()).await] {
         // This client offers neither, so neither gets it.
         assert!(
-            !sdp.contains("H264") && !sdp.contains("playout-delay"),
+            !sdp.contains(" H264/90000") && !sdp.contains("playout-delay"),
             "{sdp}"
         );
         assert!(!sdp.contains("m=application"), "{sdp}");
@@ -279,8 +279,8 @@ async fn off_there_is_no_h264_no_delay_and_no_channel() {
         let Ok(Some(SfuEvent::Offer(sdp))) = offer else {
             panic!("no offer");
         };
-        assert_eq!(sdp.contains("H264"), has, "{sdp}");
+        assert_eq!(sdp.contains(" H264/90000"), has, "{sdp}");
         assert_eq!(sdp.contains("playout-delay"), has, "{sdp}");
-        assert!(sdp.contains("VP8") && !sdp.contains("m=application"));
+        assert!(sdp.contains(" VP8/90000") && !sdp.contains("m=application"));
     }
 }
