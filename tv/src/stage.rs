@@ -273,7 +273,8 @@ pub fn page() -> Result<(), String> {
     }
     // In memory and closed to the agent: a tmpfs of this service alone, or the stage's folder without systemd.
     let dir = std::env::var_os("RUNTIME_DIRECTORY").map_or_else(shared_dir, PathBuf::from);
-    let profile = fresh_profile(&dir).map_err(e)?;
+    let first = std::env::var_os("VESPER_TV_PROFILE").map(PathBuf::from);
+    let profile = fresh_profile(&dir, first.as_deref()).map_err(e)?;
     let mut chromium = Group::start(&mut browser(url, &profile)).map_err(e)?;
     let pipe = chromium.0.stdin.take().zip(chromium.0.stdout.take());
     let (mut to_browser, from_browser) = pipe.ok_or("Chromium has no pipe")?;
@@ -480,13 +481,35 @@ impl Stage {
     }
 }
 
-/// An empty profile folder: each page starts with nothing of the one before.
-fn fresh_profile(dir: &Path) -> std::io::Result<PathBuf> {
+/// Copies a folder. A link stays one, and the copy can be written to, unlike what comes from the Nix store.
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(to)?;
+    for f in std::fs::read_dir(from)? {
+        let f = f?;
+        let to = to.join(f.file_name());
+        let kind = f.file_type()?;
+        if kind.is_dir() {
+            copy(&f.path(), &to)?;
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(f.path())?, to)?;
+        } else {
+            std::fs::write(to, std::fs::read(f.path())?)?;
+        }
+    }
+    Ok(())
+}
+
+/// A new profile folder: each page starts with nothing of the one before. It is empty, or a copy of `first`: what the machine's image has
+/// ready, which is the ad blocker (`tv/nix/adblock`).
+fn fresh_profile(dir: &Path, first: Option<&Path>) -> std::io::Result<PathBuf> {
     let p = dir.join("profile");
     if p.exists() {
         std::fs::remove_dir_all(&p)?;
     }
-    std::fs::create_dir(&p)?;
+    match first {
+        Some(first) => copy(first, &p)?,
+        None => std::fs::create_dir(&p)?,
+    }
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700))?;
     Ok(p)
 }
@@ -605,6 +628,31 @@ mod tests {
         for none in ["", "file:///etc/passwd", "../x"] {
             assert_eq!(at(none), None, "{none}");
         }
+    }
+
+    #[test]
+    fn a_new_profile_is_a_copy_of_the_first() {
+        let dir = std::env::temp_dir().join(format!("vesper-tv-profile-{}", std::process::id()));
+        let first = dir.join("first");
+        std::fs::create_dir_all(first.join("Default")).unwrap();
+        let prefs = first.join("Default/Preferences");
+        std::fs::write(&prefs, "{}").unwrap();
+        std::fs::set_permissions(&prefs, std::fs::Permissions::from_mode(0o444)).unwrap();
+        std::os::unix::fs::symlink("/nowhere", first.join("Default/Extensions")).unwrap();
+        for _ in 0..2 {
+            let p = fresh_profile(&dir, Some(&first)).unwrap();
+            assert_eq!(
+                std::fs::read_link(p.join("Default/Extensions")).unwrap(),
+                Path::new("/nowhere")
+            );
+            // The page's own browser writes to it, and the next page has none of that.
+            let prefs = p.join("Default/Preferences");
+            assert_eq!(std::fs::read_to_string(&prefs).unwrap(), "{}");
+            std::fs::write(prefs, "used").unwrap();
+        }
+        let p = fresh_profile(&dir, None).unwrap();
+        assert_eq!(std::fs::read_dir(p).unwrap().count(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

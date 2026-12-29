@@ -2,7 +2,7 @@
 # host-wall.nft, and `world` is everything else: the Vesper server with two people in Chromium (web/e2e/tv-browser.mjs), the
 # home network, the tailnet, the metadata address and the public internet, all answering on port 80. Shows that the TV works
 # through both walls, that a page ends with all it started, that a page's user gets nowhere private, and that root in the machine does not either. Prints memory,
-# processor and delays. Needs KVM. From the repo root, after the usual release build and web build:
+# processor and delays. The ad blocker is tried with it and without it. Needs KVM. From the repo root, after the usual release build and web build:
 # `--arg call false` leaves the call out and only tries to get out.
 #   nix-build tv/nix/test.nix --argstr repo $PWD [--argstr video "/path/to/film.webm"] [--arg cores 2] [--arg memory 2048]
 { pkgs ? import ./nixpkgs.nix, repo, video ? null, cores ? 2, memory ? 2048, call ? true }:
@@ -33,6 +33,20 @@ let
       echo $(awk '/MemTotal|MemAvailable/ {print $2}' /proc/meminfo) $(head -1 /proc/stat | cut -d' ' -f3-10) >> /run/meter
       sleep 1
     done
+  '';
+  adblock = import ./adblock { inherit pkgs; };
+  # A page with two ads from ad servers, one that only its path tells, a box that only its class tells, and content of its own. Its title says what a
+  # person sees of it. The number behind `?` keeps apart what each tab asked for.
+  ads = pkgs.writeText "ads.html" ''
+    <!doctype html><title>waiting</title><h1 id=content>Content</h1><div id=box class=ad_line2>An ad</div>
+    <script>
+      const n = location.search.slice(1);
+      const add = (tag, src) => { const e = document.createElement(tag); e.src = src + n; document.body.append(e); };
+      add("script", "http://ads.doubleclick.net/server.js?ad"); add("img", "http://www.google-analytics.com/collect?tracker");
+      add("img", "/adserver/banner_ads/path.gif?ad"); add("script", "/content.js?own");
+      const seen = id => document.getElementById(id).offsetHeight > 0;
+      setInterval(() => { document.title = `content ''${seen("content")}, ad ''${seen("box")}`; }, 200);
+    </script>
   '';
   # Asks for a page as the stage does, says what came back, and holds it until it is stopped.
   hold = pkgs.writeText "hold.py" ''
@@ -237,7 +251,7 @@ pkgs.testers.runNixOSTest {
     services.dnsmasq = {
       enable = true;
       resolveLocalQueries = false;
-      settings = { no-resolv = true; address = [ "/site.test/203.0.113.10" "/vesper.test/203.0.113.20" "/inside.test/10.77.0.1" "/youtube.com/203.0.113.10" ]; };
+      settings = { no-resolv = true; address = [ "/site.test/203.0.113.10" "/vesper.test/203.0.113.20" "/inside.test/10.77.0.1" "/youtube.com/203.0.113.10" "/doubleclick.net/203.0.113.10" "/google-analytics.com/203.0.113.10" ]; };
     };
     fonts.packages = [ pkgs.dejavu_fonts ];
     environment.systemPackages = [ pkgs.nodejs pkgs.python3 ];
@@ -369,21 +383,53 @@ pkgs.testers.runNixOSTest {
     tv.wait_until_succeeds("test -S /tmp/.X11-unix/X7")
     tv.succeed("systemd-run --unit=on3 --uid=tv-agent -- ${lib.getExe pkgs.python3} ${guard}")
     tv.wait_until_succeeds("test -S /run/vesper-tv/stage", timeout=10)
-    def steer(*to):
-        return json.loads(tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -- ${lib.getExe pkgs.python3} ${steer} http://site.test/ " + " ".join(f"'{t}'" for t in to)))
+    def steer(*to, first="http://site.test/"):
+        return json.loads(tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -- ${lib.getExe pkgs.python3} ${steer} " + " ".join(f"'{t}'" for t in [first, *to])))
     tabs = steer("http://site.test/second", "file:///etc/passwd", "chrome://settings", "javascript:1", "../etc/passwd", "http://youtube.com/watchme", "http://10.77.0.1/home")
     print(tabs)
     assert asked("/second") == 1 and asked("/watchme") == 0 and asked("/home") == 0, "the address bar opens what is blocked"
     assert [t["url"] for t in tabs] == ["http://site.test/", "http://site.test/second", "http://youtube.com/watchme", "http://10.77.0.1/home"], "an address that is no website got to Chromium"
     assert len(steer(*[f"http://site.test/n{i}" for i in range(12)])) == 5, "the cap does not hold"
-    tv.succeed("systemctl stop on3 screen7b")
-    tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv", timeout=6)
     print("the address bar opens nothing that is blocked: ok")
 
-    # The browser's own rules, with the same user and policy. What a page shows is told by its screen: the page Chromium puts in
+    # The ad blocker, from the first page of a new profile, and in a new tab. Then the same without it: the ads are there.
+    world.succeed("cp ${ads} /shots/ads.html")
+    def ads(n):
+        """What two tabs asked for and showed, the seconds to the first page, and the memory with it on, in MB."""
+        tabs = steer(f"http://site.test/ads.html?{n}b", first=f"http://site.test/ads.html?{n}a")
+        assert [t["url"] for t in tabs] == [f"http://site.test/ads.html?{n}{t}" for t in "ab"], f"other tabs than the two: {tabs}"
+        lines = world.succeed("journalctl -u web80 -o cat")
+        got = {what: sum(f"{what}{n}{t} " in lines for t in "ab") for what in ["server.js?ad", "collect?tracker", "path.gif?ad", "content.js?own"]}
+        took, memory = [], []
+        for i in range(5):
+            start = float(world.succeed("date +%s.%N"))
+            tv.succeed(f"systemd-run --unit=timed --uid=tv-browser -- ${lib.getExe pkgs.python3} ${hold} http://site.test/ads.html?{n}t{i}")
+            world.wait_until_succeeds(f"journalctl -u web80 -o cat | grep -F 'ads.html?{n}t{i} '", timeout=20)
+            took.append(float(world.succeed(f"journalctl -u web80 -o short-unix | grep -F 'ads.html?{n}t{i} ' | head -1 | cut -d' ' -f1")) - start)
+            tv.sleep(5)
+            memory.append(int(tv.succeed("awk '/MemTotal/ {t=$2} /MemAvailable/ {print int((t-$2)/1024)}' /proc/meminfo")))
+            tv.succeed("systemctl stop timed")
+            tv.wait_until_succeeds("test ! -e /run/tv-page", timeout=6)
+        return got, [t["title"] for t in tabs], sorted(took)[2], sorted(memory)[2]
+    nothing = {"server.js?ad": 0, "collect?tracker": 0, "path.gif?ad": 0, "content.js?own": 2}
+    got, titles, took, memory = ads("with")
+    print(f"with the ad blocker: {got}, {titles}; first page after {took:.2f} s, {memory} MB used in the machine")
+    assert got == nothing and titles == ["content true, ad false"] * 2, "an ad came through, or the page's own content did not"
+    tv.succeed("mkdir -p /run/plain /run/systemd/system/vesper-tv-page@.service.d && cp ${../policy.json} /run/plain/vesper-tv.json && mount --bind /run/plain /etc/chromium/policies/managed")
+    tv.succeed("printf '[Service]\nUnsetEnvironment=VESPER_TV_PROFILE\n' > /run/systemd/system/vesper-tv-page@.service.d/plain.conf && systemctl daemon-reload")
+    got, titles, took, memory = ads("without")
+    print(f"without it: {got}, {titles}; first page after {took:.2f} s, {memory} MB used in the machine")
+    assert got == {what: 2 for what in nothing} and titles == ["content true, ad true"] * 2, "without the blocker there is no ad either: this proves nothing"
+    tv.succeed("umount /etc/chromium/policies/managed && rm -r /run/systemd/system/vesper-tv-page@.service.d && systemctl daemon-reload")
+    tv.succeed("systemctl stop on3 screen7b")
+    tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv", timeout=6)
+    print("ads and trackers do not load, and the page's own content does: ok")
+
+    # The browser's own rules, with the same user, policy and first profile. What a page shows is told by its screen: the page Chromium puts in
     # place of a forbidden one has no address on it, so all of them look the same.
     tv.succeed("systemd-run --unit=screen --uid=tv-browser -- ${pkgs.xvfb}/bin/Xvfb :9 -screen 0 1280x720x24 -nolisten tcp")
     def screen(url):
+        tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -- ${pkgs.bash}/bin/sh -c '${pkgs.coreutils}/bin/cp -r ${adblock}/profile /tmp/h && ${pkgs.coreutils}/bin/chmod -R u+w /tmp/h/Default/[!E]* /tmp/h/Default/Extension\ * /tmp/h/Default /tmp/h'")
         tv.succeed(f"systemd-run --unit=page --collect --uid=tv-browser -E HOME=/tmp/h -E DISPLAY=:9 -- ${lib.getExe pkgs.chromium} --kiosk --no-first-run --ozone-platform=x11 --window-size=1280,720 --user-data-dir=/tmp/h -- '{url}'")
         tv.sleep(5)
         seen = tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -E DISPLAY=:9 -- ${pkgs.xwd}/bin/xwd -root -silent | sha256sum")
@@ -397,7 +443,8 @@ pkgs.testers.runNixOSTest {
     blocked = screen("http://youtube.com/")
     assert asked("/ ") == before, "youtube.com opens"
     assert len({blank, open_page, blocked}) == 3, "the screen says nothing"
-    for bad in ["file:///etc/passwd", "file:///videos/../etc/passwd", "file:///videosx", "chrome://version", "view-source:http://site.test/"]:
+    blocker = tv.succeed("cat ${adblock}/id").strip()
+    for bad in ["file:///etc/passwd", "file:///videos/../etc/passwd", "file:///videosx", "chrome://version", "view-source:http://site.test/", f"chrome-extension://{blocker}/dashboard.html", "https://chromewebstore.google.com/"]:
         assert screen(bad) == blocked, f"{bad} opens"
     assert screen("file:///videos/") not in [blank, blocked], "the videos do not open"
     world.succeed("head -c 1000 /dev/zero > /shots/thing.bin")

@@ -5,6 +5,7 @@
 let
   cfg = config.vesperTv;
   tv = pkgs.callPackage ./package.nix { inherit pkgs; };
+  adblock = import ./adblock { inherit pkgs; };
   # Every IPv4 range that is not the public internet (IANA's special-purpose registry). IPv6 is off.
   private = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3";
   uid = { browser = 901; agent = 902; }; # numbers in the rules: they are checked at build time, without the users
@@ -38,7 +39,7 @@ in
     users.users.tv-browser = { isSystemUser = true; group = "vesper-tv"; uid = uid.browser; };
     users.users.tv-agent = { isSystemUser = true; group = "vesper-tv"; uid = uid.agent; };
 
-    environment.etc."chromium/policies/managed/vesper-tv.json".source = ../policy.json;
+    environment.etc."chromium/policies/managed/vesper-tv.json".source = "${adblock}/policy.json";
     fonts.packages = [ pkgs.dejavu_fonts pkgs.noto-fonts-cjk-sans pkgs.noto-fonts-color-emoji ];
     fonts.enableDefaultPackages = false;
     fonts.fontconfig.enable = true;
@@ -103,7 +104,7 @@ in
       description = "Vesper TV: one page";
       bindsTo = [ "vesper-tv-guard.service" ];
       after = [ "vesper-tv-guard.service" ];
-      environment = { VESPER_TV_CHROMIUM = lib.getExe pkgs.chromium; VESPER_TV_VIDEOS = cfg.videos; };
+      environment = { VESPER_TV_CHROMIUM = lib.getExe pkgs.chromium; VESPER_TV_VIDEOS = cfg.videos; VESPER_TV_PROFILE = "${adblock}/profile"; };
       serviceConfig = common // {
         ExecStart = "${lib.getExe tv} page";
         Restart = "no";
