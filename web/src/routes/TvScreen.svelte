@@ -2,7 +2,7 @@
   import { untrack, type Snippet } from 'svelte';
   import type { TvNav } from '../lib/gen/TvNav';
   import { pointIn } from '../lib/share/geometry';
-  import { maximize, volume2, volumeX } from '../lib/share/icons';
+  import { volume2, volumeX } from '../lib/share/icons';
   import { shares } from '../lib/share/state.svelte';
   import { Input } from '../lib/tv/input';
   import { sendInput } from '../lib/tv/state.svelte';
@@ -12,11 +12,10 @@
   import Range from '../lib/ui/c/Range.svelte';
   // The TV's browser (ADR 0023): its picture and sound are a screen share by the TV's own participant, `userId` (null until it
   // is in the call). For the person with the remote the picture is also a mouse and keyboard. `bar` is the panel's row under
-  // the picture, which takes this screen's sound and full screen controls.
-  let { userId, mine, bar }: { userId: string | null; mine: boolean; bar: Snippet<[Snippet, Snippet]> } = $props();
+  // the picture, which takes this screen's sound controls.
+  let { userId, mine, bar }: { userId: string | null; mine: boolean; bar: Snippet<[Snippet]> } = $props();
 
   let video = $state<HTMLVideoElement>();
-  let box = $state<HTMLElement>();
   let ready = $state(false);
   let focused = $state(false);
   const stream = $derived(userId ? shares.streams.get(userId) : undefined);
@@ -81,12 +80,11 @@
 
   const quiet = $derived(!!userId && shares.quiet.has(userId));
   const volume = $derived(userId ? (voice.volumes[shareVolumeKey(userId)] ?? 100) : 100);
-  const full = () => (document.fullscreenElement ? document.exitFullscreen() : box?.requestFullscreen())?.catch(() => {});
 </script>
 
 <!-- The stage takes the height that is left, and the picture is as large as fits in it. -->
 <div class="stage">
-  <div class="screen relative shrink-0 overflow-hidden rounded-md border border-subtle" bind:this={box}>
+  <div class="screen relative shrink-0 overflow-hidden rounded-md border border-subtle">
     <video class="block h-full w-full object-contain" bind:this={video} onloadeddata={() => (ready = true)} autoplay muted playsinline></video>
     {#if !ready}<p class="absolute inset-0 flex items-center justify-center text-sm text-fg-2" role="status">The TV is starting its browser.</p>{/if}
     {#if mine && ready}
@@ -106,8 +104,7 @@
     <span class="mr-1 flex w-24 items-center"><Range min={0} max={100} value={quiet ? 0 : volume} aria-label="Volume of the TV" oninput={(e) => setShareVolume(id, +e.currentTarget.value)} /></span>
   {/if}
 {/snippet}
-{#snippet fullScreen()}<IconButton icon={maximize} label="Full screen" tip="up" onclick={full} />{/snippet}
-{@render bar(sound, fullScreen)}
+{@render bar(sound)}
 {#if mine && ready}
   <p class="-mt-1 shrink-0 text-xs text-fg-3">{focused ? 'Shift and Tab leaves the TV.' : 'Click the picture to use the TV.'} Everyone sees what you type: never sign in here.</p>
 {/if}
@@ -115,7 +112,6 @@
 <style>
   .stage { display: grid; flex: 0 1 auto; width: 100%; aspect-ratio: 16 / 9; min-height: 180px; place-items: center; container-type: size; }
   .screen { width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; background: var(--bg-raised); }
-  .screen:fullscreen { width: 100%; height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; background: var(--bg-app); }
   .hands { touch-action: none; }
   .hands:focus-visible { outline-offset: -2px; }
 </style>

@@ -69,8 +69,7 @@ try {
   assert.ok(Math.abs(secs(x) - secs(y)) <= 1, `the clocks differ: ${x} and ${y}`);
   console.log('the countdown runs on both sides: ok');
 
-  await tv(a).getByLabel('Pass the remote to').selectOption({ label: 'bob' });
-  await tv(a).getByRole('button', { name: 'Pass', exact: true }).click();
+  await tv(a).getByRole('button', { name: 'Pass the remote to bob' }).click();
   await tv(b).getByText('You have the remote').waitFor();
   // Her page hears of it on its own socket, so it may be a moment behind bob's.
   await tv(a).getByText('bob has the remote').waitFor();
