@@ -12,8 +12,8 @@
   import Range from '../lib/ui/c/Range.svelte';
   // The TV's browser (ADR 0023): its picture and sound are a screen share by the TV's own participant, `userId` (null until it
   // is in the call). For the person with the remote the picture is also a mouse and keyboard. `bar` is the panel's row under
-  // the picture, which takes this screen's sound controls.
-  let { userId, mine, bar }: { userId: string | null; mine: boolean; bar: Snippet<[Snippet]> } = $props();
+  // the picture, which takes this screen's sound controls. `film`: the picture takes all of the panel.
+  let { userId, mine, film, bar }: { userId: string | null; mine: boolean; film: boolean; bar: Snippet<[Snippet]> } = $props();
 
   let video = $state<HTMLVideoElement>();
   let ready = $state(false);
@@ -83,7 +83,7 @@
 </script>
 
 <!-- The stage takes the height that is left, and the picture is as large as fits in it. -->
-<div class="stage">
+<div class="stage" class:film>
   <div class="screen relative shrink-0 overflow-hidden rounded-md border border-subtle">
     <video class="block h-full w-full object-contain" bind:this={video} onloadeddata={() => (ready = true)} autoplay muted playsinline></video>
     {#if !ready}<p class="absolute inset-0 flex items-center justify-center text-sm text-fg-2" role="status">The TV is starting its browser.</p>{/if}
@@ -112,6 +112,8 @@
 <style>
   .stage { display: grid; flex: 0 1 auto; width: 100%; aspect-ratio: 16 / 9; min-height: 180px; place-items: center; container-type: size; }
   .screen { width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; background: var(--bg-raised); }
+  .film { position: absolute; inset: 0; aspect-ratio: auto; min-height: 0; }
+  .film .screen { border: 0; border-radius: 0; }
   .hands { touch-action: none; }
   .hands:focus-visible { outline-offset: -2px; }
 </style>

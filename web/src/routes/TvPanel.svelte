@@ -27,7 +27,9 @@
   // everything; a button hidden here is one it would refuse. Controls sit around the picture, never on it: a browser's own
   // above it for the holder, and one row under it for everyone. What is rare, or ends something, is in that row's menu.
   // Theater mode tucks the chat away and gives the picture the room. Full screen is this whole panel, not the picture alone:
-  // the holder keeps the tabs and the address, and everyone still sees who has the remote.
+  // the holder keeps the tabs and the address, and everyone still sees who has the remote. Without the remote, full screen
+  // of the TV's browser is a film: the picture takes the whole screen and the row lies over its bottom edge, the one thing
+  // that goes on the picture. That person never clicks it. The row fades after a quiet moment.
   let { tv }: { tv: Tv } = $props();
 
   const me = $derived(session.state.me?.user);
@@ -50,6 +52,42 @@
   const fill = () => (filling ? document.exitFullscreen() : panel?.requestFullscreen())?.catch(() => {});
   const tucked = $derived(store.theater || filling); // the chat is out of sight
   const unread = $derived(tucked && voice.joinedRoom !== null ? (session.state.unread[voice.joinedRoom]?.unread ?? 0) : 0);
+  const film = $derived(filling && screen && !mine);
+  let quiet = $state(false); // nothing was moved, touched or pressed for a moment
+  $effect(() => {
+    if (!film) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let woke = false;
+    const wake = () => {
+      quiet = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => (quiet = true), 3000);
+    };
+    // The press that brings the row back does not also press what was out of sight under it.
+    const down = () => {
+      woke = quiet;
+      wake();
+    };
+    const click = (e: MouseEvent) => {
+      if (woke && e.detail) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      woke = false;
+    };
+    const off = new AbortController();
+    const on = { capture: true, signal: off.signal };
+    addEventListener('pointermove', wake, on);
+    addEventListener('pointerdown', down, on);
+    addEventListener('keydown', wake, on);
+    addEventListener('click', click, on);
+    wake();
+    return () => {
+      off.abort();
+      clearTimeout(timer);
+      quiet = false;
+    };
+  });
   function toChat() {
     if (filling) void fill();
     setTheater(false);
@@ -85,7 +123,7 @@
 {/snippet}
 
 {#snippet controls(sound?: Snippet)}
-  <div class="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2">
+  <div class="row flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2">
     <span class="flex items-center gap-1.5 text-fg-3"><Icon d={tvIcon} />Vesper TV</span>
     <span role="status">{mine ? 'You have the remote' : tv.holder ? `${name(tv.holder)} has the remote` : 'Nobody has the remote'}</span>
     {#if !mine && (!tv.holder || staff)}<Button size="sm" onclick={() => sendTv({ type: 'tv_take' })}>Take the remote</Button>{/if}
@@ -108,7 +146,7 @@
       {#if screen || filling}<IconButton icon={maximize} label={filling ? 'Leave full screen' : 'Full screen'} tip="up" onclick={fill} />{/if}
       <IconButton icon={I.more} label="More for the TV" tip="up" data-tip-end bind:el={moreButton} onclick={() => (more = !more)} />
       <Menu anchor={moreButton} open={more} onclose={() => (more = false)} label="More for the TV">
-        {#if bar}<MenuItem onselect={() => (counting = !counting)}>{counting ? 'Close the countdown form' : 'Suggest a countdown'}</MenuItem>{/if}
+        {#if bar && !film}<MenuItem onselect={() => (counting = !counting)}>{counting ? 'Close the countdown form' : 'Suggest a countdown'}</MenuItem>{/if}
         {#if tv.now && mine && !tv.tabs}<MenuItem onselect={() => sendTv({ type: 'tv_close' })}>Close "{tv.now.title}"</MenuItem>{/if}
         <MenuItem onselect={() => (store.open = false)}>Hide the TV</MenuItem>
         {#if mine || !tv.holder || staff}<MenuItem danger onselect={() => sendTv({ type: 'tv_off' })}>Turn off the TV</MenuItem>{/if}
@@ -119,13 +157,13 @@
 
 <svelte:document onfullscreenchange={() => (filling = !!panel && document.fullscreenElement === panel)} />
 
-<section bind:this={panel} class="tv flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto px-4 pt-2 pb-3" class:theater={store.theater} aria-label="Vesper TV">
-  {#if store.notice}<Status kind="error">{store.notice}</Status>{/if}
+<section bind:this={panel} class="tv flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto px-4 pt-2 pb-3" class:theater={store.theater} class:film class:asleep={film && quiet && !more} aria-label="Vesper TV">
+  {#if store.notice}<div class="relative z-10"><Status kind="error">{store.notice}</Status></div>{/if}
 
   <!-- Above the picture for the holder; also for everyone while nothing is on, where the start screen points to it. -->
   {#if bar && (mine || !tv.now)}<TvBar {tv} {mine} focus={mine && !tv.now} />{/if}
   {#if screen}
-    <TvScreen userId={tv.screen} {mine} bar={controls} />
+    <TvScreen userId={tv.screen} {mine} {film} bar={controls} />
   {:else if tv.now?.kind === 'countdown'}
     <TvCountdown item={tv.now} clock={tv.clock} at={store.at} {mine} holder={tv.holder ? name(tv.holder) : ''} />
   {:else if tv.now}
@@ -135,7 +173,7 @@
   {/if}
   {#if !screen}{@render controls()}{/if}
   {#if bar && !mine && tv.now && !filling}<TvBar {tv} {mine} />{/if}
-  {#if counting || !bar}
+  {#if (counting && !film) || !bar}
     <form class="flex shrink-0 flex-wrap items-center gap-2" aria-label="Suggest a countdown" onsubmit={suggest} {@attach (f) => void (counting && f.querySelector('input')?.focus())}>
       <div class="min-w-40 flex-1"><TextInput aria-label="What to watch" placeholder="What to watch, for example a show and episode" maxlength={120} required bind:value={title} /></div>
       <div class="min-w-40 flex-1"><TextInput aria-label="Link" placeholder="https:// link (optional)" maxlength={1000} bind:value={target} /></div>
@@ -165,5 +203,10 @@
     .theater { flex: 1; max-height: none; }
   }
   .tv:fullscreen { justify-content: safe center; background: var(--bg-app); }
+  /* The film's row: over the bottom edge. Faded it is still there for the keyboard and a screen reader. */
+  .film .row { position: absolute; inset: auto 0 0; padding: 8px 16px; background: color-mix(in srgb, var(--bg-app) 88%, transparent); transition: opacity var(--dur-2) var(--ease-out); }
+  .asleep { cursor: none; }
+  .asleep .row:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) { .film .row { transition: none; } }
   .queue { max-height: 9.5rem; overflow-y: auto; }
 </style>
