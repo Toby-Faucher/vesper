@@ -11,6 +11,11 @@ import { voice } from '../voice.svelte';
 // and when it came. Part of the lazy call chunk, which loads before a join can finish: the first `tv_state` comes right
 // after `joined`.
 
+// Theater mode is each person's own choice, kept in this browser.
+export const THEATER_KEY = 'vesper.tvTheater';
+const storage = (() => { try { return localStorage; } catch { return null; } })();
+const savedTheater = () => { try { return storage?.getItem(THEATER_KEY) === 'on'; } catch { return false; } };
+
 class Store {
   room = $state<number | null>(null);
   last = $state.raw<Tv | null>(null);
@@ -18,6 +23,8 @@ class Store {
   at = $state(0);
   /** The panel is open on the call room's page. */
   open = $state(true);
+  /** Chat is tucked away and the picture is as large as fits. */
+  theater = $state(savedTheater());
   /** I pressed "Watch with the call": YouTube's player may load, until this TV goes off. */
   watching = $state(false);
   /** Why the server refused what I just did. */
@@ -28,6 +35,16 @@ class Store {
   }
 }
 export const tv = new Store();
+
+export function setTheater(on: boolean): void {
+  tv.theater = on;
+  try {
+    if (on) storage?.setItem(THEATER_KEY, 'on');
+    else storage?.removeItem(THEATER_KEY);
+  } catch {
+    // storage blocked: the choice lasts until reload
+  }
+}
 
 export const hasTv = () => session.features.includes('tv');
 

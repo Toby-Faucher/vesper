@@ -86,4 +86,5 @@
 
 <style>
   .player { width: 100%; aspect-ratio: 16 / 9; min-height: 200px; max-height: 60vh; background: var(--bg-raised); }
+  :global(.theater) .player { max-height: 75vh; }
 </style>

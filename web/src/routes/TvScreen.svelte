@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import type { TvNav } from '../lib/gen/TvNav';
   import { pointIn } from '../lib/share/geometry';
   import { maximize, volume2, volumeX } from '../lib/share/icons';
@@ -11,8 +11,9 @@
   import IconButton from '../lib/ui/c/IconButton.svelte';
   import Range from '../lib/ui/c/Range.svelte';
   // The TV's browser (ADR 0023): its picture and sound are a screen share by the TV's own participant, `userId` (null until it
-  // is in the call). For the person with the remote the picture is also a mouse and keyboard.
-  let { userId, mine }: { userId: string | null; mine: boolean } = $props();
+  // is in the call). For the person with the remote the picture is also a mouse and keyboard. `bar` is the panel's row under
+  // the picture, which takes this screen's sound and full screen controls.
+  let { userId, mine, bar }: { userId: string | null; mine: boolean; bar: Snippet<[Snippet, Snippet]> } = $props();
 
   let video = $state<HTMLVideoElement>();
   let box = $state<HTMLElement>();
@@ -83,33 +84,38 @@
   const full = () => (document.fullscreenElement ? document.exitFullscreen() : box?.requestFullscreen())?.catch(() => {});
 </script>
 
-<div class="screen relative shrink-0 overflow-hidden rounded-md border border-subtle" bind:this={box}>
-  <video class="block h-full w-full object-contain" bind:this={video} onloadeddata={() => (ready = true)} autoplay muted playsinline></video>
-  {#if !ready}<p class="absolute inset-0 flex items-center justify-center text-sm text-fg-2" role="status">The TV is starting its browser.</p>{/if}
-  {#if mine && ready}
-    <!-- A picture that takes the mouse and keyboard, as a remote desktop does. -->
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-    <div class="hands absolute inset-0" role="application" tabindex="0" aria-label="The TV's browser. Your mouse and keyboard work in it. Shift and Tab leaves it."
-      {@attach wheel} onpointermove={onmove} onpointerdown={(e) => onbutton(e, true)} onpointerup={(e) => onbutton(e, false)} onpointercancel={() => input.release()}
-      onkeydown={(e) => onkey(e, true)} onkeyup={(e) => onkey(e, false)} oncontextmenu={(e) => e.preventDefault()}
-      onfocus={() => (focused = true)} onblur={() => { focused = false; input.release(); }}></div>
-  {/if}
-</div>
-<div class="flex shrink-0 items-center gap-1 text-xs text-fg-3">
-  {#if mine && ready}<p>{focused ? 'Shift and Tab leaves the TV.' : 'Click the picture to use the TV.'} Everyone sees what you type: never sign in here.</p>{/if}
-  <span class="ml-auto flex items-center gap-1">
-    {#if userId}
-      {@const id = userId}
-      <IconButton icon={quiet ? volumeX : volume2} label="Mute the TV for me" tip pressed={quiet} onclick={() => muteShare(id, !quiet)} />
-      <span class="flex w-24 items-center"><Range min={0} max={100} value={quiet ? 0 : volume} aria-label="Volume of the TV" oninput={(e) => setShareVolume(id, +e.currentTarget.value)} /></span>
+<!-- The stage takes the height that is left, and the picture is as large as fits in it. -->
+<div class="stage">
+  <div class="screen relative shrink-0 overflow-hidden rounded-md border border-subtle" bind:this={box}>
+    <video class="block h-full w-full object-contain" bind:this={video} onloadeddata={() => (ready = true)} autoplay muted playsinline></video>
+    {#if !ready}<p class="absolute inset-0 flex items-center justify-center text-sm text-fg-2" role="status">The TV is starting its browser.</p>{/if}
+    {#if mine && ready}
+      <!-- A picture that takes the mouse and keyboard, as a remote desktop does. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+      <div class="hands absolute inset-0" role="application" tabindex="0" aria-label="The TV's browser. Your mouse and keyboard work in it. Shift and Tab leaves it."
+        {@attach wheel} onpointermove={onmove} onpointerdown={(e) => onbutton(e, true)} onpointerup={(e) => onbutton(e, false)} onpointercancel={() => input.release()}
+        onkeydown={(e) => onkey(e, true)} onkeyup={(e) => onkey(e, false)} oncontextmenu={(e) => e.preventDefault()}
+        onfocus={() => (focused = true)} onblur={() => { focused = false; input.release(); }}></div>
     {/if}
-    <IconButton icon={maximize} label="Full screen" tip onclick={full} />
-  </span>
+  </div>
 </div>
+{#snippet sound()}
+  {#if userId}
+    {@const id = userId}
+    <IconButton icon={quiet ? volumeX : volume2} label="Mute the TV for me" tip="up" pressed={quiet} onclick={() => muteShare(id, !quiet)} />
+    <span class="mr-1 flex w-24 items-center"><Range min={0} max={100} value={quiet ? 0 : volume} aria-label="Volume of the TV" oninput={(e) => setShareVolume(id, +e.currentTarget.value)} /></span>
+  {/if}
+{/snippet}
+{#snippet fullScreen()}<IconButton icon={maximize} label="Full screen" tip="up" onclick={full} />{/snippet}
+{@render bar(sound, fullScreen)}
+{#if mine && ready}
+  <p class="-mt-1 shrink-0 text-xs text-fg-3">{focused ? 'Shift and Tab leaves the TV.' : 'Click the picture to use the TV.'} Everyone sees what you type: never sign in here.</p>
+{/if}
 
 <style>
-  .screen { aspect-ratio: 16 / 9; max-height: 60vh; background: var(--bg-raised); }
-  .screen:fullscreen { max-height: none; border: 0; border-radius: 0; background: var(--bg-app); }
+  .stage { display: grid; flex: 0 1 auto; width: 100%; aspect-ratio: 16 / 9; min-height: 180px; place-items: center; container-type: size; }
+  .screen { width: min(100cqw, 100cqh * 16 / 9); aspect-ratio: 16 / 9; background: var(--bg-raised); }
+  .screen:fullscreen { width: 100%; height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; background: var(--bg-app); }
   .hands { touch-action: none; }
   .hands:focus-visible { outline-offset: -2px; }
 </style>

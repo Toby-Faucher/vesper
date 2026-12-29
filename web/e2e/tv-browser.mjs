@@ -219,6 +219,21 @@ try {
   }
   console.log('both see and hear it: ok');
 
+  // Theater mode gives the picture the room of the chat, and it stays all on the screen.
+  const size = () => b.evaluate(() => {
+    const [v, tv] = ['video', ''].map((s) => document.querySelector(`[aria-label="Vesper TV"] ${s}`.trim()).getBoundingClientRect());
+    return { w: v.width, h: v.height, inside: v.top >= tv.top && v.bottom <= tv.bottom && v.left >= tv.left && v.right <= tv.right };
+  });
+  const small = await size();
+  await tv(b).getByRole('button', { name: 'Theater mode' }).click();
+  await sleep(300);
+  const big = await size();
+  console.log(`theater mode: the picture goes from ${Math.round(small.w)}x${Math.round(small.h)} to ${Math.round(big.w)}x${Math.round(big.h)}`);
+  assert.ok(small.inside && big.inside, 'the picture sticks out of the panel');
+  assert.ok(big.w * big.h > 1.4 * small.w * small.h, 'theater mode did not make the picture much larger');
+  assert.ok(Math.abs(big.w / big.h - 16 / 9) < 0.02, 'the picture is not 16:9');
+  await tv(b).getByRole('button', { name: 'Theater mode' }).click();
+
   // The holder's mouse and keyboard.
   const spot = async (p, x, y) => {
     const r = await hands(p).boundingBox();
@@ -581,7 +596,8 @@ try {
     await playing(b);
     assert.equal(await address(b).inputValue(), `${page}typed`);
     assert.equal((await watch(b, 1)).ages.length, 0, 'the first page is still there');
-    await tv(b).getByRole('button', { name: /^Close "/ }).click();
+    await tv(b).getByRole('button', { name: 'More for the TV' }).click();
+    await b.getByRole('menuitem', { name: /^Close "/ }).click();
     await tv(b).getByText('Nothing is on.').waitFor();
     console.log('a machine from before tabs: ok');
   } else {
