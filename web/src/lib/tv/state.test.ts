@@ -44,6 +44,25 @@ describe('the TV store', () => {
     claim('forbidden', ''); // answered, so the next test starts with nothing asked
   });
 
+  it('keeps what I typed once the server took it, and not what it refused', () => {
+    S.loadRecent('u1');
+    session.features = ['tv', 'tv_tabs'];
+    S.sendText('example.com', false);
+    expect(S.tv.recent).toEqual([]);
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: TV });
+    expect(S.tv.recent).toEqual(['example.com']);
+    S.sendText('netflix.com', false);
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: TV }); // someone else's vote, before the refusal
+    claim('bad_message', 'That does not play here.');
+    expect(S.tv.recent).toEqual(['example.com']);
+    S.sendText('file:/etc', false);
+    claim('bad_message', 'no');
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: TV });
+    expect(S.tv.recent).toEqual(['example.com']);
+    S.forgetRecent('u1');
+    expect(S.tv.recent).toEqual([]);
+  });
+
   it('opens the panel when a TV comes on, and keeps it hidden through later changes', () => {
     S.tv.open = false;
     S.onTvMsg({ type: 'tv_state', room_id: 1, tv: TV });

@@ -10,7 +10,14 @@
   import YouTubeTerms from './YouTubeTerms.svelte';
   // The TV's one field (ADR 0024). For the person with the remote it is a browser's address bar, with the tabs and the buttons
   // above the picture; for the others it suggests. The server finds out what the text is.
-  let { tv, mine }: { tv: Tv; mine: boolean } = $props();
+  let { tv, mine, focus = false }: { tv: Tv; mine: boolean; focus?: boolean } = $props();
+
+  // Nothing is on and the remote is mine: the field is where to start. Not out of another field someone is typing in, and
+  // not where focusing it would bring up a phone's keyboard.
+  $effect(() => {
+    if (!focus || !field || !matchMedia('(pointer: fine)').matches) return;
+    if (!document.activeElement?.closest('input, textarea, select, [contenteditable]')) field.focus({ preventScroll: true });
+  });
 
   const on = $derived(mine && (tv.now?.kind === 'web' || tv.now?.kind === 'file') ? tv.now : null);
   const tabs = $derived(on && tv.tabs);
