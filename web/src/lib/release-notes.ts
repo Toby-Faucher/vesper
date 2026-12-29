@@ -17,6 +17,17 @@ export function whatsNew(seen: string | null, current: string, notes: readonly N
 
 export const RELEASE_NOTES: readonly Note[] = [
   {
+    version: '3.5.0',
+    items: [
+      'The TV\'s picture is bigger and fits your window.',
+      'New theater mode: the chat tucks away and the picture takes its room.',
+      'With the remote, one press on a name passes it on.',
+      'Full screen keeps the controls and shows who has the remote.',
+      'While nothing is on, you can go back to addresses you typed before.',
+      'Turn off the TV is now in the menu under the picture.',
+    ],
+  },
+  {
     version: '3.4.0',
     items: [
       'The TV\'s browser has tabs, once your server owner rebuilds the TV\'s machine.',
