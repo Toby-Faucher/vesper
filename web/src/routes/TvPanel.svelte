@@ -97,7 +97,7 @@
       {@render sound?.()}
       <IconButton icon={theater} label="Theater mode" tip="up" pressed={store.theater} onclick={() => setTheater(!store.theater)} />
       {@render fullScreen?.()}
-      <IconButton icon={I.more} label="More for the TV" tip="up" bind:el={moreButton} onclick={() => (more = !more)} />
+      <IconButton icon={I.more} label="More for the TV" tip="up" data-tip-end bind:el={moreButton} onclick={() => (more = !more)} />
       <Menu anchor={moreButton} open={more} onclose={() => (more = false)} label="More for the TV">
         {#if bar}<MenuItem onselect={() => (counting = !counting)}>{counting ? 'Close the countdown form' : 'Suggest a countdown'}</MenuItem>{/if}
         {#if tv.now && mine && !tv.tabs}<MenuItem onselect={() => sendTv({ type: 'tv_close' })}>Close "{tv.now.title}"</MenuItem>{/if}

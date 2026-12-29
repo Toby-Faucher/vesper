@@ -96,6 +96,8 @@ try {
   await theater.click();
   await box(a).waitFor({ state: 'hidden' });
   assert.equal(await news.count(), 0, 'a message that was seen is counted as new');
+  // Nor can the TV's panel be scrolled sideways: a tooltip at its edge would make room for that.
+  for (const p of [a, b]) assert.equal(await tv(p).evaluate((el) => el.scrollWidth - el.clientWidth), 0, 'the TV panel scrolls sideways');
   console.log('theater mode tucks the chat away and keeps what arrives unread: ok');
 
   // Hidden, it is one row, and the chat is back; the call bar brings the TV back as it was.
