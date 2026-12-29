@@ -42,7 +42,7 @@
   {#if tv.browser && tv.files.length}{@render list(mine ? 'Videos on the TV' : 'Suggest a video on the TV', tv.files.slice(0, 8))}{/if}
   {#if bar}
     <div class="flex flex-col items-center gap-1">
-      <Button size="sm" onclick={oncountdown}>Suggest a countdown</Button>
+      <Button size="sm" onclick={oncountdown}>Countdown card</Button>
       <p class="text-xs text-fg-3">For a service the TV cannot play: everyone watches on their own account.</p>
     </div>
   {/if}

@@ -637,6 +637,21 @@ try {
     await tv(b).getByText('Nothing is on.').waitFor();
     await shot(b, '20-nothing-on');
     console.log('the last tab closes the browser: ok');
+    // The start screen: the field has the focus, and what bob typed before is one press away, for bob only.
+    assert.ok(await address(b).evaluate((e) => e === document.activeElement), 'the field has no focus on the start screen');
+    const again = tv(b).getByRole('list', { name: 'Go there again' });
+    const before = await again.getByRole('button').allTextContents();
+    assert.ok(before.length, 'nothing that bob typed is offered');
+    assert.ok(before.every((t) => t.includes('.') && !t.includes('netflix') && !t.startsWith('file:')), `offered: ${before}`);
+    assert.ok(!(await tv(a).getByRole('list', { name: 'Suggest again' }).allTextContents()).join().includes('typed'), 'alice sees what bob typed');
+    await again.getByRole('button', { name: /\/typed$/ }).click();
+    await playing(b);
+    await until('it goes there again', 8000, async () => (await address(b).inputValue()) === `${page}typed`);
+    await tv(b).getByRole('button', { name: /^Close (?!page)/ }).click();
+    await tv(b).getByText('Nothing is on.').waitFor();
+    await tv(b).getByRole('button', { name: 'Forget these' }).click();
+    assert.equal(await again.count(), 0);
+    console.log('the start screen: focus, going there again, and forgetting: ok');
     await address(b).fill(page);
     await b.keyboard.press('Enter');
     await playing(b);
