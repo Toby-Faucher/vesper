@@ -68,22 +68,26 @@ with 1 ms jitter and 0.05 % loss each way. Decoding was on the processor, and th
 | Round trip | Press to picture, player | Press to game | Game to screen, watcher |
 |---|---|---|---|
 | 5 ms | 41 / 60 (241 presses) | 7 / 8 | 42 / 59 |
-| 10 ms | 51 / 62 (240) | 9 / 11 | 51 / 58 |
+| 10 ms | 53 / 64 (707) | 9 / 11 | 56 / 71 |
 | 20 ms | 55 / 67 (237) | 14 / 15 | 52 / 67 |
 
-No press was lost. The picture ran at about 60 fps for both, with no freeze and one gap over 50 ms. Under 0.5 % of the sound was made up by the browser.
+No press was lost. The picture ran at about 60 fps for both, with no freeze and one gap over 50 ms. Runs with the same settings differ by up to 7 ms in the middle value. The 10 ms row was measured
+again after the last fixes to the server; the other two are from before them. Under 0.5 % of the sound was made up by the browser.
 "Picture" here means the screen's memory: the game's own delay, a real screen and a wireless pad come on top. H.264 in the High profile gave the same (47 / 62 at 10 ms, 76 presses).
 
-In the same setup, at 10 and 20 ms:
+In the same setup, at 10 and 20 ms, the last three at 10 ms only:
 
 | What | Result |
 |---|---|
 | 200 pad messages from someone who does not have the pad | none arrived |
 | Guide, unknown bits, shapes of keys and mouse moves, too long, text | none arrived |
-| Taken back in the middle of a press, 10 times each | let go after 6 to 14 ms, nothing after that |
-| The player leaves in the middle of a press | let go after 10 to 11 ms |
+| Taken back in the middle of a press, 10 times each | let go after 5 to 14 ms, nothing after that |
+| The player leaves in the middle of a press | let go after 8 to 11 ms |
 | The player's window loses the focus | let go after 5 to 9 ms |
 | The player's line is cut | let go after 1 second (the game's side does it) |
 | The host leaves | the game leaves the call |
+| The host's WebSocket breaks in the middle of a press, 5 times | let go after 27 to 53 ms, then 5 presses and 200 messages made by hand: none arrived. The picture went on |
+| The player's WebSocket breaks, the same way, 3 times | let go after 26 to 29 ms, then the same: none arrived |
+| Someone in the call sends 99 MB of H.264 that never ends, in 10 seconds | the server stays at 63 MB. Without the drop at the socket it went from 63 to 166 MB |
 
 Not verified: a real game, Sunshine's own H.264, a graphics card's encoder or decoder, a real gamepad, a real monitor, the internet, Firefox, Safari, phones.
