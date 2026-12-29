@@ -117,8 +117,7 @@ try {
   await value(async () => (await video(b)).t >= SECOND - 1, 15000);
   await sleep(1500);
   assert.equal((await video(b)).on, false, 'a skip while paused started it');
-  await tv(a).getByLabel('Pass the remote to').selectOption({ label: 'bob' });
-  await tv(a).getByRole('button', { name: 'Pass', exact: true }).click();
+  await tv(a).getByRole('button', { name: 'Pass the remote to bob' }).click();
   await tv(b).getByRole('button', { name: 'Play for everyone' }).click();
   await Promise.all([plays(a), plays(b)]);
   await close('after a pause and the remote passed');

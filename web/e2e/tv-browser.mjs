@@ -276,9 +276,9 @@ try {
   console.log('someone without the remote cannot control it: ok');
 
   await a.keyboard.down('Shift'); // held while it passes: the TV must let go of it
-  await tv(a).getByLabel('Pass the remote to').selectOption({ label: 'bob' });
-  assert.deepEqual(await tv(a).getByLabel('Pass the remote to').locator('option').allTextContents(), ['bob'], 'the TV itself can get the remote');
-  await tv(a).getByRole('button', { name: 'Pass', exact: true }).click();
+  const passing = tv(a).getByRole('group', { name: 'Pass the remote' }).getByRole('button');
+  assert.deepEqual(await passing.evaluateAll((all) => all.map((b) => b.getAttribute('aria-label'))), ['Pass the remote to bob'], 'the TV itself can get the remote');
+  await passing.click();
   await hands(b).waitFor();
   await hands(a).waitFor({ state: 'detached' });
   await b.mouse.click(...(await spot(b, 400, 780)));
@@ -299,7 +299,7 @@ try {
     }
   });
   const flood = typed();
-  await tv(b).getByRole('button', { name: 'Pass', exact: true }).click();
+  await tv(b).getByRole('button', { name: 'Pass the remote to alice' }).click();
   await hands(a).waitFor();
   await sleep(400); // what was typed before the pass is told by now
   const after = typed();
@@ -307,8 +307,7 @@ try {
   assert.ok(flood.length > 20, 'the flood never came: this proves nothing');
   assert.equal(typed(), after, 'what the last holder sent was typed after the pass');
   console.log(`a former holder's flood ends with the pass (${[...after].length} of 240 characters typed): ok`);
-  await tv(a).getByLabel('Pass the remote to').selectOption({ label: 'bob' });
-  await tv(a).getByRole('button', { name: 'Pass', exact: true }).click();
+  await tv(a).getByRole('button', { name: 'Pass the remote to bob' }).click();
   await hands(b).waitFor();
 
   // Tabs, and the one field (ADR 0024). Bob has the remote.
@@ -345,6 +344,90 @@ try {
     await tv(a).getByLabel('Suggest a website, a YouTube link or a search').fill('big buck bunny');
     await shot(a, '18-suggesting-without-the-remote');
     await tv(a).getByLabel('Suggest a website, a YouTube link or a search').fill('');
+    // Full screen is the whole panel: the holder keeps the tabs and the field, and both see who has the remote.
+    const message = (p) => p.getByRole('textbox', { name: 'Message', exact: true });
+    const fill = async (p) => {
+      await tv(p).getByRole('button', { name: 'Full screen', exact: true }).click();
+      await tv(p).getByRole('button', { name: 'Leave full screen' }).waitFor();
+      assert.equal(await p.evaluate(() => document.fullscreenElement?.getAttribute('aria-label')), 'Vesper TV');
+    };
+    const left = (p) => until('out of full screen', 5000, () => p.evaluate(() => !document.fullscreenElement));
+    let moved = 0;
+    const rouse = (p) => p.mouse.move(600 + 40 * (++moved % 2), 300);
+    await fill(a);
+    await message(b).fill('in full screen?');
+    await message(b).press('Enter');
+    await rouse(a);
+    await tv(a).getByRole('button', { name: '1 new in chat' }).click();
+    await left(a);
+    await suggestion(a).fill('big buck bunny');
+    await suggestion(a).press('Enter');
+    await tv(b).getByRole('list', { name: 'Suggestions' }).waitFor();
+    for (const p of [b, a]) await fill(p);
+    await tv(b).getByText('You have the remote').waitFor();
+    await tv(a).getByText('bob has the remote').waitFor();
+    assert.ok((await size()).inside, 'in full screen the picture sticks out of the panel');
+    await hands(b).focus();
+    await b.keyboard.press('Control+l');
+    assert.ok(await address(b).evaluate((e) => e === document.activeElement && e.getBoundingClientRect().height > 0), 'no address field in full screen');
+    await tabs.waitFor();
+    await shot(b, '18b-full-screen-holder');
+    // Without the remote it is a film: the picture is as large as the screen takes, and the row goes after a quiet moment.
+    const fills = () => a.evaluate(() => {
+      const r = document.querySelector('[aria-label="Vesper TV"] video').getBoundingClientRect();
+      return Math.abs(r.width - Math.min(innerWidth, (innerHeight * 16) / 9)) < 1 && Math.abs(r.height - Math.min(innerHeight, (innerWidth * 9) / 16)) < 1;
+    });
+    const leave = tv(a).getByRole('button', { name: 'Leave full screen' });
+    const seen = () => leave.evaluate((e) => {
+      let o = 1;
+      for (let n = e; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity);
+      return o;
+    });
+    const gone = () => until('the row goes', 8000, async () => (await seen()) === 0);
+    const back = (by) => until(`the row comes back for ${by}`, 2000, async () => (await seen()) === 1);
+    assert.ok(await fills(), 'without the remote the picture does not fill the screen');
+    await rouse(a);
+    await back('the mouse');
+    await shot(a, '18c-full-screen-without-the-remote');
+    await gone();
+    await shot(a, '18d-full-screen-the-row-gone');
+    await rouse(a);
+    await back('the mouse again');
+    // A finger on the faded row brings it back and presses nothing.
+    const spotOfTake = await tv(a).getByRole('button', { name: 'Take the remote' }).boundingBox();
+    const touch = await a.context().newCDPSession(a);
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    await gone();
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: spotOfTake.x + spotOfTake.width / 2, y: spotOfTake.y + spotOfTake.height / 2 }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await back('a finger');
+    await sleep(1000);
+    assert.equal(await tv(a).getByText('bob has the remote').count(), 1, 'a touch on the faded row pressed what was under it');
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    // The keyboard: a key brings it back, and it stays while the focus is in it.
+    await gone();
+    await a.keyboard.press('Tab');
+    await back('a key');
+    await sleep(4000);
+    assert.equal(await seen(), 1, 'the row faded from under the keyboard');
+    await a.evaluate(() => document.activeElement.blur());
+    await gone();
+    // The remote passed to someone in full screen gives them the holder's layout, and takes it from the other.
+    await tv(b).getByRole('button', { name: 'Pass the remote to alice' }).click();
+    await address(a).waitFor();
+    assert.equal(await seen(), 1, 'the holder has a faded row');
+    assert.ok(!(await fills()), 'the holder has the film');
+    await tv(a).getByRole('button', { name: 'Pass the remote to bob' }).click();
+    await hands(b).waitFor();
+    await until('the film again', 5000, fills);
+    await rouse(a);
+    await leave.click();
+    await left(a);
+    await tv(b).getByRole('button', { name: '1 suggestion' }).click();
+    await left(b);
+    await tv(b).getByRole('button', { name: 'Remove big buck bunny' }).click();
+    await tv(b).getByRole('list', { name: 'Suggestions' }).waitFor({ state: 'detached' });
+    console.log('full screen keeps the tabs, the field and who has the remote: ok');
     await b.getByRole('button', { name: 'Hide sidebar' }).click();
     await b.setViewportSize({ width: 390, height: 844 });
     await sleep(500);

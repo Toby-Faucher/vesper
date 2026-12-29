@@ -75,7 +75,7 @@
         {#each tabs as t (t.id)}{@render tab(name(t), t.active && !fresh, () => show(t), () => close(t))}{/each}
         {#if fresh}{@render tab('New tab', true, () => field?.focus(), () => (fresh = false))}{/if}
       </ul>
-      <IconButton icon={plus} label={full ? `${tv.tabs_max} tabs at most. Close one first` : 'New tab'} tip disabled={full || fresh} onclick={open} />
+      <IconButton icon={plus} label={full ? `${tv.tabs_max} tabs at most. Close one first` : 'New tab'} tip data-tip-end disabled={full || fresh} onclick={open} />
     </div>
   {/if}
   <form class="flex items-center gap-1" aria-label={mine ? 'Address' : 'Suggest something'} onsubmit={go}>
