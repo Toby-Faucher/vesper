@@ -23,6 +23,7 @@ mod socket;
 mod stats;
 #[cfg(feature = "test-support")]
 pub mod testing;
+mod units;
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;

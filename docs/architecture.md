@@ -337,7 +337,7 @@ unit tests in `hub.rs` and `voice.rs`.
 - H.264 in shares (`SfuConfig::share_h264`, off, and nothing turns it on yet): VP8 stays first in every offer and answer, and Constrained Baseline
   H.264 comes after it. A frame goes only to a viewer whose answer took its codec; for another one it counts as
   `vesper_sfu_media_dropped_total{kind="video",reason="codec"}`. `Client::refuses` stops H.264 at the socket from someone who does not share, any other kind of it, and all of
-  it while the setting is off. str0m comes from `vendor/str0m`, which drops an H.264 frame that never ends (`PATCHED.txt` there): a sender could fill the memory with those.
+  it while the setting is off. str0m comes from `vendor/str0m`, which drops an H.264 frame that never ends (`PATCHED.txt` there): a sender could fill the memory with those. `units.rs` drops a frame that would go out as many more packets than it came in, a game's too.
 - Temporal layers ([ADR 0016](decisions/0016-share-follows-the-link.md), `layers.rs`): shares are in three temporal layers (L1T3).
   The SFU reads each frame's layer from the dependency descriptor (Chromium and the desktop app send one) or VP8's payload descriptor, and drops
   the top layers for a viewer whose receiver reports show loss: down a layer on a report over 5 %, one back on trial after a backoff.
@@ -945,7 +945,7 @@ Origin check. Every value is read at scrape time: atomics, a count under the voi
 | `vesper_sfu_sessions`, `vesper_sfu_rooms` | gauge | Live SFU peer connections and their rooms. A connection check is a session in a room of its own. |
 | `vesper_sfu_packets_total{direction,kind}` | counter | Datagrams on the media socket. `direction` is `in` or `out` (every send tried). `kind` is `audio`, `video`, `rtcp` or `other` (STUN, DTLS, unknown payload types). |
 | `vesper_sfu_packets_dropped_total{direction,kind,reason}` | counter | `in` with `reason="no_session"`: no session took the datagram. `out` with `reason="send_error"`: the send (`sendmmsg` or `send_to`) failed. |
-| `vesper_sfu_media_dropped_total{kind,reason}` | counter | Media received and not forwarded: `muted` (force-mute), `not_sharing` (a share's video, or its sound), `over_ceiling` (the frame that cut a share), `write_failed`, `layer` (a video frame of a temporal layer above what that viewer's link takes, counted per viewer), `codec` (a frame in a codec that viewer did not agree to, counted per viewer). Audio counts packets, video counts frames. |
+| `vesper_sfu_media_dropped_total{kind,reason}` | counter | Media received and not forwarded: `muted` (force-mute), `not_sharing` (a share's video, or its sound), `over_ceiling` (the frame that cut a share), `write_failed`, `layer` (a video frame of a temporal layer above what that viewer's link takes, counted per viewer), `codec` (a frame in a codec that viewer did not agree to, counted per viewer), `pieces` (an H.264 frame of more NAL units than an encoder makes). Audio counts packets, video counts frames. |
 | `vesper_sfu_socket_receive_drops_total` | counter | Datagrams the kernel dropped for a full receive buffer (`drops` in `/proc/net/udp`). Linux only; absent when `/proc` cannot be read. |
 | `vesper_sfu_socket_receive_queue_bytes` | gauge | Bytes waiting in the media socket's receive buffer (`rx_queue`). Linux only. |
 | `vesper_sfu_keyframe_requests_total{result}` | counter | Keyframe requests (PLI or FIR) to sharers, from `SfuHandle::keyframe_stats`: `forwarded` (sent on) or `suppressed` (merged into a forwarded one by the 500 ms limit). |

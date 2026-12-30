@@ -292,3 +292,70 @@ async fn an_h264_frame_that_never_ends_is_not_kept() {
     want.resize(5 + 2 * 998, 0xCC);
     assert_eq!(whole().unwrap(), want);
 }
+
+/// Many NAL units in one packet (RFC 6184, STAP-A).
+fn packed(units: &[&[u8]]) -> Vec<u8> {
+    let mut p = vec![0x78];
+    for u in units {
+        p.extend((u.len() as u16).to_be_bytes());
+        p.extend(*u);
+    }
+    p
+}
+
+/// Each unit of a frame goes out as a packet of its own, so 366 of a byte in one packet would be 366 to each viewer. Such a frame
+/// stops, also with the start codes hidden inside a unit, and also from a game. A picture in slices goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_frame_of_hundreds_of_pieces_goes_nowhere() {
+    for game in [false, true] {
+        let h = Sfu::spawn(SfuConfig {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            share_h264: !game,
+            game,
+            ..Default::default()
+        })
+        .unwrap();
+        h.set_advertised(vec![h.local_addr()]);
+        let a = if game {
+            let a = FakeClient::game().unwrap();
+            let offer = a.offer().to_string();
+            let ok = h.join_game("r".into(), "a".into(), offer).await.unwrap();
+            a.accept_answer(&ok.answer_sdp).unwrap();
+            Arc::new(a)
+        } else {
+            join(&h, "a", FakeClient::with_h264()).await
+        };
+        let b = join(&h, "b", FakeClient::with_h264()).await;
+        screens(&[&b], 1).await;
+        until("the sharer", || a.is_connected()).await;
+        h.set_sharing("a", true);
+        h.watch("b", "a", true);
+        until("a keyframe request", || a.keyframe_requests() > 0).await;
+
+        let tiny = packed(&[&[0x41][..]; 366]);
+        let hidden = [&[0x41, 9][..], &[0, 0, 1, 0x41].repeat(270)].concat();
+        for _ in 0..20 {
+            a.send_h264_frame(std::slice::from_ref(&tiny));
+            next_step().await;
+            a.send_h264_frame(std::slice::from_ref(&hidden));
+            next_step().await;
+        }
+        let dropped = || h.stats().media_dropped(MediaKind::Video, MediaDrop::Pieces);
+        until("the drops", || dropped() == 40).await;
+
+        // What a hardware encoder makes: parameter sets, then slices, small ones packed and big ones in fragments.
+        let slice = [0x65, 0x99, 0x99];
+        let small = packed(&[&[0x67, 1, 2], &[0x68, 3], &slice, &slice, &slice, &slice]);
+        a.send_h264_frame(&[small]);
+        until("the slices", || b.received_video().len() == 1).await;
+        a.send_h264_frame(&[
+            fragment(true, false, 0xCC),
+            fragment(false, true, 0xCC),
+            fragment(true, false, 0xCC),
+            fragment(false, true, 0xCC),
+        ]);
+        until("the big slices", || b.received_video().len() == 2).await;
+        assert_eq!(b.received_video()[1].len(), 2 * (5 + 2 * 998));
+        assert_eq!(dropped(), 40, "game: {game}");
+    }
+}

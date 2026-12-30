@@ -23,6 +23,7 @@ use crate::meter::RateMeter;
 use crate::offer::Role;
 use crate::send::Writer;
 use crate::stats::{Counters, MediaDrop, classify};
+use crate::units::Units;
 use crate::{SfuConfig, SfuEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,6 +198,8 @@ pub(crate) struct Client {
     /// The temporal layer of each frame of this client's own video, and each layer's bitrate.
     layer_reader: LayerReader,
     layer_rates: LayerRates,
+    /// How many packets its H.264 may become.
+    units: Units,
     /// When this client's share frames were captured, for the viewers' lip sync.
     share_clock: ShareClock,
 }
@@ -248,6 +251,7 @@ impl Client {
             keyframe_counters: Arc::default(),
             layer_reader: LayerReader::default(),
             layer_rates: LayerRates::default(),
+            units: Units::default(),
             share_clock: ShareClock::default(),
         }
     }
@@ -484,6 +488,15 @@ impl Client {
             };
             stats.media_dropped(role.kind(), why);
             return Propagated::Noop;
+        }
+        // A game's too: its token is no reason to send every room's packets.
+        if data.params.spec().codec == Codec::H264 {
+            let (first, last) = (**data.seq_range.start(), **data.seq_range.end());
+            let packets = last.saturating_sub(first) as usize + 1;
+            if !self.units.take(&data.data, packets, data.network_time) {
+                stats.media_dropped(role.kind(), MediaDrop::Pieces);
+                return Propagated::Noop;
+            }
         }
         let layered = frame.map(|frame| {
             self.layer_rates

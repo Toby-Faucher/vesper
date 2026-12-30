@@ -75,16 +75,19 @@ pub enum MediaDrop {
     Layer,
     /// Media in a codec this viewer did not agree to: its browser could not show it. Counted per viewer.
     Codec,
+    /// An H.264 frame of more pieces than an encoder makes: each would go out as a packet of its own (`units.rs`).
+    Pieces,
 }
 
 impl MediaDrop {
-    pub const ALL: [MediaDrop; 6] = [
+    pub const ALL: [MediaDrop; 7] = [
         MediaDrop::Muted,
         MediaDrop::NotSharing,
         MediaDrop::OverCeiling,
         MediaDrop::WriteFailed,
         MediaDrop::Layer,
         MediaDrop::Codec,
+        MediaDrop::Pieces,
     ];
 
     pub fn label(self) -> &'static str {
@@ -95,6 +98,7 @@ impl MediaDrop {
             MediaDrop::WriteFailed => "write_failed",
             MediaDrop::Layer => "layer",
             MediaDrop::Codec => "codec",
+            MediaDrop::Pieces => "pieces",
         }
     }
 }

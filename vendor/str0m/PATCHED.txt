@@ -9,6 +9,9 @@ marked. 0.26.0 kept the fragments of a unit until the marked one came, across fr
 never marks one filled the server's memory. Now the fragments are dropped when another NAL unit starts. Frames were bounded
 already (4096 packets, src/packet/buffer_rx.rs).
 
+cargo deny looks up advisories only for crates from a registry, so not for this copy. desktop/Cargo.lock and tv/Cargo.lock
+have the published crate, and scripts/check.sh deny fails when neither has this version any more.
+
 str0m's main branch had the same code on 2026-12-30.
 
 To update: drop this folder, its [patch.crates-io] entry and the exclude in Cargo.toml once a release has the fix, or copy
