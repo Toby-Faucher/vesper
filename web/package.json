@@ -15,20 +15,20 @@
     "size": "node scripts/size-check.mjs",
     "bench:intent": "BENCH=1 vitest run src/lib/ui/intent.test.ts --silent=false",
     "ci": "npm run check && npm test && npm run build && npm run size",
-    "e2e": "node e2e/cleanup.mjs && node e2e/two-browser.mjs && node e2e/share.mjs && node e2e/share-sound.mjs && node e2e/share-squeeze.mjs && node e2e/flows.mjs && node e2e/emoji.mjs && node e2e/polls.mjs && node e2e/tv.mjs && node e2e/tv-youtube.mjs && node e2e/loading.mjs && node e2e/ui.mjs && node e2e/push.mjs",
+    "e2e": "node e2e/cleanup.mjs && node e2e/two-browser.mjs && node e2e/share.mjs && node e2e/share-sound.mjs && node e2e/share-chat.mjs && node e2e/share-squeeze.mjs && node e2e/flows.mjs && node e2e/emoji.mjs && node e2e/polls.mjs && node e2e/tv.mjs && node e2e/tv-youtube.mjs && node e2e/loading.mjs && node e2e/ui.mjs && node e2e/push.mjs",
     "shots": "node e2e/shots.mjs"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "7.3.1",
-    "@tailwindcss/vite": "4.3.3",
-    "@tsconfig/svelte": "5.0.8",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@tailwindcss/vite": "4.3.5",
+    "@tsconfig/svelte": "5.0.9",
     "animejs": "4.5.0",
-    "playwright-core": "1.64.1",
+    "playwright-core": "1.66.0",
     "svelte": "5.57.3",
-    "svelte-check": "4.7.7",
-    "tailwindcss": "4.3.3",
+    "svelte-check": "4.8.0",
+    "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
     "vite": "8.4.5",
-    "vitest": "5.0.5"
+    "vitest": "5.1.2"
   }
 }
