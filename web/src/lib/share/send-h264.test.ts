@@ -121,6 +121,12 @@ describe('a share in H.264', () => {
     await apply(s, true);
     expect(s.now()[0]).toBe('vp8');
   });
+  it('sees at the first check that the encoder never started', async () => {
+    const s = fake();
+    await apply(s, true);
+    s.getStats.mockResolvedValue(new Map<string, unknown>([['c', { mimeType: 'video/H264' }], ['m', { type: 'media-source', frames: 150 }], ['o', { type: 'outbound-rtp', codecId: 'c', framesEncoded: 0 }]]));
+    expect(await works(s)).toBe(false);
+  });
   it('does not take a lost connection for a broken encoder', async () => {
     const s = Object.assign(fake(), { transport: { iceTransport: { state: 'connected' } } });
     await apply(s, true);

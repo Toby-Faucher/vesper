@@ -41,7 +41,8 @@ async function h264(sender: RTCRtpSender, s: Settings, picture: Picture): Promis
   return modes;
 }
 
-let last: { made: number; came: number } | undefined; // frames of the share, at the last check
+/** Frames of the share, at the last check. From 0, so an encoder that never starts is found at the first one. */
+let last: { made: number; came: number } | undefined = { made: 0, came: 0 };
 
 /** Asked every few seconds while a share may be H.264. False, once, when its encoder failed: it makes no frames of the ones that
  * come, or the browser changed to software, as it does on its own. The next `applyShare` sends VP8. */
