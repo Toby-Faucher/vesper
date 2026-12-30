@@ -21,7 +21,7 @@ const sharer = () => {
     return c.captureStream(30);
   };
   window.__hardware = true;
-  navigator.mediaCapabilities.encodingInfo = async () => ({ supported: true, smooth: true, powerEfficient: window.__hardware });
+  navigator.mediaCapabilities.encodingInfo = async () => ({ supported: true, smooth: true, powerEfficient: true });
   const stats = RTCRtpSender.prototype.getStats;
   RTCRtpSender.prototype.getStats = async function () {
     const all = new Map(await stats.call(this));
@@ -44,7 +44,7 @@ const video = (page, type) => page.evaluate(async (type) => {
     const all = await pc.getStats();
     for (const r of all.values())
       if (r.type === type && r.kind === 'video' && all.get(r.codecId))
-        return { codec: all.get(r.codecId).mimeType, frames: r.framesDecoded ?? r.framesEncoded, mode: r.scalabilityMode };
+        return { codec: all.get(r.codecId).mimeType, frames: r.framesDecoded ?? r.framesEncoded, mode: r.scalabilityMode, freezes: r.freezeCount, frozen: r.totalFreezesDuration };
   }
   return { codec: '', frames: 0 };
 }, type);
@@ -83,16 +83,10 @@ try {
   await carol.page.getByRole('button', { name: 'Leave' }).click();
   await shows(bob.page, 'bob', 'H264');
 
-  // Now the browser still promises hardware, and then encodes in software: H.264 comes and goes again on its own.
-  await alice.page.evaluate(() => {
-    navigator.mediaCapabilities.encodingInfo = async () => ({ supported: true, smooth: true, powerEfficient: true });
-    window.__hardware = false;
-  });
-  await join(carol.page);
+  // The encoder fails in the middle, and the browser goes on in software: the share goes on in VP8 on its own.
+  await alice.page.evaluate(() => (window.__hardware = false));
   await shows(bob.page, 'bob', 'VP8');
-  await carol.page.getByRole('button', { name: 'Leave' }).click();
-  await shows(bob.page, 'bob', 'H264');
-  await shows(bob.page, 'bob', 'VP8');
+  console.log(`bob over all: ${JSON.stringify(await video(bob.page, 'inbound-rtp'))}`);
   await alice.page.getByRole('button', { name: 'Stop sharing', exact: true }).waitFor(); // the share never ended
 
   for (const [n, e] of [['alice', alice.errors], ['bob', bob.errors], ['carol', carol.errors]]) assert.deepEqual(e, [], `${n} page errors`);

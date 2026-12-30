@@ -810,16 +810,18 @@ describe('screen share', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(send.applyShare).toHaveBeenLastCalledWith(video, expect.objectContaining({ h264: true }), true);
     const n = send.applyShare.mock.calls.length;
-    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(send.applyShare).toHaveBeenCalledTimes(n); // it works
-    send.h264Works.mockResolvedValueOnce(false);
-    sig.emit({ type: 'watchers', count: 2 });
+    send.h264Works.mockResolvedValueOnce(false); // and fails after a minute
     await vi.advanceTimersByTimeAsync(5000);
-    expect(send.applyShare).toHaveBeenCalledTimes(n + 2);
+    expect(send.applyShare).toHaveBeenCalledTimes(n + 1);
     sig.emit({ type: 'share_codec', codec: 'vp8' });
     await vi.advanceTimersByTimeAsync(0);
     expect(send.applyShare).toHaveBeenLastCalledWith(video, expect.objectContaining({ h264: false }), true);
     expect(shareMsgs()).toHaveLength(1); // the share goes on: no new start, no stop
+    const asked = send.h264Works.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(send.h264Works).toHaveBeenCalledTimes(asked); // VP8 is not checked
   });
 
   it('new settings while sharing: applied with the encoder still on, and sent', async () => {

@@ -33,12 +33,21 @@ async function h264(sender: RTCRtpSender, s: Settings, picture: Picture): Promis
   return (await navigator.mediaCapabilities.encodingInfo({ type: 'webrtc', video })).powerEfficient ? codec : undefined;
 }
 
-/** False, once, when the share's H.264 is not made in hardware after all: the browser changes to software on its own when an
- * encoder fails. The next `applyShare` sends VP8. */
+let last = { made: 0, came: 0 }; // frames of the share, at the last check
+
+/** Asked every few seconds while a share may be H.264. False, once, when its encoder failed: it makes no frames of the ones that
+ * come, or the browser changed to software, as it does on its own. The next `applyShare` sends VP8. */
 export async function h264Works(sender: RTCRtpSender): Promise<boolean> {
   if (failed) return true;
   const stats = await sender.getStats();
-  for (const r of stats.values()) if (r.powerEfficientEncoder === false && /h264/i.test(stats.get(r.codecId)?.mimeType)) failed = true;
+  let came = 0, out: Record<string, any> | undefined;
+  for (const r of stats.values()) {
+    if (r.type === 'media-source') came = r.frames ?? 0;
+    if (r.type === 'outbound-rtp' && /h264/i.test(stats.get(r.codecId)?.mimeType)) out = r;
+  }
+  const made = out?.framesEncoded ?? 0;
+  failed = !!out && (out.powerEfficientEncoder === false || (made === last.made && came > last.came + 5));
+  last = { made, came };
   return !failed;
 }
 
@@ -51,8 +60,9 @@ export async function applyShare(sender: RTCRtpSender, s: Settings, active: bool
   const codec = s.h264 && active ? await h264(sender, s, picture).catch(() => undefined) : undefined;
   const set = (withPref: boolean, scalabilityMode?: string) => {
     const p = sender.getParameters();
-    const { codec: was, ...e }: Encoding = p.encodings[0];
-    if (was) e.scalabilityMode = 'L1T3'; // back from H.264: VP8 has the three layers it started with
+    const e: Encoding = p.encodings[0];
+    // Back from H.264, to the three layers it started with. Named: Chromium keeps H.264 when no codec is given.
+    if (e.codec) Object.assign(e, { codec: p.codecs.find((c) => /vp8/i.test(c.mimeType)), scalabilityMode: 'L1T3' });
     p.encodings = [{ ...e, ...encodingFor(s, picture, active), ...(scalabilityMode && { codec, scalabilityMode }) }];
     return sender.setParameters(withPref ? { ...p, degradationPreference: degradationFor(s.prefer) } : p);
   };

@@ -12,11 +12,11 @@ function fake(refuse: string[] = [], codecs: unknown[] = [VP8, H264]) {
     getParameters: () => ({ codecs, encodings: [{ ...enc }] }),
     setParameters: vi.fn(async (p: { encodings: Enc[] }) => {
       const e = p.encodings[0];
-      if (e.codec && refuse.includes(e.scalabilityMode!)) throw new DOMException('no', 'OperationError');
-      enc = e;
+      if (e.codec === H264 && refuse.includes(e.scalabilityMode!)) throw new DOMException('no', 'OperationError');
+      enc = { ...e, codec: e.codec ?? enc.codec }; // Chromium 159 keeps the codec it has when none is given
     }),
     getStats: vi.fn(async () => new Map<string, unknown>()),
-    now: () => [enc.codec ? 'h264' : 'vp8', enc.scalabilityMode, enc.active],
+    now: () => [enc.codec === H264 ? 'h264' : 'vp8', enc.scalabilityMode, enc.active],
   };
   return s;
 }
@@ -92,6 +92,20 @@ describe('a share in H.264', () => {
     await apply(s, true);
     expect(s.now()[0]).toBe('vp8');
     expect(await works(s)).toBe(true); // else the two would call each other for good
+  });
+  it('goes back to VP8 when the encoder stops in the middle, but not for a still screen', async () => {
+    const s = fake();
+    await apply(s, true);
+    const at = (framesEncoded: number, frames: number) =>
+      s.getStats.mockResolvedValue(new Map<string, unknown>([['c', { mimeType: 'video/H264' }], ['m', { type: 'media-source', frames }], ['o', { type: 'outbound-rtp', codecId: 'c', powerEfficientEncoder: true, framesEncoded }]]));
+    for (const [made, came] of [[100, 100], [250, 251], [250, 253]]) {
+      at(made, came);
+      expect(await works(s), `${made} of ${came}`).toBe(true);
+    }
+    at(250, 400);
+    expect(await works(s)).toBe(false);
+    await apply(s, true);
+    expect(s.now()[0]).toBe('vp8');
   });
   it('is off while nobody watches', async () => {
     const s = fake();

@@ -666,11 +666,19 @@ function applyMine(): Promise<unknown> {
   return (applying = applying.then(async () => {
     await stack!.applyShare(s, m, m.watchers > 0);
     if (a && m.sound) await stack!.applySound(a, m.sound, m.watchers > 0 && m.soundOn);
-    // By then the encoder has said what it is.
-    if (m.h264 && m.watchers) setTimeout(() => void stack!.h264Works(s).then((ok) => ok || applyMine(), () => {}), 5000);
+    checkEncoder(s);
   }).catch(() => {
     if (shares.mine) voice.error = `${SHARE_FAILED} The settings did not apply.`;
   }));
+}
+let checking: ReturnType<typeof setTimeout> | undefined;
+/** Goes back to VP8 when the H.264 encoder fails, also in the middle of the share. */
+function checkEncoder(s: RTCRtpSender) {
+  clearTimeout(checking);
+  if (shares.mine?.h264 && shares.mine.watchers) checking = setTimeout(async () => {
+    if (await stack!.h264Works(s).catch(() => true)) checkEncoder(s);
+    else void applyMine();
+  }, 5000);
 }
 /** Asks my shared track for the rate that its settings and its watchers call for (share/capture-rate.ts). */
 function setCaptureRate() {
