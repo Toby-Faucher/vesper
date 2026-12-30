@@ -68,6 +68,7 @@
       `Loss (outgoing): ${f(d?.lossUpPct ?? null, '%')}`,
       `Send: ${f(d?.sendKbps ?? null, 'kbps')}`,
       `Codec: ${d?.codec ?? 'n/a'}`,
+      `Screens: ${d?.screens ?? 'n/a'}`,
       `ICE state: ${d?.iceState ?? 'n/a'}`,
       `Selected pair: ${d?.selectedPair ?? 'n/a'}`,
       'Audio pipeline:',
@@ -107,6 +108,7 @@
       ['Loss (outgoing)', f(diag?.lossUpPct ?? null, '%')],
       ['Send', f(diag?.sendKbps ?? null, 'kbps')],
       ['Codec', diag?.codec ?? 'n/a'],
+      ['Screens', diag?.screens ?? 'n/a'],
       ['ICE', diag?.iceState ?? 'n/a'],
       ['Path', diag?.selectedPair ?? 'n/a'],
     ])}

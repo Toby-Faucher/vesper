@@ -25,9 +25,19 @@ describe('summarize', () => {
     expect(d.jitterMs).toBeCloseTo(5);
     expect(d).toMatchObject({ codec: 'opus', iceState: 'connected', selectedPair: 'srflx' });
   });
+  it('says the codec of each screen and whether hardware does it', () => {
+    const d = summarize(null, base([
+      { id: 'h', type: 'codec', mimeType: 'video/H264' },
+      { id: 'v', type: 'codec', mimeType: 'video/VP8' },
+      { id: 'so', type: 'outbound-rtp', kind: 'video', codecId: 'h', powerEfficientEncoder: true },
+      { id: 'si', type: 'inbound-rtp', kind: 'video', codecId: 'v', powerEfficientDecoder: false },
+      { id: 'sn', type: 'inbound-rtp', kind: 'video' }, // not watched: nothing came
+    ]), 1);
+    expect(d).toMatchObject({ codec: 'opus', screens: 'sent h264 (hardware), watched vp8' });
+  });
   it('tolerates missing fields and null prev without NaN', () => {
     const d = summarize(null, rep([]), 0);
-    expect(d).toEqual({ rttMs: null, jitterMs: null, lossDownPct: null, lossUpPct: null, sendKbps: null, codec: null, iceState: 'unknown', selectedPair: null });
+    expect(d).toEqual({ rttMs: null, jitterMs: null, lossDownPct: null, lossUpPct: null, sendKbps: null, codec: null, screens: null, iceState: 'unknown', selectedPair: null });
     const same = summarize(base([], 5, 3, 3), base([], 5, 3, 3), 1);
     expect(same.lossDownPct).toBeNull(); // zero-delta tick
     expect(same.sendKbps).toBe(0);

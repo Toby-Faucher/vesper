@@ -335,7 +335,7 @@ unit tests in `hub.rs` and `voice.rs`.
   - Volumes are kept with the voices' under `share:<user_id>`. A share that is heard stays watched off screen (`hears` in `watch.ts`,
     `hears_share` in `model.rs`).
 - <a id="h264-shares"></a>H.264 in shares ([ADR 0027](decisions/0027-h264-shares.md), `VESPER_SHARE_H264`, off): `State::send_watchers` in `voice.rs` tells a sharer with `share_h264` the codec its share may be in, with
-  `share_codec { codec }` before `watchers`, each time that changes: `h264` while everyone who watches has the feature. In the relay VP8 stays first in every offer and answer, and Constrained Baseline
+  `share_codec { codec }` before `watchers`, each time that changes: `h264` while everyone who watches has the feature. The web app follows it in `share/send.ts` (`applyShare`, `h264Works`), and Settings > Diagnostics has the codec of each screen. In the relay VP8 stays first in every offer and answer, and Constrained Baseline
   H.264 comes after it. A frame goes only to a viewer whose answer took its codec; for another one it counts as
   `vesper_sfu_media_dropped_total{kind="video",reason="codec"}`. `Client::refuses` stops H.264 at the socket from someone who does not share, any other kind of it, and all of
   it while the setting is off. str0m comes from `vendor/str0m`, which drops an H.264 frame that never ends (`PATCHED.txt` there): a sender could fill the memory with those. `units.rs` drops a frame that would go out as many more packets than it came in, a game's too.
