@@ -70,6 +70,7 @@ pub fn config(data: &TempDir) -> Config {
         dev_autologin: None,
         tv_token_sha256: None,
         game_token_sha256: None,
+        share_h264: false,
         youtube_key: None,
         youtube_stub: None,
     }

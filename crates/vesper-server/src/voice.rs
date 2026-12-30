@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
 use tracing::warn;
 use vesper_protocol::{
-    ClientMsg, ErrorCode, Feature, Peer, Role, RoomInfo, RoomKind, ServerMsg, ShareInfo, ToTv,
-    TvInput, TvTab, UserInfo,
+    ClientMsg, ErrorCode, Feature, Peer, Role, RoomInfo, RoomKind, ServerMsg, ShareCodec,
+    ShareInfo, ToTv, TvInput, TvTab, UserInfo,
 };
 use vesper_sfu::{JoinError, SfuEvent, SfuHandle};
 use vesper_store::random_hex;
@@ -167,6 +167,8 @@ struct Member {
     deafened: bool,
     force_muted: bool,
     share: Option<ShareInfo>,
+    /// The codec this member's share may be in, as they were last told.
+    codec: ShareCodec,
     /// The join offer had an m-line for share sound: without one a share has none.
     can_sound: bool,
     /// Its app and its join offer have a gamepad's data channel.
@@ -226,19 +228,37 @@ impl State {
             .filter(|m| m.session == session)
     }
 
-    /// Tell `sharer` how many people in their call watch the share. Nothing if none runs.
-    fn send_watchers(&self, sharer: &str) {
-        let Some(s) = self.members.get(sharer).filter(|s| s.share.is_some()) else {
-            return;
-        };
-        let count = self
+    /// Tell `sharer` how many people in their call watch the share, and before that the codec it may be in, if that
+    /// changed. Nothing if no share runs.
+    fn send_watchers(&mut self, sharer: &str) {
+        if let Some(count) = self.send_codec(sharer) {
+            self.members[sharer].tx.send(ServerMsg::Watchers { count });
+        }
+    }
+
+    /// Tell `sharer` the codec its share may be in, if that changed: H.264 while everyone who watches shows it (ADR 0027).
+    /// While nobody watches it stays as it is. Returns how many watch, or None if no share runs.
+    fn send_codec(&mut self, sharer: &str) -> Option<u32> {
+        let s = self.members.get(sharer).filter(|s| s.share.is_some())?;
+        let watch = self
             .members
             .values()
-            .filter(|m| m.room == s.room && m.watching.contains(sharer))
-            .count();
-        s.tx.send(ServerMsg::Watchers {
-            count: count as u32,
+            .filter(|m| m.room == s.room && m.watching.contains(sharer));
+        let (count, h264) = watch.fold((0, 0), |(n, h), m| {
+            (n + 1, h + u32::from(m.tx.has(Feature::ShareH264)))
         });
+        // A sharer that would not hear of a change stays with VP8.
+        let codec = match count {
+            0 => s.codec,
+            _ if h264 == count && s.tx.has(Feature::ShareH264) => ShareCodec::H264,
+            _ => ShareCodec::Vp8,
+        };
+        let s = self.members.get_mut(sharer).expect("checked above");
+        if s.codec != codec {
+            s.codec = codec;
+            s.tx.send(ServerMsg::ShareCodec { codec });
+        }
+        Some(count)
     }
 }
 
@@ -607,6 +627,7 @@ impl Voice {
                 deafened: false,
                 force_muted,
                 share: None,
+                codec: ShareCodec::Vp8,
                 can_sound: shape.sound,
                 can_play: Self::can_play(&tx, shape.channel),
                 watching: HashSet::new(),
@@ -818,7 +839,10 @@ impl Voice {
         let muted = muted || m.force_muted;
         let changed = (m.muted, m.deafened) != (muted, deafened);
         (m.muted, m.deafened) = (muted, deafened);
-        let (force_muted, offer, sharing) = (m.force_muted, m.offer.clone(), m.share.is_some());
+        let (force_muted, offer) = (m.force_muted, m.offer.clone());
+        // Said again below: a change while the socket was gone went nowhere.
+        let (sharing, codec) = (m.share.is_some(), m.codec);
+        let watching = m.watching.clone();
         let state = m.state_msg(user_id);
         let peers = st
             .members
@@ -837,7 +861,12 @@ impl Voice {
             tx.send(ServerMsg::Offer { sdp });
         }
         if sharing {
+            tx.send(ServerMsg::ShareCodec { codec });
             st.send_watchers(user_id);
+        }
+        // The new socket may be of an app that shows less, or more.
+        for sharer in &watching {
+            st.send_codec(sharer);
         }
         // Always: the TV may have been turned off meanwhile.
         tx.send(st.tv_msg(room.id));
@@ -948,6 +977,7 @@ impl Voice {
         let m = st.members.get_mut(user_id).expect("checked above");
         let began = m.share.replace(info).is_none();
         if began {
+            m.codec = ShareCodec::Vp8;
             self.0.sfu.set_sharing(user_id, true);
         }
         self.0.sfu.set_share_sound(user_id, info.sound);
@@ -1607,6 +1637,7 @@ mod tests {
             deafened: false,
             force_muted: false,
             share,
+            codec: ShareCodec::Vp8,
             can_sound: false,
             can_play: false,
             watching: HashSet::new(),

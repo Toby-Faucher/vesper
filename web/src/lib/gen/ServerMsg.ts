@@ -9,6 +9,7 @@ import type { Peer } from "./Peer";
 import type { Poll } from "./Poll";
 import type { RoomInfo } from "./RoomInfo";
 import type { ServerBuild } from "./ServerBuild";
+import type { ShareCodec } from "./ShareCodec";
 import type { ShareInfo } from "./ShareInfo";
 import type { Sound } from "./Sound";
 import type { Tv } from "./Tv";
@@ -31,4 +32,4 @@ ice_restart: boolean, } | { "type": "resumed", peers: Array<Peer>, } | { "type":
 /**
  * The caller's account id.
  */
-user_id: string, } | { "type": "ring_stop", room_id: number, } | { "type": "emoji_changed", emoji: Array<CustomEmoji>, } | { "type": "sound_play", sound_id: number, user_id: string, } | { "type": "sounds_changed", sounds: Array<Sound>, } | { "type": "poll_updated", room_id: number, message_id: number, poll: Poll, } | { "type": "tv_state", room_id: number, tv: Tv | null, } | { "type": "game_state", room_id: number, game: Game | null, };
+user_id: string, } | { "type": "ring_stop", room_id: number, } | { "type": "emoji_changed", emoji: Array<CustomEmoji>, } | { "type": "sound_play", sound_id: number, user_id: string, } | { "type": "sounds_changed", sounds: Array<Sound>, } | { "type": "poll_updated", room_id: number, message_id: number, poll: Poll, } | { "type": "tv_state", room_id: number, tv: Tv | null, } | { "type": "game_state", room_id: number, game: Game | null, } | { "type": "share_codec", codec: ShareCodec, };
