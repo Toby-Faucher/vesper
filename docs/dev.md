@@ -155,6 +155,8 @@ For another machine on the LAN, also set `VESPER_HTTP_BIND=0.0.0.0:8080`, `VESPE
   sign in 616 before, 0 after; a room with no focused input 577 before (29 real draws), 13 after (one 0.5 s animation);
   a room in voice 569 before, 15 after (a stats redraw every 2 s). A focused input still blinks: 2 redraws a second.
   Windows was not measured.
+- `vendor/str0m` at the root is the same for the server: `str0m` 0.26.0, which kept an H.264 frame that never ends for good. `PATCHED.txt` says when to drop it. The
+  desktop app has its own lockfile and uses the published crate.
 - Windows is the main target (the friends use it). CI's `desktop-windows` job builds the app and runs the unit and headless GPUI tests
   on Windows; the real-server tests in `desktop/tests/` are Unix only, because the server crates use Unix file permissions.
   Running the app on Windows is not verified by CI.

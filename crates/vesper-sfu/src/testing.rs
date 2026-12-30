@@ -22,15 +22,15 @@ use std::time::{Duration, Instant, SystemTime};
 
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::channel::{ChannelConfig, ChannelId, Reliability};
-use str0m::format::Codec;
+use str0m::format::{Codec, CodecSpec};
 pub use str0m::media::MediaKind;
 use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaData, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
-use str0m::rtp::Extension;
 use str0m::rtp::dependency_descriptor::{
     self as dd, DecodeTargetIndication, DependencyDescriptor, ParsedDependencyDescriptor,
     SharedStructure, SharedStructureTemplate,
 };
+use str0m::rtp::{Extension, RtpWrite};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
@@ -111,6 +111,8 @@ struct State {
     keyframe_requests: usize,
     /// The codec the video goes in.
     codec: Codec,
+    /// Packets of [`FakeClient::send_h264_frame`] so far.
+    raw_seq: u64,
     /// The pad's data channel, once it is open, and what came on it.
     channel: Option<ChannelId>,
     messages: Vec<Vec<u8>>,
@@ -128,6 +130,8 @@ struct VideoOut {
     /// How long a picture is under way before it is written: capture and encoding.
     delay: Duration,
     captured: Vec<Instant>,
+    /// Not only the kind of H.264 a share may be in: a game.
+    any_h264: bool,
     /// L1T3: each frame's temporal layer goes in a dependency descriptor, as the desktop client sends it.
     layers: Option<SharedStructure>,
 }
@@ -161,6 +165,8 @@ enum Shape {
     Video,
     ShareSound,
     ShareSoundNoVoice,
+    /// Share sound, and H.264 after VP8, as browsers offer it.
+    H264,
     /// Share sound and a data channel for a pad.
     Pad,
     /// A game (`SfuHandle::join_game`).
@@ -188,6 +194,11 @@ impl FakeClient {
         Self::build(Shape::ShareSoundNoVoice)
     }
 
+    /// Like [`with_share_sound`](Self::with_share_sound), with H.264 after VP8: an app that can send and show both.
+    pub fn with_h264() -> std::io::Result<Self> {
+        Self::build(Shape::H264)
+    }
+
     /// Like [`with_share_sound`](Self::with_share_sound), plus a data channel for a gamepad: a person who may play.
     pub fn with_pad() -> std::io::Result<Self> {
         Self::build(Shape::Pad)
@@ -213,7 +224,7 @@ impl FakeClient {
             .clear_codecs()
             .enable_opus(true, false)
             .enable_vp8(video && shape != Shape::Game)
-            .enable_h264(pad)
+            .enable_h264(pad || shape == Shape::H264)
             .set_extension(
                 crate::room::DD_EXTENSION_ID,
                 Extension::with_serializer(dd::URI, dd::Serializer),
@@ -236,6 +247,7 @@ impl FakeClient {
             sent: 0,
             delay: Duration::ZERO,
             captured: vec![],
+            any_h264: shape == Shape::Game,
             layers: None,
         });
         let sound = sound.then(|| SoundOut {
@@ -299,6 +311,7 @@ impl FakeClient {
             } else {
                 Codec::Vp8
             },
+            raw_seq: 0,
             channel: None,
             messages: vec![],
             delays: vec![],
@@ -521,9 +534,31 @@ impl FakeClient {
         self.state().keyframe_requests
     }
 
-    /// Send the share in H.264 from now on. Only a client with a pad or a game offers it.
-    pub fn use_h264(&self) {
-        self.state().codec = Codec::H264;
+    /// Send the share in H.264 from now on, or in VP8 again, on the same track and without a new offer, as a browser does
+    /// it (`setParameters`). Only [`with_h264`](Self::with_h264), a client with a pad and a game have both to choose from.
+    pub fn use_h264(&self, on: bool) {
+        self.state().codec = if on { Codec::H264 } else { Codec::Vp8 };
+    }
+
+    /// Send one H.264 frame of these RTP payloads as they are, at once: what a sender can do that no browser does. Not
+    /// to be mixed with [`send_video`](Self::send_video), which counts its packets on its own.
+    pub fn send_h264_frame(&self, payloads: &[Vec<u8>]) {
+        let mut guard = self.state();
+        let s = &mut *guard;
+        let mid = s.video.as_ref().expect("client built with_h264").mid;
+        let writer = s.rtc.writer(mid).expect("connected");
+        let pt = writer.payload_params().find(|p| share_h264(p.spec()));
+        let pt = pt.expect("the relay takes H.264").pt();
+        let now = Instant::now();
+        let time = rtp_time(now, s.epoch, Frequency::NINETY_KHZ).numer() as u32;
+        let mut api = s.rtc.direct_api();
+        let stream = api.stream_tx_by_mid(mid, None).expect("a video stream");
+        for (i, payload) in payloads.iter().enumerate() {
+            s.raw_seq += 1;
+            let last = i + 1 == payloads.len();
+            let packet = RtpWrite::new(pt, s.raw_seq.into(), time, now, &payload[..]);
+            stream.write_rtp(packet.marker(last));
+        }
     }
 
     /// Whether the data channel is open.
@@ -806,7 +841,12 @@ impl State {
         };
         let Some(pt) = writer
             .payload_params()
-            .find(|p| p.spec().codec == self.codec)
+            .find(|p| {
+                let spec = p.spec();
+                // A person sends the one kind of H.264 a share may be in; a game sends any.
+                let kind = video.any_h264 || spec.codec != Codec::H264 || share_h264(spec);
+                spec.codec == self.codec && kind
+            })
             .map(|p| p.pt())
         else {
             return;
@@ -824,9 +864,11 @@ impl State {
         payload.extend_from_slice(&seq.to_be_bytes());
         payload.resize(video.bytes.max(payload.len()), (seq % 251) as u8);
         if self.codec == Codec::H264 {
-            // One slice in Annex B: a start code, then an IDR's NAL header. The rest stays clear of start codes.
+            // One slice in Annex B: a start code, then its NAL header. The rest stays clear of start codes.
             payload.iter_mut().for_each(|b| *b |= 0x40);
-            payload.splice(..1, [0, 0, 0, 1, 0x65]);
+            // With layers the frames after the first are not keyframes here either.
+            let nal = if first == 0xF9 { 0x41 } else { 0x65 };
+            payload.splice(..1, [0, 0, 0, 1, nal]);
         }
         let captured = now.checked_sub(video.delay).unwrap_or(now);
         let time = rtp_time(captured, self.epoch, Frequency::NINETY_KHZ);
@@ -871,6 +913,11 @@ impl State {
             self.next_send = now + self.audio_interval;
         }
     }
+}
+
+/// The one kind of H.264 a person's share may be in.
+fn share_h264(spec: CodecSpec) -> bool {
+    crate::client::is_share_h264(spec)
 }
 
 /// L1T3's dependency structure: decode targets for layer 0, layers 0 and 1, and all three. Frame by frame the

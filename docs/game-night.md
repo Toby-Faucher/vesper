@@ -46,8 +46,8 @@ without `seq`. One byte in its place means: nobody plays, let go of everything.
 - **The picture and the pad do not stop when the game is not in front.** If it quits or crashes, the player sees and steers what is behind it: Steam, or a desktop.
 - **Steam is signed in as you**, unless you gave the machine an account of its own: its store, its friends, its chats.
 - Some pads or settings open Steam with other buttons than Guide. A long press on Back does so in some streaming hosts. Not checked.
+- **Keep the game token as safe as a password.** Whoever has it can put a picture and sound into the call. Turn the setting off when you do not play.
 - **The server does not see every broken connection at once.** A closed one it does. When the host's network goes silent instead, the relay misses it after about 20 seconds and the server after at most 50, and until then the player plays on. Any moderator can take the pad back meanwhile. A player whose network is silent sends nothing, and the game lets go after 1 second.
-- **Whoever holds the game token can fill the server's memory**, with H.264 pictures that never end. The memory is freed when that connection ends. A person in the call cannot: the relay drops their H.264 before it is put together. So keep the token as safe as a password, and turn the setting off when you do not play.
 
 So stay in the call, watch, and have **Take the pad back** at hand.
 
@@ -88,6 +88,6 @@ In the same setup, at 10 and 20 ms, the last three at 10 ms only:
 | The host leaves | the game leaves the call |
 | The host's WebSocket breaks in the middle of a press, 5 times | let go after 27 to 53 ms, then 5 presses and 200 messages made by hand: none arrived. The picture went on |
 | The player's WebSocket breaks, the same way, 3 times | let go after 26 to 29 ms, then the same: none arrived |
-| Someone in the call sends 99 MB of H.264 that never ends, in 10 seconds | the server stays at 63 MB. Without the drop at the socket it went from 63 to 166 MB |
+| Someone in the call sends 99 MB of H.264 that never ends, in 10 seconds | the server stays at 63 MB. Without the drop at the socket it went from 63 to 166 MB. Since 2026-12-30 such pictures are not kept from a game either (`vendor/str0m/PATCHED.txt`) |
 
 Not verified: a real game, Sunshine's own H.264, a graphics card's encoder or decoder, a real gamepad, a real monitor, the internet, Firefox, Safari, phones.

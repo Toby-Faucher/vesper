@@ -309,6 +309,13 @@ impl Depacketizer for H264Depacketizer {
         let b0 = packet[0];
         let nalu_type = b0 & NALU_TYPE_BITMASK;
 
+        // vesper patch: a NAL unit whose last fragment never came is dropped when another one starts, in this frame or
+        // a later one. The buffer kept it, so frames without a last fragment filled the memory. The first packet of
+        // each frame starts a NAL unit (`is_partition_head`), so what is kept is never more than one frame.
+        if self.is_partition_head(packet) {
+            self.fua_buffer = None;
+        }
+
         match nalu_type {
             t @ 1..=23 => {
                 let is_keyframe = if let CodecExtra::H264(e) = extra {

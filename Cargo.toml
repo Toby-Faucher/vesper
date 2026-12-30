@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/vesper-protocol", "crates/vesper-dsp", "crates/vesper-sfu", "crates/vesper-server", "crates/vesper-loadtest", "crates/vesper-audiolab", "crates/vesper-store", "crates/vesper-clip"]
+# A patched copy of an upstream crate (its PATCHED.txt says why), not a member.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "3.5.0"
@@ -85,3 +87,7 @@ semicolon_if_nothing_returned = "warn"
 # The audio lab's corpus and metric tests do a lot of sample maths; unoptimised they take minutes.
 [profile.dev.package.vesper-audiolab]
 opt-level = 3
+
+[patch.crates-io]
+# str0m 0.26.0 with one fix: an H.264 frame that never ends no longer stays in memory for good.
+str0m = { path = "vendor/str0m" }

@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! SFU on str0m: one UDP socket, rooms keyed by name, Opus voice and one VP8 screen with stereo Opus sound per client
+//! SFU on str0m: one UDP socket, rooms keyed by name, Opus voice and one VP8 or H.264 screen with stereo Opus sound per client
 //! forwarded as-is (no decoding, mixing or transcoding). The screen and its sound go only from a client the server
 //! marked as sharing ([`SfuHandle::set_sharing`], [`SfuHandle::set_share_sound`]) to the clients watching it
 //! ([`SfuHandle::watch`]).
@@ -61,8 +61,11 @@ pub struct SfuConfig {
     /// ([`SfuHandle::restart_ice`]) before it is closed. While a restart runs, ICE Disconnected does not close it.
     pub ice_restart_timeout: Duration,
     /// Games may join ([`SfuHandle::join_game`]), and people's offers may have a data channel for a gamepad. Off: no
-    /// session has either, or H.264.
+    /// session has either.
     pub game: bool,
+    /// A person's share may be H.264 (Constrained Baseline) too, after VP8 in every offer and answer. Off: with
+    /// [`game`](Self::game) off too, no session has H.264.
+    pub share_h264: bool,
 }
 
 /// 4 MiB: holds about 0.4 s of four 20 Mbps shares, enough for the bursts in the video load
@@ -86,6 +89,7 @@ impl Default for SfuConfig {
             keyframe_interval: Duration::from_millis(500),
             ice_restart_timeout: Duration::from_secs(15),
             game: false,
+            share_h264: false,
         }
     }
 }

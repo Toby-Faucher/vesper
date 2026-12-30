@@ -316,7 +316,7 @@ unit tests in `hub.rs` and `voice.rs`.
   the kernel granted. On Linux one `recvmmsg` call reads every datagram that is queued, up to 32; elsewhere one `recv_from` reads one. Sends are queued and go out together before the loop waits again: on Linux one `sendmmsg` call per 32, elsewhere one `send_to` each.
   Each datagram goes to its client, and that client's output is drained before the next datagram goes in, as str0m requires (one
   input, then `poll_output` until `Timeout`).
-- Video ([ADR 0009](decisions/0009-video-in-the-sfu.md)): a join offer has one audio m-line (two with share sound) and at most one video m-line, VP8 for everyone (H.264 only from a game, [ADR 0026](decisions/0026-game-night.md)). A client with
+- Video ([ADR 0009](decisions/0009-video-in-the-sfu.md)): a join offer has one audio m-line (two with share sound) and at most one video m-line, VP8, or H.264 from a game ([ADR 0026](decisions/0026-game-night.md)). A client with
   video is offered every other video track at join. Packets flow only while `set_sharing(user, true)` holds for the sender and
   `watch(viewer, sharer, true)` for the receiver. Both are per session, so a rejoin starts with neither. The SFU makes an incoming
   track only from an m-line the client sends on. The web's and the desktop's video m-lines are send-only, for their own share
@@ -334,7 +334,11 @@ unit tests in `hub.rs` and `voice.rs`.
     while someone watches; plays others' in stereo beside the voices, and gives the echo canceller the mix), `ui/share.rs`.
   - Volumes are kept with the voices' under `share:<user_id>`. A share that is heard stays watched off screen (`hears` in `watch.ts`,
     `hears_share` in `model.rs`).
-- Temporal layers ([ADR 0016](decisions/0016-share-follows-the-link.md), `layers.rs`): shares are VP8 in three temporal layers (L1T3).
+- H.264 in shares (`SfuConfig::share_h264`, off, and nothing turns it on yet): VP8 stays first in every offer and answer, and Constrained Baseline
+  H.264 comes after it. A frame goes only to a viewer whose answer took its codec; for another one it counts as
+  `vesper_sfu_media_dropped_total{kind="video",reason="codec"}`. `Client::refuses` stops H.264 at the socket from someone who does not share, any other kind of it, and all of
+  it while the setting is off. str0m comes from `vendor/str0m`, which drops an H.264 frame that never ends (`PATCHED.txt` there): a sender could fill the memory with those.
+- Temporal layers ([ADR 0016](decisions/0016-share-follows-the-link.md), `layers.rs`): shares are in three temporal layers (L1T3).
   The SFU reads each frame's layer from the dependency descriptor (Chromium and the desktop app send one) or VP8's payload descriptor, and drops
   the top layers for a viewer whose receiver reports show loss: down a layer on a report over 5 %, one back on trial after a backoff.
   A frame that refers to one this viewer was not sent is not forwarded either.
@@ -848,7 +852,7 @@ picks for a socket (`Wire::without`), and the SFU runs with `SfuConfig.game` fal
   A second `join` ends the game: the machine gets `close`.
   Its picture has the bare `user_id` as MSID stream id also with sound, so a browser does not hold it back to keep it in step with the sound, which has `<user_id>-share` as always.
 - In the SFU (`game.rs`, `client.rs`): a person's offer may have one data channel m-line. Of its channels the first one labelled `pad` is kept, and others are closed. `SfuHandle::set_player` says whose
-  messages reach the game. H.264 from anyone but the game is dropped in `room.rs` `route`, before str0m (`Client::refuses`). Each is checked, numbered and stripped of Guide (`Player::take`), and nothing else a channel brings is passed on. `Buffer` says which playout delay goes on a frame for whom.
+  messages reach the game. H.264 that a person may not send is dropped in `room.rs` `route`, before str0m (`Client::refuses`). Each is checked, numbered and stripped of Guide (`Player::take`), and nothing else a channel brings is passed on. `Buffer` says which playout delay goes on a frame for whom.
 - The web app: `lib/game/pad.ts` reads the pad every 4 ms while it is mine and sends it on a change and ten times a second. `lib/game/state.svelte.ts` keeps the last `game_state`. `GameBar.svelte` is the row under the shared screens.
 
 Tests: `vesper-sfu/tests/game.rs` and its unit tests, `tests/signaling.rs` (the ones with `game` in their name; `without_the_setting_there_are_no_games` is the one for "off"), web `lib/game/pad.test.ts`.
@@ -941,7 +945,7 @@ Origin check. Every value is read at scrape time: atomics, a count under the voi
 | `vesper_sfu_sessions`, `vesper_sfu_rooms` | gauge | Live SFU peer connections and their rooms. A connection check is a session in a room of its own. |
 | `vesper_sfu_packets_total{direction,kind}` | counter | Datagrams on the media socket. `direction` is `in` or `out` (every send tried). `kind` is `audio`, `video`, `rtcp` or `other` (STUN, DTLS, unknown payload types). |
 | `vesper_sfu_packets_dropped_total{direction,kind,reason}` | counter | `in` with `reason="no_session"`: no session took the datagram. `out` with `reason="send_error"`: the send (`sendmmsg` or `send_to`) failed. |
-| `vesper_sfu_media_dropped_total{kind,reason}` | counter | Media received and not forwarded: `muted` (force-mute), `not_sharing` (a share's video, or its sound), `over_ceiling` (the frame that cut a share), `write_failed`, `layer` (a video frame of a temporal layer above what that viewer's link takes, counted per viewer). Audio counts packets, video counts frames. |
+| `vesper_sfu_media_dropped_total{kind,reason}` | counter | Media received and not forwarded: `muted` (force-mute), `not_sharing` (a share's video, or its sound), `over_ceiling` (the frame that cut a share), `write_failed`, `layer` (a video frame of a temporal layer above what that viewer's link takes, counted per viewer), `codec` (a frame in a codec that viewer did not agree to, counted per viewer). Audio counts packets, video counts frames. |
 | `vesper_sfu_socket_receive_drops_total` | counter | Datagrams the kernel dropped for a full receive buffer (`drops` in `/proc/net/udp`). Linux only; absent when `/proc` cannot be read. |
 | `vesper_sfu_socket_receive_queue_bytes` | gauge | Bytes waiting in the media socket's receive buffer (`rx_queue`). Linux only. |
 | `vesper_sfu_keyframe_requests_total{result}` | counter | Keyframe requests (PLI or FIR) to sharers, from `SfuHandle::keyframe_stats`: `forwarded` (sent on) or `suppressed` (merged into a forwarded one by the 500 ms limit). |

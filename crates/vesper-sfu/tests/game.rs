@@ -226,7 +226,7 @@ async fn only_a_game_may_send_h264() {
     until("tracks", || b.remote_tracks() == 3).await;
     h.set_sharing("a", true);
     h.watch("b", "a", true);
-    a.use_h264();
+    a.use_h264(true);
     a.send_video(10, 20_000);
     let dropped = || {
         h.stats()
