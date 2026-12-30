@@ -45,6 +45,21 @@ async fn through(from: &FakeClient, to: &FakeClient) {
     until("the voice", || to.received().len() >= heard + 2).await;
 }
 
+/// A new session of `from` is heard by `to` only once the relay has `to`'s answer to the offer with its new track, and
+/// what is sent before that goes nowhere: send one packet at a time until one arrives. `to`'s count of tracks does not
+/// say when, as it keeps those of the session before.
+async fn hears_again(from: &FakeClient, to: &FakeClient) {
+    let heard = to.received().len();
+    let send = async {
+        while to.received().len() == heard {
+            from.send_audio(1);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let late = |_| panic!("timed out waiting for: the voice of the new session");
+    tokio::time::timeout(WAIT, send).await.unwrap_or_else(late);
+}
+
 /// Take the answer, and answer every later offer.
 fn settle(h: &SfuHandle, user: &str, client: FakeClient, ok: JoinOk) -> Arc<FakeClient> {
     client.accept_answer(&ok.answer_sdp).expect("answer");
@@ -163,7 +178,7 @@ async fn a_player_who_goes_lets_go_and_does_not_come_back_as_the_player() {
     let before = g.messages().len();
     let a = join(&h, "a", FakeClient::with_pad()).await;
     until("the channel", || a.channel_open()).await;
-    until("a's voice for b", || b.remote_tracks() == 5).await;
+    hears_again(&a, &b).await;
     assert!(a.send_message(&pad(9, A)));
     through(&a, &b).await;
     h.set_player(GAME, Some("a"));
