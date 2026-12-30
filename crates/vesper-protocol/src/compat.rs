@@ -14,7 +14,7 @@ use crate::{
 
 /// A set of [`Feature`]s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Features(u8);
+pub struct Features(u16);
 
 impl Features {
     pub const NONE: Features = Features(0);
@@ -53,7 +53,7 @@ impl Features {
         Features(self.0 & !Self::bit(f))
     }
 
-    fn bit(f: Feature) -> u8 {
+    fn bit(f: Feature) -> u16 {
         1 << (f as u8)
     }
 }

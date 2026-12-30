@@ -501,7 +501,7 @@ mod tests {
     #[test]
     fn shares_are_vp8_unless_turned_on() {
         let with = |v| lookup(&[("VESPER_SHARE_H264", v)]).map(|c| c.share_h264);
-        assert_eq!(lookup(&[]).unwrap().share_h264, false);
+        assert!(!lookup(&[]).unwrap().share_h264);
         assert_eq!(
             [with(""), with("0"), with("1")],
             [Ok(false), Ok(false), Ok(true)]
