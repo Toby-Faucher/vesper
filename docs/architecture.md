@@ -147,18 +147,18 @@ transaction. Messages, reactions, reads, uploads, search, typing and voice use t
 All messages are JSON on one WebSocket per tab, tagged by `type` (`vesper-protocol/src/lib.rs`).
 
 Client to server: `join { room_id, offer }`, `answer { sdp }`, `set_voice_state { muted, deafened }`, `share_start { fps, bitrate_kbps, sound }`, `share_stop`, `watch { user_id, on }`, `point { user_id, x, y }`, `leave`, `check { offer }`,
-`typing { room_id }`, `decline_ring { room_id }`, `ping`, `resume { room_id, session, muted, deafened }`, `restart_ice`, `play_sound { sound_id }` (needs `soundboard`), and with `tv` the ten `tv_*` messages (see Vesper TV).
+`typing { room_id }`, `decline_ring { room_id }`, `ping`, `resume { room_id, session, muted, deafened }`, `restart_ice`, `play_sound { sound_id }` (needs `soundboard`), and with `tv` the `tv_*` messages, `tv_go` and `tv_tab` of them with `tv_tabs` (see Vesper TV), and with `game` `game_on`, `game_off` and `game_pad { user_id }` (see Game night).
 Server to client: `hello { me, users, rooms, voice, unread, protocol, features }` (`me.server` is the server's `version`, `build` id, `protocol` and `min_protocol`; `protocol` and `features` are what the server picked for this socket), `unsupported { protocol, min_protocol, server }`, `joined { user_id, answer, peers, session, ice_restart }`, `resumed { peers }`, `resume_failed`, `pong`, `offer { sdp }`, `peer_joined`,
 `peer_left`, `peer_state { user_id, muted, deafened, force_muted }`, `peer_share { user_id, share }` (`share` is `{ fps, bitrate_kbps, sound }` or `null`), `watchers { count }`, `point { user_id, from, x, y }`, `rooms_changed { rooms }`, `user_updated { user }`,
 `user_created { user }`,
 `force_muted { muted, until_ms? }`, `share_stopped`, `message_new { message }`, `message_updated { message }`, `typing { room_id, user_id }`,
-`read { room_id, last_read_id }`, `ring_start { room_id, user_id }`, `ring_stop { room_id }`, `error { code, message }`, with the feature `soundboard` only, `sound_play { sound_id, user_id }` and `sounds_changed { sounds }` (see Soundboard), and with the feature `custom_emoji` only, `emoji_changed { emoji }` (the whole list, after an add or delete), and with `polls` only, `poll_updated { room_id, message_id, poll }` (only from a server up to 3.0.1, after a vote), and with `tv` only, `tv_state { room_id, tv }`. `unread` in `hello` has one `Unread` per room the user can see; a DM's also has `newest_id` (see Direct messages). It is a field older apps ignore, so protocol 2 sockets get it too. A socket or REST request without `custom_emoji` (a 2.x app) gets messages without their `:name:` reactions, and one without `polls` gets a poll as text in the body (`Poll: question` and a `- option` line each, no votes) (`compat::Wire::message`). Polls (`0018_polls.sql`): `poll_options` and `poll_votes` (one per person), keyed by the message; the question is the message body, so search and reply previews see it. A delete empties both. On the web (`PollCard.svelte`, `NewPoll.svelte`, `lib/polls.ts`, in the chat chunk) the composer's poll button (shown when the socket has `polls`) opens New poll; the card shows each option's bar and count, your vote with the accent line and a check, and takes a click to vote, change or take back. A vote comes as `message_updated` with the message's new `updated_at`, so an older copy (a history page fetched before the vote, or an earlier vote's event) never replaces it; a socket without `polls` gets it too, as the same text with the new stamp. `poll_updated` from a server up to 3.0.1 still changes the held message's poll in place (`applyChatMsg`), with no stamp. A poll has no Edit and Up skips it. The desktop app
+`read { room_id, last_read_id }`, `ring_start { room_id, user_id }`, `ring_stop { room_id }`, `error { code, message }`, with the feature `soundboard` only, `sound_play { sound_id, user_id }` and `sounds_changed { sounds }` (see Soundboard), and with the feature `custom_emoji` only, `emoji_changed { emoji }` (the whole list, after an add or delete), and with `polls` only, `poll_updated { room_id, message_id, poll }` (only from a server up to 3.0.1, after a vote), and with `tv` only, `tv_state { room_id, tv }`, and with `game` only, `game_state { room_id, game }`. `unread` in `hello` has one `Unread` per room the user can see; a DM's also has `newest_id` (see Direct messages). It is a field older apps ignore, so protocol 2 sockets get it too. A socket or REST request without `custom_emoji` (a 2.x app) gets messages without their `:name:` reactions, and one without `polls` gets a poll as text in the body (`Poll: question` and a `- option` line each, no votes) (`compat::Wire::message`). Polls (`0018_polls.sql`): `poll_options` and `poll_votes` (one per person), keyed by the message; the question is the message body, so search and reply previews see it. A delete empties both. On the web (`PollCard.svelte`, `NewPoll.svelte`, `lib/polls.ts`, in the chat chunk) the composer's poll button (shown when the socket has `polls`) opens New poll; the card shows each option's bar and count, your vote with the accent line and a check, and takes a click to vote, change or take back. A vote comes as `message_updated` with the message's new `updated_at`, so an older copy (a history page fetched before the vote, or an earlier vote's event) never replaces it; a socket without `polls` gets it too, as the same text with the new stamp. `poll_updated` from a server up to 3.0.1 still changes the held message's poll in place (`applyChatMsg`), with no stamp. A poll has no Edit and Up skips it. The desktop app
 (`model.rs`, `state.rs`, `ui/chat.rs`) draws a poll as the web's card and follows votes as the web does (a vote on a poll
 row half scrolled off the top keeps the place); a click votes, a click on yours takes it back. The composer's poll button opens New poll. A poll has no Edit,
 and Up skips it. Tests: `desktop/tests/chat.rs` `a_poll_is_made_voted_changed_and_taken_back` and `a_late_page_or_vote_event_does_not_undo_a_newer_one`, the model and view tests named `poll`.
 Error codes: `room_full`, `bad_message`, `forbidden`, `rate_limited`, `share_cap`, `internal`.
 
-1. The client opens `/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv` with its session cookie. The upgrade gets 403 unless `Origin` equals `VESPER_ORIGIN`, 401 unless the
+1. The client opens `/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv,tv_tabs,game` with its session cookie. The upgrade gets 403 unless `Origin` equals `VESPER_ORIGIN`, 401 unless the
    cookie names a live session, and 503 past `VESPER_MAX_SOCKETS` (`ws.rs` `upgrade`). Then the server picks the socket's
    protocol and features ([ADR 0017](decisions/0017-protocol-contract.md), `compat.rs` `Wire::negotiate`): `min(protocol, PROTOCOL)` and the features both list.
    No `protocol` is protocol 2 with no features (a desktop app before 3.0). A `protocol` that is not a number is 400. One below
@@ -316,7 +316,7 @@ unit tests in `hub.rs` and `voice.rs`.
   the kernel granted. On Linux one `recvmmsg` call reads every datagram that is queued, up to 32; elsewhere one `recv_from` reads one. Sends are queued and go out together before the loop waits again: on Linux one `sendmmsg` call per 32, elsewhere one `send_to` each.
   Each datagram goes to its client, and that client's output is drained before the next datagram goes in, as str0m requires (one
   input, then `poll_output` until `Timeout`).
-- Video ([ADR 0009](decisions/0009-video-in-the-sfu.md)): a join offer has one audio m-line (two with share sound) and at most one VP8 video m-line. A client with
+- Video ([ADR 0009](decisions/0009-video-in-the-sfu.md)): a join offer has one audio m-line (two with share sound) and at most one video m-line, VP8 for everyone (H.264 only from a game, [ADR 0026](decisions/0026-game-night.md)). A client with
   video is offered every other video track at join. Packets flow only while `set_sharing(user, true)` holds for the sender and
   `watch(viewer, sharer, true)` for the receiver. Both are per session, so a rejoin starts with neither. The SFU makes an incoming
   track only from an m-line the client sends on. The web's and the desktop's video m-lines are send-only, for their own share
@@ -793,31 +793,66 @@ Alt+1; both pages start it; Admin > Sounds lists it), and on the desktop `sounds
 - The list: `tv_suggest { kind, target, title }` (at most 20; the same thing again is a vote), `tv_vote { item_id, on }`,
   `tv_remove { item_id }` (its owner, the holder or a moderator). A suggestion opens when more than half of the people whose app
   has the TV voted for it (`votes_needed`). `tv_open { item_id }` is the holder's, for one that leads or ties.
+- The one field ([ADR 0024](decisions/0024-tv-tabs-and-one-field.md)): `tv_go { text, new_tab }`. `TvSet::meant` finds out what the text is.
+  From the holder it opens at once, from anyone else it is a suggestion. An address of the holder's counts as an ordinary message for the limit below; a
+  YouTube link counts as a suggestion.
+- Tabs: `tv_tab { tab, to }` (`show` or `close`, holder). `Tv.tabs` has them while the browser is on, `Tv.tabs_max` is how many the machine takes.
+  `Tv.now` follows the tab on the screen; its `target` is empty while that has no address that can be told. What wins a vote opens as a new tab.
 - The remote: `tv_pass { user_id }` (holder), `tv_take` (when free, or a moderator), `tv_close` and
   `tv_set { playing, position_ms }` (holder). `Voice::tv` checks the holder for each message. When the holder leaves, it is free.
 - The clock (`TvClock`) is relative to when it was sent, so clients need no server time. A `countdown` card counts in 3 s each
   time it starts.
 - Rate limits, per user: 5 suggestions, then one every 10 s; 10 other messages, then two a second.
-- `youtube` is on the wire and refused for now: `Tv.youtube` is false. `web` and `file` need the TV's machine (`Tv.browser`).
+- `youtube` needs `VESPER_YOUTUBE_API_KEY` (`Tv.youtube`). For each new suggestion the server asks YouTube's Data API (`youtube.rs`, 2.5 s at
+  most) and refuses a video that is gone, may not be embedded, is live, or is for signed-in adults. A suggestion without a name gets
+  the video's title. Nobody else asks YouTube until a person presses "Watch with the call". Then that person's page loads
+  YouTube's own player in a frame (`TvYouTube.svelte`), and `lib/tv/youtube.ts` keeps it on the clock with play, pause and seek
+  messages. It never starts one that is less than half in view. A pause in the player itself is that person's own.
+- `web` and `file` need the TV's machine (`Tv.browser`).
 - The TV's machine ([ADR 0023](decisions/0023-tv-browser.md), [tv.md](tv.md)): the program `tv/` connects to `/ws/tv` with
   `Authorization: Bearer <token>` (`tvbox.rs`; 404 without `VESPER_TV_TOKEN_SHA256`, 401 for another token, 429 past 20
   connections and messages in a row, then one a second) and speaks `ToTv` and
   `FromTv`, a set of messages of its own. When a `web` or `file` item opens, `Voice` tells it `open`; it answers with `join`, and
   enters the call as the participant "Vesper TV" on a send-only SFU session (`SfuHandle::join_send_only`: it is offered nobody's
   tracks). Then `share` starts an ordinary share with sound. `Tv.screen` is its `user_id`, so the web app shows that share in the
-  TV's panel (`TvScreen.svelte`) and not among the shared screens. There is one machine, so one call at a time has it.
+  TV's panel (`TvScreen.svelte`) and not among the shared screens. In a browser that runs, `go` and `tab` steer it and the machine answers with
+  `tabs`, at most every 300 ms, held to the limits of `tv.rs` there and here. `open` numbers the browser (`page`) and `tabs` says the number back; what is over the limit or about an earlier one is dropped. There is one machine, so one call at a time has it.
 - `tv_input { input }` (a move, a button, a wheel step, a key, back, forward, reload, close page) goes to the machine only from the
   holder, checked for each message (`Voice::tv_input`). Anything else is dropped without an error. It has a budget of its own: 90 a
   second. When the remote changes hands the machine gets `release` and lets go of every key and button, and input
   that still waits is thrown away (`tvbox::Orders`, `tv/src/input.rs`).
-- The web app: `lib/tv/state.svelte.ts` keeps the last `tv_state` and shows a refusal's words in the panel (`sound-claim.ts`).
+- The web app: `TvBar.svelte` is the field, and for the holder the tabs and the buttons. `lib/tv/state.svelte.ts` keeps the last `tv_state` and shows a refusal's words in the panel (`sound-claim.ts`).
   `CallStage.svelte` puts `TvPanel.svelte` beside the chat on the call room's page, or one row while hidden. All of it is in the
-  lazy call chunk. The desktop app does not ask for the feature yet, so its people do not count for votes.
+  lazy call chunk.
+- The desktop app has a line above the call tray (`desktop/src/tv.rs`, `ui/tv.rs`): what is on, the clock, votes, and for a holder play,
+  pause, close and turn off. It cannot suggest, skip or pass the remote, and it has no YouTube player: "Open in browser" opens the call's room, to join from
+  there. A website or video file on the TV is an ordinary shared screen in it.
 
-Tests: `tv.rs` (the rules and the clock), `tests/signaling.rs` (`the_tvs_machine_shows_what_won_and_obeys_only_the_holder`,
+Tests: `tv.rs` (the rules, the clock and the field), `tests/signaling.rs` (`the_holder_steers_the_tvs_tabs`, `a_tv_and_an_app_from_before_tabs_go_on`, `the_tvs_machine_shows_what_won_and_obeys_only_the_holder`,
 `the_tvs_token_opens_only_its_own_socket`, `a_tv_whose_machine_goes_away_shows_nothing`, `a_call_votes_and_only_the_holder_controls`,
 `the_tv_follows_who_is_in_the_call`, `a_moderator_turns_a_held_tv_off`, `suggestions_are_rate_limited`), web `lib/tv/*.test.ts`,
-and the e2e `tv.mjs` (two Chromium browsers) and `tv-browser.mjs` (with the TV's machine; not in CI, [tv.md](tv.md#test)).
+`a_youtube_video_is_looked_up_before_it_is_suggested`,
+and the e2e `tv.mjs` (two Chromium browsers), `tv-youtube.mjs` (stand-ins for YouTube's API and player) and `tv-browser.mjs` (with the TV's machine; not in CI, [tv.md](tv.md#test)).
+
+## Game night
+
+[ADR 0026](decisions/0026-game-night.md), [game-night.md](game-night.md). All of it is off without `VESPER_GAME_TOKEN_SHA256`: the server then takes the `game` feature out of what it
+picks for a socket (`Wire::without`), and the SFU runs with `SfuConfig.game` false.
+
+- The machine with the game connects to `/ws/game` with a Bearer token (`gamebox.rs`; 404, 401 and 429 as for `/ws/tv`) and speaks `ToGame` and `FromGame`. There is one, so one call at a time has it.
+- `voice/game.rs` holds who brought it in (`host`) and who has the pad (`player`), next to presence, and sends the whole `Game` as `game_state` on every change. `game_on` is a moderator's.
+  `game_pad { user_id }` is the host's, for someone whose app has the feature and offered the channel (`Game.able`). `game_pad { user_id: null }` is for the host, a moderator or the player, and is never
+  rate limited. `game_off` is for the host or a moderator. The role is read from the store for each message.
+  When the socket of the host or the player drops (`Voice::hold`), nobody has the pad, and who is away is not in `able`.
+- `game_on` tells the machine `open`; it answers with `join` and enters the call as "Game" (`SfuHandle::join_game`), then `share` starts an ordinary share with sound, at the rate it asks for or not at all.
+  A second `join` ends the game: the machine gets `close`.
+  Its picture has the bare `user_id` as MSID stream id also with sound, so a browser does not hold it back to keep it in step with the sound, which has `<user_id>-share` as always.
+- In the SFU (`game.rs`, `client.rs`): a person's offer may have one data channel m-line. Of its channels the first one labelled `pad` is kept, and others are closed. `SfuHandle::set_player` says whose
+  messages reach the game. H.264 from anyone but the game is dropped in `room.rs` `route`, before str0m (`Client::refuses`). Each is checked, numbered and stripped of Guide (`Player::take`), and nothing else a channel brings is passed on. `Buffer` says which playout delay goes on a frame for whom.
+- The web app: `lib/game/pad.ts` reads the pad every 4 ms while it is mine and sends it on a change and ten times a second. `lib/game/state.svelte.ts` keeps the last `game_state`. `GameBar.svelte` is the row under the shared screens.
+
+Tests: `vesper-sfu/tests/game.rs` and its unit tests, `tests/signaling.rs` (the ones with `game` in their name; `without_the_setting_there_are_no_games` is the one for "off"), web `lib/game/pad.test.ts`.
+The whole way with a real browser is measured by hand ([game-night.md](game-night.md#measured)), not in CI: it needs the sender.
 
 ## Performance
 

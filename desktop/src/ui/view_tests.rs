@@ -4421,3 +4421,80 @@ fn an_empty_room_shows_the_face_and_switches_spring(cx: &mut TestAppContext) {
     );
     view.read_with(cx, |v, _| assert!(!v.model.settings.notify_mentions));
 }
+
+/// The TV of the call: what is on, a vote, the clock for a holder, and a refusal's own words.
+#[gpui::test]
+fn the_tvs_line_votes_and_gives_the_holder_the_clock(cx: &mut TestAppContext) {
+    let (view, cx, mut rx) = open(cx);
+    signed_in(&view, cx);
+    let state = |holder: &str, now: serde_json::Value| -> ServerMsg {
+        let show = json!({ "id": 7, "kind": "youtube", "target": "aqz-KE-bpKQ", "title": "Big Buck Bunny", "by": "b", "votes": ["b"] });
+        serde_json::from_value(json!({ "type": "tv_state", "room_id": 1, "tv": { "holder": holder, "queue": [show], "now": now,
+            "clock": { "playing": false, "position_ms": 5000, "count_in_ms": 0 }, "votes_needed": 2, "ends_in_ms": 1,
+            "youtube": true, "browser": false, "files": [], "screen": null } }))
+        .unwrap()
+    };
+    apply(&view, cx, Event::Server(Box::new(state("b", json!(null)))));
+    assert!(cx.debug_bounds("tv-line").is_none(), "not in the call");
+    click(cx, "join-voice");
+    apply(
+        &view,
+        cx,
+        Event::Voice {
+            call: 1,
+            ev: VoiceEvent::Offer("offer".into()),
+        },
+    );
+    let joined = ServerMsg::Joined {
+        user_id: "a".into(),
+        answer: "answer".into(),
+        peers: vec![],
+        session: 0,
+        ice_restart: false,
+    };
+    apply(&view, cx, Event::Server(Box::new(joined)));
+    drain(&mut rx);
+    assert!(cx.debug_bounds("tv-browser").is_some());
+    assert!(cx.debug_bounds("tv-play").is_none(), "bob has the remote");
+    click(cx, "tv-vote-7");
+    assert_matches!(
+        drain(&mut rx).as_slice(),
+        [Cmd::Signal(ClientMsg::TvVote {
+            item_id: 7,
+            on: true
+        })]
+    );
+    let refused = ServerMsg::Error {
+        code: vesper_protocol::ErrorCode::RateLimited,
+        message: "Wait a moment.".into(),
+    };
+    apply(&view, cx, Event::Server(Box::new(refused)));
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.model.call.error, "", "not the call's error");
+        assert_eq!(
+            v.model.tv.notice(std::time::Instant::now()),
+            Some("Wait a moment.")
+        );
+    });
+    // Ann gets the remote, with the video on.
+    let on = json!({ "id": 7, "kind": "youtube", "target": "aqz-KE-bpKQ", "title": "Big Buck Bunny", "by": "b", "votes": ["b"] });
+    apply(&view, cx, Event::Server(Box::new(state("a", on))));
+    click(cx, "tv-play");
+    assert_matches!(
+        drain(&mut rx).as_slice(),
+        [Cmd::Signal(ClientMsg::TvSet {
+            playing: true,
+            position_ms: 5000
+        })]
+    );
+    let line = cx.debug_bounds("tv-line").unwrap();
+    let bar = cx.debug_bounds("call-bar").unwrap();
+    assert!(line.bottom() <= bar.top(), "above the tray");
+    let off: ServerMsg =
+        serde_json::from_value(json!({ "type": "tv_state", "room_id": 1, "tv": null })).unwrap();
+    apply(&view, cx, Event::Server(Box::new(off)));
+    // `debug_bounds` keeps what was drawn once, so the model says that it is gone.
+    view.read_with(cx, |v, _| {
+        assert!(v.model.tv.of(Some(1), std::time::Instant::now()).is_none());
+    });
+}

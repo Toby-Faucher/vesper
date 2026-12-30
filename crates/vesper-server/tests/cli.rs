@@ -38,6 +38,9 @@ fn config(data: &TempDir) -> Config {
         sounds_add: vesper_protocol::Role::Member,
         dev_autologin: None,
         tv_token_sha256: None,
+        game_token_sha256: None,
+        youtube_key: None,
+        youtube_stub: None,
     }
 }
 
@@ -598,38 +601,69 @@ fn names_or_empty(dir: &std::path::Path) -> Vec<String> {
     if dir.exists() { names(dir) } else { Vec::new() }
 }
 
-/// The uploads copy and the prune run off the async workers: on a one-thread runtime a ping
-/// task keeps running during a slow backup (4000 files).
+/// The uploads copy and the prune run off the async workers: on a one-thread runtime a task gets its
+/// turns while each of them is halfway (4000 files), and no other step holds the thread for a third
+/// of the backup. A busy machine can stop the whole test for a while, so one backup that shows it is
+/// enough; code that blocks the runtime shows it in none.
 #[tokio::test(flavor = "current_thread")]
 async fn a_slow_backup_does_not_block_the_runtime() {
+    #[derive(Default, Debug)]
+    struct Seen {
+        copy: bool,
+        prune: bool,
+        gap: Duration,
+    }
     let data = TempDir::new().unwrap();
     store(&data).await;
     many_uploads(&data, 4000);
     let mut cfg = config(&data);
     cfg.backup_uploads = true;
-    let gap = std::sync::Arc::new(std::sync::Mutex::new(Duration::ZERO));
-    let g = gap.clone();
+    cfg.backup_keep = 1; // each backup deletes the one before
+    let dir = data.path().join("backups");
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Seen::default()));
+    let s = seen.clone();
     let ping = tokio::spawn(async move {
-        let mut last = std::time::Instant::now();
         loop {
+            let slept = std::time::Instant::now();
             tokio::time::sleep(Duration::from_millis(1)).await;
-            let mut g = g.lock().unwrap();
-            *g = (*g).max(last.elapsed());
-            last = std::time::Instant::now();
+            let gap = slept.elapsed();
+            let mut s = s.lock().unwrap();
+            s.gap = s.gap.max(gap);
+            for n in names_or_empty(&dir) {
+                let path = dir.join(&n);
+                let halfway = (1..4000).contains(&count_files(&path));
+                if n.ends_with("-uploads.partial") {
+                    // Still there: not a whole copy that got its final name during the count.
+                    s.copy |= halfway && path.exists();
+                } else if n.ends_with("-uploads") {
+                    s.prune |= halfway;
+                }
+            }
         }
     });
-    let t = std::time::Instant::now();
-    cli::auto_backup(&cfg, cli::Auto::Scheduled, 1_000)
-        .await
-        .unwrap();
-    let took = t.elapsed();
+    let (mut copy, mut prune, mut calm) = (false, false, false);
+    let mut rounds = Vec::new();
+    for round in 1..=10 {
+        *seen.lock().unwrap() = Seen::default();
+        let t = std::time::Instant::now();
+        cli::auto_backup(&cfg, cli::Auto::Scheduled, round * 1_000)
+            .await
+            .unwrap();
+        let took = t.elapsed();
+        let s = std::mem::take(&mut *seen.lock().unwrap());
+        copy |= s.copy;
+        prune |= s.prune;
+        calm |= s.gap * 3 < took;
+        rounds.push((took, s));
+        if copy && prune && calm {
+            break;
+        }
+    }
     ping.abort();
-    let gap = *gap.lock().unwrap();
     assert!(
-        took > Duration::from_millis(30),
-        "too fast to tell: {took:?}"
+        copy && prune && calm,
+        "the runtime stalled: turns during the copy {copy}, during the prune {prune}, no long gap {calm}: {rounds:?}"
     );
-    assert!(gap * 3 < took, "the runtime stalled {gap:?} of {took:?}");
 }
 
 /// The account commands never migrate an existing database (that would skip the backup the

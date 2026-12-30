@@ -49,6 +49,10 @@ impl Features {
         names.join(",")
     }
 
+    fn without(self, f: Feature) -> Features {
+        Features(self.0 & !Self::bit(f))
+    }
+
     fn bit(f: Feature) -> u8 {
         1 << (f as u8)
     }
@@ -169,6 +173,14 @@ impl Wire {
 
     pub fn has(&self, f: Feature) -> bool {
         self.features.has(f)
+    }
+
+    /// This wire on a server that has `f` turned off: the socket is told of no such feature, and has none.
+    pub fn without(self, f: Feature) -> Wire {
+        Wire {
+            features: self.features.without(f),
+            ..self
+        }
     }
 
     /// `msg` as this socket reads it, or `None` when it must not get it (a feature it does not have).
@@ -322,6 +334,10 @@ mod tests {
                 room_id: 1,
                 tv: None,
             },
+            "game_state" => ServerMsg::GameState {
+                room_id: 1,
+                game: None,
+            },
             _ => panic!("no sample for server message {t}: add one"),
         }
     }
@@ -352,10 +368,21 @@ mod tests {
                     to: crate::TvNav::Back,
                 },
             },
+            "tv_go" => ClientMsg::TvGo {
+                text: "example.com".into(),
+                new_tab: true,
+            },
+            "tv_tab" => ClientMsg::TvTab {
+                tab: 1,
+                to: crate::TvTabTo::Show,
+            },
             "tv_set" => ClientMsg::TvSet {
                 playing: true,
                 position_ms: 0,
             },
+            "game_on" => ClientMsg::GameOn,
+            "game_off" => ClientMsg::GameOff,
+            "game_pad" => ClientMsg::GamePad { user_id: None },
             _ => panic!("no sample for client message {t}: add one"),
         }
     }
@@ -435,6 +462,19 @@ mod tests {
                 .chain(&msgs(&plain))
                 .all(|m| new.accept(m))
         );
+    }
+
+    /// A server with games off is, to every client, the server from before there were games.
+    #[test]
+    fn a_feature_turned_off_is_not_there() {
+        let asked: Vec<_> = Feature::ALL.map(Feature::name).to_vec();
+        let on = Wire::negotiate(Some("3"), Some(&asked.join(","))).unwrap();
+        let off = on.without(Feature::Game);
+        assert!(on.has(Feature::Game) && on.accept(&ClientMsg::GameOn));
+        assert!(!off.features().list().contains(&Feature::Game));
+        assert_eq!(off.features().list().len(), Feature::ALL.len() - 1);
+        assert!(!off.accept(&ClientMsg::GameOn));
+        assert_eq!(off.adapt(server_sample("game_state")), None);
     }
 
     #[test]
@@ -633,13 +673,14 @@ mod tests {
             .filter(|t| !v2::SERVER_TYPES.contains(&t.as_str()))
             .collect();
         // Each new message, with the feature it needs. `unsupported` never goes through a socket's adapter.
-        let gated: [(&str, Option<Feature>); 6] = [
+        let gated: [(&str, Option<Feature>); 7] = [
             ("unsupported", None),
             ("emoji_changed", Some(Feature::CustomEmoji)),
             ("sound_play", Some(Feature::Soundboard)),
             ("sounds_changed", Some(Feature::Soundboard)),
             ("poll_updated", Some(Feature::Polls)),
             ("tv_state", Some(Feature::Tv)),
+            ("game_state", Some(Feature::Game)),
         ];
         assert_eq!(
             new_server,
@@ -653,7 +694,7 @@ mod tests {
             .into_iter()
             .filter(|t| !v2::CLIENT_TYPES.contains(&t.as_str()))
             .collect();
-        let gated_client: [(&str, Feature); 12] = [
+        let gated_client: [(&str, Feature); 17] = [
             ("play_sound", Feature::Soundboard),
             ("tv_on", Feature::Tv),
             ("tv_off", Feature::Tv),
@@ -665,7 +706,12 @@ mod tests {
             ("tv_pass", Feature::Tv),
             ("tv_take", Feature::Tv),
             ("tv_set", Feature::Tv),
+            ("tv_go", Feature::TvTabs),
+            ("tv_tab", Feature::TvTabs),
             ("tv_input", Feature::Tv),
+            ("game_on", Feature::Game),
+            ("game_off", Feature::Game),
+            ("game_pad", Feature::Game),
         ];
         assert_eq!(
             new_client,
@@ -836,7 +882,10 @@ mod tests {
     #[test]
     fn features_round_trip_through_the_query() {
         let all = Features::all();
-        assert_eq!(all.query(), "custom_emoji,polls,soundboard,share_sound,tv");
+        assert_eq!(
+            all.query(),
+            "custom_emoji,polls,soundboard,share_sound,tv,tv_tabs,game"
+        );
         assert_eq!(Features::parse(&all.query()), all);
         assert_eq!(Features::parse(""), Features::NONE);
         let w = Wire::from_hello(3, &[Feature::Soundboard]);

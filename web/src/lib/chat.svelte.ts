@@ -121,6 +121,8 @@ export const chat = $state({
   drafts: {} as Record<number, string>,
   /** A message the timeline scrolls to and flashes once it is loaded (a search hit, a reply quote, a link). */
   jump: null as number | null,
+  /** Chat is out of sight (the TV's theater mode): what arrives stays unread. */
+  tucked: false,
   /** Raised by Esc: the timeline goes to the newest message. */
   latest: 0,
   /** A message to open for editing (Up in an empty composer); the row takes it and clears it. */

@@ -29,6 +29,11 @@ services:
       VESPER_DATA_DIR: /data
       VESPER_ORIGIN: ${VESPER_ORIGIN:?set it in .env}
       VESPER_PUBLIC_HOST: ${VESPER_PUBLIC_HOST:?set it in .env}
+      # The call's TV, both off while empty (docs/tv.md, docs/env.md). Put the values in .env, never here.
+      VESPER_TV_TOKEN_SHA256: ${VESPER_TV_TOKEN_SHA256:-}
+      VESPER_YOUTUBE_API_KEY: ${VESPER_YOUTUBE_API_KEY:-}
+      # Game night, off while empty (docs/game-night.md).
+      VESPER_GAME_TOKEN_SHA256: ${VESPER_GAME_TOKEN_SHA256:-}
       # VESPER_UDP_PORT_PUBLIC: 40000   # only if the router forwards a different external UDP port
       #   (do not set it empty: an empty value is a parse error)
       # VESPER_METRICS_BIND: 0.0.0.0:9464   # optional /metrics for Prometheus; publish it below on a LAN or

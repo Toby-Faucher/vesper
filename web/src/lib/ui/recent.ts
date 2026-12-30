@@ -1,6 +1,8 @@
 // The rooms you opened last, most recent first, per account: localStorage['vesper.recent.<user id>']. The switcher ranks by it.
 export const MAX_RECENT = 10;
 export const recentKey = (userId: string) => `vesper.recent.${userId}`;
+/** The addresses typed into the TV's field (lib/tv/recent.ts); here so that signing out need not load the TV. */
+export const tvRecentKey = (userId: string) => `vesper.tv.recent.${userId}`;
 type Store = Pick<Storage, 'getItem' | 'setItem'> | null;
 
 export function loadRecent(storage: Store, userId: string): number[] {

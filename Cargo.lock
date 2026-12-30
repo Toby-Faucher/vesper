@@ -1662,6 +1662,7 @@ dependencies = [
  "pin-project-lite",
  "smallvec",
  "tokio",
+ "want",
 ]
 
 [[package]]
@@ -4529,6 +4530,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "try-lock"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
 name = "ts-rs"
 version = "10.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4706,7 +4713,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vesper-audiolab"
-version = "3.1.0"
+version = "3.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4726,7 +4733,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-clip"
-version = "3.1.0"
+version = "3.5.0"
 dependencies = [
  "opus",
  "rubato",
@@ -4735,7 +4742,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-dsp"
-version = "3.1.0"
+version = "3.5.0"
 dependencies = [
  "deep_filter",
  "getrandom 0.2.17",
@@ -4748,7 +4755,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-loadtest"
-version = "3.1.0"
+version = "3.5.0"
 dependencies = [
  "futures-util",
  "serde_json",
@@ -4760,7 +4767,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-protocol"
-version = "3.1.0"
+version = "3.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4769,7 +4776,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-server"
-version = "3.1.0"
+version = "3.5.0"
 dependencies = [
  "argon2 0.6.0",
  "aws-lc-rs",
@@ -4803,7 +4810,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-sfu"
-version = "3.1.0"
+version = "3.5.0"
 dependencies = [
  "nix",
  "socket2",
@@ -4815,7 +4822,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-store"
-version = "3.1.0"
+version = "3.5.0"
 dependencies = [
  "getrandom 0.3.4",
  "serde_json",
@@ -4833,6 +4840,15 @@ checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "want"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
+dependencies = [
+ "try-lock",
 ]
 
 [[package]]

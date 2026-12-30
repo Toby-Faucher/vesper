@@ -2,6 +2,7 @@
 import type { CustomEmoji } from "./CustomEmoji";
 import type { ErrorCode } from "./ErrorCode";
 import type { Feature } from "./Feature";
+import type { Game } from "./Game";
 import type { Me } from "./Me";
 import type { Message } from "./Message";
 import type { Peer } from "./Peer";
@@ -30,4 +31,4 @@ ice_restart: boolean, } | { "type": "resumed", peers: Array<Peer>, } | { "type":
 /**
  * The caller's account id.
  */
-user_id: string, } | { "type": "ring_stop", room_id: number, } | { "type": "emoji_changed", emoji: Array<CustomEmoji>, } | { "type": "sound_play", sound_id: number, user_id: string, } | { "type": "sounds_changed", sounds: Array<Sound>, } | { "type": "poll_updated", room_id: number, message_id: number, poll: Poll, } | { "type": "tv_state", room_id: number, tv: Tv | null, };
+user_id: string, } | { "type": "ring_stop", room_id: number, } | { "type": "emoji_changed", emoji: Array<CustomEmoji>, } | { "type": "sound_play", sound_id: number, user_id: string, } | { "type": "sounds_changed", sounds: Array<Sound>, } | { "type": "poll_updated", room_id: number, message_id: number, poll: Poll, } | { "type": "tv_state", room_id: number, tv: Tv | null, } | { "type": "game_state", room_id: number, game: Game | null, };

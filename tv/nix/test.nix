@@ -2,7 +2,7 @@
 # host-wall.nft, and `world` is everything else: the Vesper server with two people in Chromium (web/e2e/tv-browser.mjs), the
 # home network, the tailnet, the metadata address and the public internet, all answering on port 80. Shows that the TV works
 # through both walls, that a page ends with all it started, that a page's user gets nowhere private, and that root in the machine does not either. Prints memory,
-# processor and delays. Needs KVM. From the repo root, after the usual release build and web build:
+# processor and delays. The ad blocker is tried with it and without it. Needs KVM. From the repo root, after the usual release build and web build:
 # `--arg call false` leaves the call out and only tries to get out.
 #   nix-build tv/nix/test.nix --argstr repo $PWD [--argstr video "/path/to/film.webm"] [--arg cores 2] [--arg memory 2048]
 { pkgs ? import ./nixpkgs.nix, repo, video ? null, cores ? 2, memory ? 2048, call ? true }:
@@ -34,6 +34,20 @@ let
       sleep 1
     done
   '';
+  adblock = import ./adblock { inherit pkgs; };
+  # A page with two ads from ad servers, one that only its path tells, a box that only its class tells, and content of its own. Its title says what a
+  # person sees of it. The number behind `?` keeps apart what each tab asked for.
+  ads = pkgs.writeText "ads.html" ''
+    <!doctype html><title>waiting</title><h1 id=content>Content</h1><div id=box class=ad_line2>An ad</div>
+    <script>
+      const n = location.search.slice(1);
+      const add = (tag, src) => { const e = document.createElement(tag); e.src = src + n; document.body.append(e); };
+      add("script", "http://ads.doubleclick.net/server.js?ad"); add("img", "http://www.google-analytics.com/collect?tracker");
+      add("img", "/adserver/banner_ads/path.gif?ad"); add("script", "/content.js?own");
+      const seen = id => document.getElementById(id).offsetHeight > 0;
+      setInterval(() => { document.title = `content ''${seen("content")}, ad ''${seen("box")}`; }, 200);
+    </script>
+  '';
   # Asks for a page as the stage does, says what came back, and holds it until it is stopped.
   hold = pkgs.writeText "hold.py" ''
     import socket, sys
@@ -41,7 +55,74 @@ let
     s.connect("/run/vesper-tv-pages")
     s.sendall(sys.argv[1].encode() + b"\n")
     print("page:", s.recv(9), flush=True)
+    while s.recv(4096):  # what it says of its tabs
+        pass
+  '';
+  # Asks for a page, then for each other address in a tab of its own, and says what tabs there are in the end.
+  steer = pkgs.writeText "steer.py" ''
+    import json, socket, sys, time
+    s = socket.socket(socket.AF_UNIX)
+    s.connect("/run/vesper-tv-pages")
+    s.sendall(sys.argv[1].encode() + b"\n")
+    said = s.makefile("rb")
+    assert said.readline() == b"up\n"
+    time.sleep(4)
+    for a in sys.argv[2:]:
+        kind = "web" if ":" in a else "file"
+        s.sendall(json.dumps({"type": "go", "kind": kind, "target": a, "new_tab": True}).encode() + b"\n")
+        time.sleep(1.5)
+    s.shutdown(socket.SHUT_WR)
+    print(said.readlines()[-1].decode())
+  '';
+  # The server's side of the TV's socket for one page. Once /run/go is there it says what a holder does, and then that the call ended.
+  # `orders`: no word of the end, only more orders than a stage that takes none has room for.
+  server-says = pkgs.writeText "says.py" ''
+    import asyncio, json, os, sys, websockets
+    async def tv(ws):
+        async def say(**m):
+            await ws.send(json.dumps(m))
+        if os.path.exists("/run/said"):
+            return await ws.wait_closed()
+        open("/run/said", "w").close()
+        await ws.recv()
+        await say(type="open", kind="web", target="http://site.test/", page=1)
+        while not os.path.exists("/run/go"):
+            await asyncio.sleep(0.1)
+        if sys.argv[1] == "orders":
+            for i in range(20000):
+                await say(type="go", kind="web", target="http://site.test/" + "x" * 900, new_tab=False)
+        # A few minutes of a holder's mouse, more than waits on the way to a screen that takes none.
+        for i in range(20000):
+            await say(type="input", input={"type": "move", "x": i % 100 / 100, "y": 0.5})
+            if i % 100 == 0:
+                await asyncio.sleep(0.02)
+        if sys.argv[1] != "orders":
+            await say(type="close")
+        await ws.wait_closed()
+    async def main():
+        async with websockets.serve(tv, "0.0.0.0", 443):
+            await asyncio.Future()
+    asyncio.run(main())
+  '';
+  # Holds the guard as the agent does.
+  guard = pkgs.writeText "guard.py" ''
+    import socket
+    s = socket.socket(socket.AF_UNIX)
+    s.connect("/run/vesper-tv-guard")
     s.recv(1)
+  '';
+  # Proxmox's command as far as the services use it: the machine is a process in the scope 120. /run/qm-locked: a task has locked the
+  # machine. /run/qm-stuck: the command never answers.
+  qm = pkgs.writeShellScript "qm" ''
+    echo $* >> /run/qm
+    PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.systemd ]}
+    case $1 in
+      start) systemd-run --quiet --scope --unit=120 -- ${pkgs.bash}/bin/sh -c 'trap "" TERM; while :; do sleep 1; done' >/dev/null 2>&1 & ;;
+      stop)
+        if [ -e /run/qm-stuck ]; then sleep 1000; fi
+        if [ -e /run/qm-locked ] && [ "$3" != --skiplock ]; then echo "VM is locked (backup)"; exit 1; fi
+        systemctl kill --signal=KILL 120.scope ;;
+    esac
   '';
   # Root in the machine: UDP and an ARP question for the host, in frames to each address that a bridge treats in its own way.
   frames = pkgs.writeText "frames.py" ''
@@ -108,6 +189,8 @@ pkgs.testers.runNixOSTest {
   nodes.tv = { config, ... }: {
     imports = [ ./module.nix ];
     virtualisation = { inherit cores; memorySize = memory; vlans = [ 1 ]; };
+    # The test's own setting stops a machine whose memory runs out. The real one ends a page.
+    boot.kernel.sysctl."vm.panic_on_oom" = 0;
     networking = static "10.77.0.120" // { defaultGateway = "10.77.0.1"; };
     systemd.network.links."10-tv" = { matchConfig.OriginalName = "eth1"; linkConfig.MACAddress = mac; };
     vesperTv = {
@@ -132,10 +215,10 @@ pkgs.testers.runNixOSTest {
         // { br0.ipv4.addresses = [ { address = "10.77.0.3"; prefixLength = 24; } ]; };
     };
     environment.systemPackages = [ pkgs.python3 ];
-    # The services as they are for Proxmox, with this system's paths and a `qm` that writes down what it is told.
+    # The services as they are for Proxmox, with this system's paths and a stand-in for `qm`.
     environment.etc."units".source = pkgs.runCommand "units" { } ''
       mkdir $out; cp ${./proxmox}/*.service $out; chmod u+w $out/*
-      sed -i 's#/usr/sbin/nft#${pkgs.nftables}/bin/nft#g; s#/usr/bin/sleep#${pkgs.coreutils}/bin/sleep#g; s#/usr/sbin/qm#${pkgs.writeShellScript "qm" "echo $* >> /run/qm"}#g' $out/*
+      sed -i 's#/usr/sbin/nft#${pkgs.nftables}/bin/nft#g; s#/usr/bin/sleep#${pkgs.coreutils}/bin/sleep#g; s#/usr/bin/timeout#${pkgs.coreutils}/bin/timeout#g; s#/usr/bin/systemctl#${pkgs.systemd}/bin/systemctl#g; s#/usr/sbin/qm#${qm}#g' $out/*
     '';
     services.nginx = { enable = true; virtualHosts.default.locations."/".return = "200 host"; };
     environment.etc."vesper-tv/host-wall.nft".text = builtins.replaceStrings [ "\"tap120i0\"" "bc:24:11:00:00:78" ] [ "\"eth1\"" mac ] (builtins.replaceStrings [ "9.9.9.9, 1.1.1.1" ] [ "203.0.113.53" ] (builtins.readFile ./proxmox/host-wall.nft));
@@ -168,7 +251,7 @@ pkgs.testers.runNixOSTest {
     services.dnsmasq = {
       enable = true;
       resolveLocalQueries = false;
-      settings = { no-resolv = true; address = [ "/site.test/203.0.113.10" "/vesper.test/203.0.113.20" "/inside.test/10.77.0.1" "/youtube.com/203.0.113.10" ]; };
+      settings = { no-resolv = true; address = [ "/site.test/203.0.113.10" "/vesper.test/203.0.113.20" "/inside.test/10.77.0.1" "/youtube.com/203.0.113.10" "/doubleclick.net/203.0.113.10" "/google-analytics.com/203.0.113.10" ]; };
     };
     fonts.packages = [ pkgs.dejavu_fonts ];
     environment.systemPackages = [ pkgs.nodejs pkgs.python3 ];
@@ -180,11 +263,11 @@ pkgs.testers.runNixOSTest {
     host.wait_for_unit("nginx.service")
     host.succeed("mkdir -p /run/systemd/system && cp /etc/units/* /run/systemd/system && systemctl daemon-reload && systemctl start vesper-tv-machine")
     host.succeed("nft list table bridge vesper_tv && nft list table inet vesper_tv && nft list table arp vesper_tv && systemctl is-active vesper-tv-wall && grep -x 'start 120' /run/qm")
-    tv.wait_for_unit("vesper-tv-stage.service")
+    tv.wait_for_unit("vesper-tv-agent.service")
     print(tv.succeed("ip -br addr; ip route"))
     world.wait_for_unit("places.service")
     world.wait_for_unit("dnsmasq.service")
-    print("idle:", tv.succeed("free -m; systemctl show -p MemoryPeak vesper-tv-stage vesper-tv-agent; df -h / /run | cat"))
+    print("idle:", tv.succeed("free -m; systemctl show -p MemoryPeak vesper-tv-agent; df -h / /run | cat"))
 
     world.succeed("mkdir -p /w /shots")
     def call():
@@ -194,7 +277,7 @@ pkgs.testers.runNixOSTest {
         status, out = world.execute(
             "cd /w/web && HOME=/tmp TV_MACHINE=1 TV_TOKEN_FILE=/w/token TV_SERVER_IP=10.77.0.110 TV_DOOR_IP=203.0.113.20 E2E_UDP_PORT=40000 TV_PAGE=http://site.test/ "
             "TV_SHOTS=/shots ${lib.optionalString (video != null) "TV_FILE=film.${lib.last (lib.splitString "." video)} "}"
-            "E2E_CHROMIUM=${lib.getExe pkgs.chromium} VESPER_SERVER_BIN=${server}/bin/vesper-server timeout 260 node e2e/tv-browser.mjs 2>&1 | grep -v INFO", timeout=290)
+            "E2E_CHROMIUM=${lib.getExe pkgs.chromium} VESPER_SERVER_BIN=${server}/bin/vesper-server timeout 420 node e2e/tv-browser.mjs 2>&1 | grep -v INFO", timeout=450)
         print(out)
         print("the viewers' machine:", world.succeed("cat /proc/loadavg; nproc"))
         world.copy_from_vm("/shots")
@@ -215,8 +298,21 @@ pkgs.testers.runNixOSTest {
             print("PICTURE " + world.execute("base64 -w0 /shots/failed.jpg")[1])
             print(tv.execute("systemd-run --quiet --pipe --uid=tv-browser -- curl -sv -m 3 http://site.test/ 2>&1 | head -20; cat /etc/resolv.conf; ls -la /etc/fonts; nft list ruleset | grep counter")[1])
         assert "e2e tv-browser: PASS" in out, "the end to end test failed"
+        tv.wait_until_fails("pgrep -u tv-browser", timeout=6)
     if ${if call then "True" else "False"}:
         call()
+
+    # The agent itself, and what broke out of the browser stops the program that the agent speaks to, or the screen. The end of the call
+    # still ends all of it.
+    for says, stopped in [("close", "vesper-tv (stage|page)"), ("orders", "vesper-tv (stage|page)"), ("close", "Xvfb"), ("close", "vesper-tv|Xvfb|pulseaudio|[c]hromium")]:
+        world.succeed(f"rm -f /run/go /run/said; systemd-run --unit=says ${pkgs.python3.withPackages (p: [ p.websockets ])}/bin/python3 ${server-says} {says}")
+        tv.wait_until_succeeds("pgrep -u tv-browser -f 'type=[r]enderer'", timeout=40)
+        tv.sleep(4)
+        tv.succeed(f"pkill -STOP -u tv-browser -f '{stopped}'")
+        world.succeed("touch /run/go")
+        tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv && ! pgrep -u tv-browser", timeout=20)
+        world.succeed("systemctl stop says")
+        print(f"{says}, with {stopped} stopped: all of it ends: ok")
 
     # The users of the machine.
     def curl(user, url):
@@ -241,6 +337,8 @@ pkgs.testers.runNixOSTest {
     # What broke out of the browser's sandbox ends with its page, also in a session of its own.
     tv.succeed("systemd-run --unit=screen7 --uid=tv-browser -- ${pkgs.xvfb}/bin/Xvfb :7 -screen 0 640x480x24 -ac -nolisten tcp")
     tv.wait_until_succeeds("test -S /tmp/.X11-unix/X7")
+    tv.succeed("systemd-run --unit=on --uid=tv-agent -- ${lib.getExe pkgs.python3} ${guard}")
+    tv.wait_until_succeeds("test -S /run/vesper-tv/stage", timeout=10)
     ask = "--uid=tv-browser -- ${lib.getExe pkgs.python3} ${hold} http://site.test/"
     tv.succeed(f"systemd-run --unit=hold {ask}")
     tv.wait_until_succeeds("journalctl -u hold -o cat | grep 'page:.*up'", timeout=20)
@@ -255,19 +353,88 @@ pkgs.testers.runNixOSTest {
     tv.succeed("systemctl stop hold")
     tv.wait_until_fails("pgrep -f '[s]leep 7777'", timeout=6)
     tv.fail("pgrep -u tv-browser -f '[c]hromium'")
-    tv.succeed("systemctl stop screen7; test ! -e /run/tv-page")
+    tv.succeed("test ! -e /run/tv-page")
     print("a page ends with all that it started: ok")
 
-    # The browser's own rules, with the same user and policy. What a page shows is told by its screen: the page Chromium puts in
+    # What broke out stops all that runs as its user, the page's and the stage's own programs too. The agent letting go still ends it.
+    tv.fail("systemd-run --quiet --pipe --uid=tv-browser -- ${lib.getExe pkgs.python3} ${guard}")
+    tv.succeed(f"systemd-run --unit=hold2 {ask}")
+    tv.wait_until_succeeds("journalctl -u hold2 -o cat | grep 'page:.*up'", timeout=20)
+    tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -- ${pkgs.bash}/bin/sh -c '! ${pkgs.coreutils}/bin/kill -STOP $(${pkgs.systemd}/bin/systemctl show -p MainPID --value vesper-tv-guard)'")
+    tv.succeed("pkill -STOP -u tv-browser -f 'vesper-tv (page|stage)|[c]hromium'")
+    tv.succeed("systemctl stop hold2")
+    tv.sleep(3)
+    tv.succeed("ps -o stat= -C vesper-tv | grep -c T | grep -x 2 && pgrep -u tv-browser -f '[c]hromium'")  # it does not end by itself
+    tv.succeed("systemctl stop on")
+    tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv", timeout=6)
+    tv.fail("pgrep -u tv-browser -f 'vesper-tv|[c]hromium'")
+    tv.succeed("systemd-run --unit=on2 --uid=tv-agent -- ${lib.getExe pkgs.python3} ${guard}")
+    tv.wait_until_succeeds("test -S /run/vesper-tv/stage", timeout=10)
+    tv.succeed(f"systemd-run --unit=hold3 {ask}")
+    tv.wait_until_succeeds("journalctl -u hold3 -o cat | grep 'page:.*up'", timeout=20)
+    tv.succeed("systemctl stop on2")
+    tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv", timeout=6)
+    tv.succeed("systemctl stop screen7")
+    print("a frozen page ends too, and the next one opens: ok")
+
+    # The holder's address bar goes past the vote, so what it is told to open meets the program's rules and the policy again.
+    asked = lambda path: int(world.succeed(f"journalctl -u web80 -o cat | grep -c 'GET {path}' || true"))
+    tv.succeed("systemd-run --unit=screen7b --uid=tv-browser -- ${pkgs.xvfb}/bin/Xvfb :7 -screen 0 1920x1080x24 -ac -nolisten tcp")
+    tv.wait_until_succeeds("test -S /tmp/.X11-unix/X7")
+    tv.succeed("systemd-run --unit=on3 --uid=tv-agent -- ${lib.getExe pkgs.python3} ${guard}")
+    tv.wait_until_succeeds("test -S /run/vesper-tv/stage", timeout=10)
+    def steer(*to, first="http://site.test/"):
+        return json.loads(tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -- ${lib.getExe pkgs.python3} ${steer} " + " ".join(f"'{t}'" for t in [first, *to])))
+    tabs = steer("http://site.test/second", "file:///etc/passwd", "chrome://settings", "javascript:1", "../etc/passwd", "http://youtube.com/watchme", "http://10.77.0.1/home")
+    print(tabs)
+    assert asked("/second") == 1 and asked("/watchme") == 0 and asked("/home") == 0, "the address bar opens what is blocked"
+    assert [t["url"] for t in tabs] == ["http://site.test/", "http://site.test/second", "http://youtube.com/watchme", "http://10.77.0.1/home"], "an address that is no website got to Chromium"
+    assert len(steer(*[f"http://site.test/n{i}" for i in range(12)])) == 5, "the cap does not hold"
+    print("the address bar opens nothing that is blocked: ok")
+
+    # The ad blocker, from the first page of a new profile, and in a new tab. Then the same without it: the ads are there.
+    world.succeed("cp ${ads} /shots/ads.html")
+    def ads(n):
+        """What two tabs asked for and showed, the seconds to the first page, and the memory with it on, in MB."""
+        tabs = steer(f"http://site.test/ads.html?{n}b", first=f"http://site.test/ads.html?{n}a")
+        assert [t["url"] for t in tabs] == [f"http://site.test/ads.html?{n}{t}" for t in "ab"], f"other tabs than the two: {tabs}"
+        lines = world.succeed("journalctl -u web80 -o cat")
+        got = {what: sum(f"{what}{n}{t} " in lines for t in "ab") for what in ["server.js?ad", "collect?tracker", "path.gif?ad", "content.js?own"]}
+        took, memory = [], []
+        for i in range(5):
+            start = float(world.succeed("date +%s.%N"))
+            tv.succeed(f"systemd-run --unit=timed --uid=tv-browser -- ${lib.getExe pkgs.python3} ${hold} http://site.test/ads.html?{n}t{i}")
+            world.wait_until_succeeds(f"journalctl -u web80 -o cat | grep -F 'ads.html?{n}t{i} '", timeout=20)
+            took.append(float(world.succeed(f"journalctl -u web80 -o short-unix | grep -F 'ads.html?{n}t{i} ' | head -1 | cut -d' ' -f1")) - start)
+            tv.sleep(5)
+            memory.append(int(tv.succeed("awk '/MemTotal/ {t=$2} /MemAvailable/ {print int((t-$2)/1024)}' /proc/meminfo")))
+            tv.succeed("systemctl stop timed")
+            tv.wait_until_succeeds("test ! -e /run/tv-page", timeout=6)
+        return got, [t["title"] for t in tabs], sorted(took)[2], sorted(memory)[2]
+    nothing = {"server.js?ad": 0, "collect?tracker": 0, "path.gif?ad": 0, "content.js?own": 2}
+    got, titles, took, memory = ads("with")
+    print(f"with the ad blocker: {got}, {titles}; first page after {took:.2f} s, {memory} MB used in the machine")
+    assert got == nothing and titles == ["content true, ad false"] * 2, "an ad came through, or the page's own content did not"
+    tv.succeed("mkdir -p /run/plain /run/systemd/system/vesper-tv-page@.service.d && cp ${../policy.json} /run/plain/vesper-tv.json && mount --bind /run/plain /etc/chromium/policies/managed")
+    tv.succeed("printf '[Service]\nUnsetEnvironment=VESPER_TV_PROFILE\n' > /run/systemd/system/vesper-tv-page@.service.d/plain.conf && systemctl daemon-reload")
+    got, titles, took, memory = ads("without")
+    print(f"without it: {got}, {titles}; first page after {took:.2f} s, {memory} MB used in the machine")
+    assert got == {what: 2 for what in nothing} and titles == ["content true, ad true"] * 2, "without the blocker there is no ad either: this proves nothing"
+    tv.succeed("umount /etc/chromium/policies/managed && rm -r /run/systemd/system/vesper-tv-page@.service.d && systemctl daemon-reload")
+    tv.succeed("systemctl stop on3 screen7b")
+    tv.wait_until_succeeds("test ! -e /run/tv-page && test ! -e /run/vesper-tv", timeout=6)
+    print("ads and trackers do not load, and the page's own content does: ok")
+
+    # The browser's own rules, with the same user, policy and first profile. What a page shows is told by its screen: the page Chromium puts in
     # place of a forbidden one has no address on it, so all of them look the same.
     tv.succeed("systemd-run --unit=screen --uid=tv-browser -- ${pkgs.xvfb}/bin/Xvfb :9 -screen 0 1280x720x24 -nolisten tcp")
     def screen(url):
+        tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -- ${pkgs.bash}/bin/sh -c '${pkgs.coreutils}/bin/cp -r ${adblock}/profile /tmp/h && ${pkgs.coreutils}/bin/chmod -R u+w /tmp/h/Default/[!E]* /tmp/h/Default/Extension\ * /tmp/h/Default /tmp/h'")
         tv.succeed(f"systemd-run --unit=page --collect --uid=tv-browser -E HOME=/tmp/h -E DISPLAY=:9 -- ${lib.getExe pkgs.chromium} --kiosk --no-first-run --ozone-platform=x11 --window-size=1280,720 --user-data-dir=/tmp/h -- '{url}'")
         tv.sleep(5)
         seen = tv.succeed("systemd-run --quiet --pipe --uid=tv-browser -E DISPLAY=:9 -- ${pkgs.xwd}/bin/xwd -root -silent | sha256sum")
         tv.succeed("systemctl stop page; rm -rf /tmp/h")
         return seen
-    asked = lambda path: int(world.succeed(f"journalctl -u web80 -o cat | grep -c 'GET {path}' || true"))
     blank = screen("about:blank")
     before = asked("/ ")
     open_page = screen("http://site.test/")
@@ -276,7 +443,8 @@ pkgs.testers.runNixOSTest {
     blocked = screen("http://youtube.com/")
     assert asked("/ ") == before, "youtube.com opens"
     assert len({blank, open_page, blocked}) == 3, "the screen says nothing"
-    for bad in ["file:///etc/passwd", "file:///videos/../etc/passwd", "file:///videosx", "chrome://version", "view-source:http://site.test/"]:
+    blocker = tv.succeed("cat ${adblock}/id").strip()
+    for bad in ["file:///etc/passwd", "file:///videos/../etc/passwd", "file:///videosx", "chrome://version", "view-source:http://site.test/", f"chrome-extension://{blocker}/dashboard.html", "https://chromewebstore.google.com/"]:
         assert screen(bad) == blocked, f"{bad} opens"
     assert screen("file:///videos/") not in [blank, blocked], "the videos do not open"
     world.succeed("head -c 1000 /dev/zero > /shots/thing.bin")
@@ -325,11 +493,21 @@ pkgs.testers.runNixOSTest {
     # It cannot come back: the machine is stopped.
     host.succeed("mv /etc/vesper-tv/host-wall.nft /run/kept && nft flush ruleset && sleep 4")
     host.fail("systemctl is-active vesper-tv-machine")
-    host.succeed("test \"$(tail -n 1 /run/qm)\" = 'stop 120'")
+    stopped = "test \"$(tail -n 1 /run/qm)\" = 'stop 120 --skiplock 1' && ! systemctl is-active 120.scope"
+    host.succeed(stopped)
     # Stopping the wall stops the machine first.
     host.succeed("mv /run/kept /etc/vesper-tv/host-wall.nft && systemctl start vesper-tv-machine && test \"$(tail -n 1 /run/qm)\" = 'start 120'")
-    host.succeed("systemctl stop vesper-tv-wall && test \"$(tail -n 1 /run/qm)\" = 'stop 120'")
-    print("the wall comes back, or the machine stops: ok")
+    host.wait_until_succeeds("systemctl is-active 120.scope", timeout=10)
+    host.succeed("systemctl stop vesper-tv-wall")
+    host.succeed(stopped)
+    # Also when a backup has locked the machine, or Proxmox's own command hangs.
+    for bad in ["locked", "stuck"]:
+        host.succeed(f"touch /run/qm-{bad} && systemctl start vesper-tv-machine")
+        host.wait_until_succeeds("systemctl is-active 120.scope", timeout=10)
+        host.succeed("systemctl stop vesper-tv-wall")
+        host.succeed(f"rm /run/qm-{bad}")
+        host.succeed(stopped)
+    print("the wall comes back, or the machine stops, also when it is locked: ok")
 
     # And it is the wall that does it.
     host.succeed("nft delete table bridge vesper_tv")

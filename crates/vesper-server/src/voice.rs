@@ -17,6 +17,8 @@
 //! device takes the call back with `resume` (see [`Voice::resume`]); otherwise the grace ends it
 //! as a leave would. The SFU ending the session (ICE lost) ends a held call at once, as always.
 
+mod game;
+
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,7 +29,7 @@ use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
 use tracing::warn;
 use vesper_protocol::{
     ClientMsg, ErrorCode, Feature, Peer, Role, RoomInfo, RoomKind, ServerMsg, ShareInfo, ToTv,
-    TvInput, UserInfo,
+    TvInput, TvTab, UserInfo,
 };
 use vesper_sfu::{JoinError, SfuEvent, SfuHandle};
 use vesper_store::random_hex;
@@ -102,6 +104,20 @@ struct State {
     next_tv: u64,
     /// The TV's own machine, while it is connected (ADR 0023). One, so its browser is in one call at a time.
     tvbox: Option<TvBox>,
+    /// The server can look YouTube videos up.
+    youtube: bool,
+    /// The machine with a game, while it is connected (ADR 0026).
+    game: Option<game::GameBox>,
+}
+
+/// Who enters a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum As {
+    Person,
+    /// The TV's machine (ADR 0023).
+    Tv,
+    /// A game's machine (ADR 0026).
+    Game,
 }
 
 /// The connected machine with the TV's browser.
@@ -112,8 +128,13 @@ struct TvBox {
     user_id: String,
     orders: Orders,
     files: Vec<String>,
+    /// Most tabs its browser takes. 0: it is from before tabs.
+    tabs_max: u32,
     /// What it was told to show.
     on: Option<OnBox>,
+    /// Counts the browsers it was told to open, so what it says of an earlier one, maybe another call's, is not taken for this
+    /// one's.
+    page: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +169,8 @@ struct Member {
     share: Option<ShareInfo>,
     /// The join offer had an m-line for share sound: without one a share has none.
     can_sound: bool,
+    /// Its app and its join offer have a gamepad's data channel.
+    can_play: bool,
     /// Sharers whose screen this member receives.
     watching: HashSet<String>,
     session: u64,
@@ -261,10 +284,10 @@ impl State {
             .as_ref()
             .filter(|b| b.on.is_none_or(|on| on.room == room));
         Services {
-            // Off until the server can look videos up (ADR 0022).
-            youtube: false,
+            youtube: self.youtube,
             browser: b.is_some(),
             files: b.map(|b| b.files.clone()).unwrap_or_default(),
+            tabs_max: b.map_or(0, |b| b.tabs_max),
             screen: b
                 .map(|b| &b.user_id)
                 .filter(|id| self.members.get(*id).is_some_and(|m| m.room == room))
@@ -299,9 +322,11 @@ impl State {
         if b.on == was {
             return false;
         }
+        b.page += 1;
         let msg = want.map_or(ToTv::Close, |(_, item)| ToTv::Open {
             kind: item.kind,
             target: item.target.clone(),
+            page: Some(b.page),
         });
         let free = |on: Option<OnBox>| on.is_none();
         let changed = free(was) != free(b.on);
@@ -355,6 +380,18 @@ impl State {
         if self.sync_tvbox(room) {
             self.send_tvs();
         }
+        self.pass_orders(room);
+    }
+
+    /// What the holder wants of the browser that runs goes to the machine.
+    fn pass_orders(&mut self, room: i64) {
+        let orders = self.tvs.get_mut(&room).map(TvSet::orders);
+        let on = self.tvbox.as_ref().and_then(|b| b.on);
+        if on.is_some_and(|on| on.room == room) {
+            for o in orders.unwrap_or_default() {
+                self.tell_tvbox(o);
+            }
+        }
     }
 }
 
@@ -385,9 +422,14 @@ fn share_kbps(info: &ShareInfo) -> u64 {
 /// The lowest bitrate a share may ask for (kbps).
 const MIN_SHARE_KBPS: u32 = 500;
 
+/// The highest frame rate and bitrate (kbps) a share may ask for.
+pub const MAX_SHARE_FPS: u8 = 60;
+pub const MAX_SHARE_KBPS: u32 = 30_000;
+
 /// The frame rates and bitrates a share may ask for. The clients offer 5, 15, 30 and 60 fps (Sharp starts at 15).
 fn valid_share(info: &ShareInfo) -> bool {
-    (1..=60).contains(&info.fps) && (MIN_SHARE_KBPS..=30_000).contains(&info.bitrate_kbps)
+    (1..=MAX_SHARE_FPS).contains(&info.fps)
+        && (MIN_SHARE_KBPS..=MAX_SHARE_KBPS).contains(&info.bitrate_kbps)
 }
 
 fn sfu_error(who: &str, e: JoinError) -> ErrorCode {
@@ -447,6 +489,11 @@ impl Voice {
         }))
     }
 
+    /// The server has a key for YouTube, so TVs may play its videos (ADR 0022).
+    pub fn turn_youtube_on(&self) {
+        self.lock().youtube = true;
+    }
+
     pub fn sfu_alive(&self) -> bool {
         self.0.sfu.is_alive()
     }
@@ -497,11 +544,10 @@ impl Voice {
         if user.banned || !can_see(user, room) {
             return Err(ErrorCode::Forbidden);
         }
-        self.enter(user, room, offer, device, tx, false).await
+        self.enter(user, room, offer, device, tx, As::Person).await
     }
 
-    /// [`Voice::join`] after its access check. `tv`: `user` is the TV's machine, which is no account, takes nobody's
-    /// place in the call and only sends.
+    /// [`Voice::join`] after its access check. A machine is no account, takes nobody's place in the call and only sends.
     async fn enter(
         &self,
         user: &UserInfo,
@@ -509,19 +555,21 @@ impl Voice {
         offer: String,
         device: i64,
         tx: Outbox,
-        tv: bool,
+        who: As,
     ) -> Result<JoinResult, ErrorCode> {
+        let person = who == As::Person;
         let user_id = &user.user_id;
         let _serial = self.0.join_locks.lock(user_id, room.id).await;
 
         // Under the room's join lock the room can only shrink until the insert below.
-        if !tv && self.room_size_without(room.id, user_id) >= self.0.max_room_size {
+        if person && self.room_size_without(room.id, user_id) >= self.0.max_room_size {
             return Err(ErrorCode::RoomFull);
         }
         if !self.sfu_alive() {
             return Err(sfu_error(user_id, JoinError::Shutdown));
         }
-        let shape = vesper_sfu::check_offer(&offer).map_err(|e| sfu_error(user_id, e))?;
+        let shape = vesper_sfu::check_offer(&offer, self.0.sfu.takes_games())
+            .map_err(|e| sfu_error(user_id, e))?;
 
         if let Some(mut old) = self.remove(user_id, |_| true, Some(&tx))
             && let Some(closed) = old.sfu_closed.take()
@@ -531,10 +579,10 @@ impl Voice {
         }
 
         let (sfu, sfu_room) = (&self.0.sfu, format!("room-{}", room.id));
-        let ok = if tv {
-            sfu.join_send_only(sfu_room, user_id.clone(), offer).await
-        } else {
-            sfu.join(sfu_room, user_id.clone(), offer).await
+        let ok = match who {
+            As::Person => sfu.join(sfu_room, user_id.clone(), offer).await,
+            As::Tv => sfu.join_send_only(sfu_room, user_id.clone(), offer).await,
+            As::Game => sfu.join_game(sfu_room, user_id.clone(), offer).await,
         }
         .map_err(|e| sfu_error(user_id, e))?;
 
@@ -546,7 +594,7 @@ impl Voice {
             // A change since `room` was read is already here (`refresh`): never put the old copy
             // back, and check access against the new one.
             let cached = st.rooms.entry(room.id).or_insert_with(|| room.clone());
-            if !tv && !can_see(user, cached) {
+            if person && !can_see(user, cached) {
                 self.0.sfu.leave(user_id);
                 return Err(ErrorCode::Forbidden);
             }
@@ -560,6 +608,7 @@ impl Voice {
                 force_muted,
                 share: None,
                 can_sound: shape.sound,
+                can_play: Self::can_play(&tx, shape.channel),
                 watching: HashSet::new(),
                 session,
                 device,
@@ -597,6 +646,9 @@ impl Voice {
             // To the others too: one more person changes how many votes open something.
             if st.tvs.contains_key(&room.id) {
                 st.send_tv(room.id);
+            }
+            if st.has_game(room.id) {
+                st.send_game(room.id);
             }
             if st.rings.get(&room.id).is_some_and(|r| r.callee == *user_id) {
                 self.stop_ring(&mut st, room.id);
@@ -716,8 +768,10 @@ impl Voice {
                 return;
             };
             m.away = Some(token);
+            let room = m.room;
             // Under the lock, like every SFU command that must not pass a leave.
             self.0.sfu.hold(user_id, true);
+            self.away_from_game(&mut st, room, user_id);
         }
         let grace = *self.0.grace.lock().unwrap_or_else(PoisonError::into_inner);
         let (voice, user_id) = (self.clone(), user_id.to_string());
@@ -787,6 +841,11 @@ impl Voice {
         }
         // Always: the TV may have been turned off meanwhile.
         tx.send(st.tv_msg(room.id));
+        if st.has_game(room.id) {
+            st.send_game(room.id); // they can have the pad again
+        } else {
+            tx.send(st.game_msg(room.id));
+        }
         if changed {
             st.tell(&self.0.hub, room.id, state, &[tx]);
         }
@@ -1061,8 +1120,48 @@ impl Voice {
         moderator: bool,
         msg: ClientMsg,
     ) -> Result<(), Refused> {
+        let who = Asker { user_id, moderator };
+        let on = msg == ClientMsg::TvOn;
+        self.change_tv(who, session, on, |tv, people| {
+            tv.handle(who, msg, people, Instant::now())
+        })
+    }
+
+    /// `text` as someone typed it in the TV's field (`TvSet::go`). `title`: what YouTube calls the video.
+    pub fn tv_go(
+        &self,
+        user_id: &str,
+        session: u64,
+        text: &str,
+        new_tab: bool,
+        title: Option<String>,
+    ) -> Result<(), Refused> {
+        let who = Asker {
+            user_id,
+            moderator: false,
+        };
+        self.change_tv(who, session, false, |tv, people| {
+            tv.go(who, text, new_tab, title, people, Instant::now())
+        })
+    }
+
+    /// Whether `user_id` holds the remote of the TV of their call.
+    pub fn holds_remote(&self, user_id: &str) -> bool {
+        let st = self.lock();
+        let room = st.members.get(user_id).map(|m| m.room);
+        room.and_then(|r| st.tvs.get(&r)).and_then(TvSet::holder) == Some(user_id)
+    }
+
+    /// `change` the TV of the call `who` is in, and tell everyone what came of it. `on`: a TV that is off comes on first.
+    fn change_tv(
+        &self,
+        who: Asker,
+        session: u64,
+        on: bool,
+        change: impl FnOnce(&mut TvSet, &[&str]) -> Result<Did, Refused>,
+    ) -> Result<(), Refused> {
         let mut st = self.lock();
-        let Some(room) = st.current_mut(user_id, session).map(|m| m.room) else {
+        let Some(room) = st.current_mut(who.user_id, session).map(|m| m.room) else {
             return Ok(());
         };
         if st.rooms.get(&room).is_none_or(|r| r.kind == RoomKind::Dm) {
@@ -1071,17 +1170,16 @@ impl Voice {
         // Taken out while it changes, so the call can be read; a refusal puts it back as it was.
         let mut tv = match st.tvs.remove(&room) {
             Some(tv) => tv,
-            None if msg == ClientMsg::TvOn => {
+            None if on => {
                 st.next_tv += 1;
                 self.end_tv_later(room, st.next_tv);
-                TvSet::new(user_id, st.next_tv, Services::default(), Instant::now())
+                TvSet::new(who.user_id, st.next_tv, Services::default(), Instant::now())
             }
             None => return Err((ErrorCode::BadMessage, "The TV is off.")),
         };
-        let who = Asker { user_id, moderator };
         tv.services = st.services(room);
         let holder = tv.holder().map(str::to_string);
-        let did = tv.handle(who, msg, &st.tv_people(room), Instant::now());
+        let did = change(&mut tv, &st.tv_people(room));
         let passed = tv.holder() != holder.as_deref();
         if did != Ok(Did::Off) {
             st.tvs.insert(room, tv);
@@ -1090,6 +1188,7 @@ impl Voice {
             st.send_tv(room);
             st.after_tv(room, passed);
         }
+        st.pass_orders(room);
         Ok(())
     }
 
@@ -1109,7 +1208,7 @@ impl Voice {
     }
 
     /// The TV's machine connected, in place of an earlier connection. Its number, and who it is in a call.
-    pub fn tvbox_ready(&self, orders: Orders, files: Vec<String>) -> (u64, String) {
+    pub fn tvbox_ready(&self, orders: Orders, files: Vec<String>, tabs_max: u32) -> (u64, String) {
         let old = self.lock().tvbox.as_ref().map(|b| b.id);
         if let Some(old) = old {
             self.tvbox_gone(old);
@@ -1122,10 +1221,25 @@ impl Voice {
             user_id: user_id.clone(),
             orders,
             files,
+            tabs_max,
             on: None,
+            page: 0,
         });
         st.send_tvs();
         (id, user_id)
+    }
+
+    /// The tabs of the machine's browser number `page` changed.
+    pub fn tvbox_tabs(&self, id: u64, page: u32, tabs: Vec<TvTab>) {
+        let mut st = self.lock();
+        let b = st.tvbox.as_ref();
+        let b = b.filter(|b| b.id == id && b.page == page);
+        let Some(room) = b.and_then(|b| b.on).map(|on| on.room) else {
+            return;
+        };
+        if st.tvs.get_mut(&room).is_some_and(|tv| tv.set_tabs(tabs)) {
+            st.send_tv(room);
+        }
     }
 
     /// The connection `id` of the TV's machine ended.
@@ -1195,7 +1309,7 @@ impl Voice {
             avatar: None,
             ui_accent: None,
         };
-        self.enter(&user, &room, offer, 0, tx, true).await?;
+        self.enter(&user, &room, offer, 0, tx, As::Tv).await?;
         // The TV may have been turned off while it joined.
         let mut st = self.lock();
         let on = st.tvbox.as_ref().filter(|b| b.id == id).and_then(|b| b.on);
@@ -1318,8 +1432,8 @@ impl Voice {
             st.members
                 .iter()
                 .filter(|(id, m)| {
-                    // The TV's machine is nobody's account: it stays as long as its room is there.
-                    if tv == Some(id.as_str()) {
+                    // The machine of the TV or of a game is nobody's account: it stays as long as its room is there.
+                    if tv == Some(id.as_str()) || st.is_game(id) {
                         return !st.rooms.contains_key(&m.room);
                     }
                     let user = users.iter().find(|u| &u.user_id == *id);
@@ -1382,6 +1496,7 @@ impl Voice {
             st.send_watchers(sharer);
         }
         st.left_tv(m.room, user_id);
+        self.left_game(&mut st, m.room, user_id);
         Some(m)
     }
 
@@ -1493,6 +1608,7 @@ mod tests {
             force_muted: false,
             share,
             can_sound: false,
+            can_play: false,
             watching: HashSet::new(),
             session,
             device: 1,

@@ -142,6 +142,20 @@ describe('joinRoom', () => {
       on({ track: { kind, id: 't', addEventListener: () => {} }, streams: [{ id }] });
     expect(streams).toEqual([['bob', 'audio'], ['bob', 'video'], ['bob', 'sound']]);
   });
+  it('offers the gamepad\'s channel only when asked, and one that does not wait for what was lost', async () => {
+    const t = setup();
+    const made: unknown[][] = [];
+    const channel = {};
+    Object.assign(FakePC.prototype, { createDataChannel: (...a: unknown[]) => (made.push(a), channel) });
+    for (const pad of [undefined, true]) {
+      const p = joinRoom(t.sig, { roomId: 1, stream: t.stream, bitrateKbps: 64, pad });
+      await tick();
+      t.emit(joined);
+      expect((await p).pad).toBe(pad && channel);
+    }
+    delete (FakePC.prototype as { createDataChannel?: unknown }).createDataChannel;
+    expect(made).toEqual([['pad', { ordered: false, maxRetransmits: 0 }]]);
+  });
   it('tunes SFU renegotiation offers before applying them', async () => {
     const t = setup();
     const p = joinRoom(t.sig, { roomId: 1, stream: t.stream, bitrateKbps: 64 });
@@ -251,6 +265,7 @@ describe('joinRoom', () => {
     t.emit({ type: 'error', code: 'bad_message', message: 'x' });
     expect(t.onError).toHaveBeenCalledOnce();
     expect(t.onError.mock.calls[0][0].message).not.toMatch(/bad_message/);
+    expect(t.onError.mock.calls[0][0]).toMatchObject({ said: 'x' }); // the TV shows the server's own words
     t.close();
     expect(FakePC.last.closed).toBe(false); // kept for a resume; the caller closes it if the call ends
     expect(t.stop).not.toHaveBeenCalled();

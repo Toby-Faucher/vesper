@@ -13,8 +13,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
 use vesper_protocol::compat::{Refusal, TooOld, Wire};
 use vesper_protocol::{
-    CLOSE_SESSION_ENDED, CLOSE_STALLED, CLOSE_UNSUPPORTED, ClientMsg, ErrorCode, MAX_MSG_BYTES, Me,
-    Role, ServerMsg, ShareInfo, UserInfo,
+    CLOSE_SESSION_ENDED, CLOSE_STALLED, CLOSE_UNSUPPORTED, ClientMsg, ErrorCode, Feature,
+    MAX_MSG_BYTES, Me, Role, ServerMsg, ShareInfo, TvKind, UserInfo, youtube_id,
 };
 use vesper_store::{StoreError, now_ms};
 
@@ -24,6 +24,7 @@ use crate::api_rooms::{listed, visible_room};
 use crate::auth::{cookie_token, hash_token};
 use crate::hub::{CLOSE_TOO_SLOW, Inbox, Outbox, outbox_for};
 use crate::limits::{Bucket, Kind};
+use crate::tv::youtube_link;
 use crate::voice::JoinResult;
 
 /// Close code when the server cannot build `Hello` (1011, "internal error").
@@ -300,6 +301,7 @@ pub async fn upgrade(
     };
     // The protocol is picked after the session check, so only a signed-in client learns the server's version.
     let wire = match Wire::negotiate(q.protocol.as_deref(), q.features.as_deref()) {
+        Ok(w) if st.app.cfg.game_token_sha256.is_none() => w.without(Feature::Game),
         Ok(w) => w,
         Err(Refusal::BadProtocol) => {
             st.stats.refuse(Refused::BadProtocol);
@@ -726,6 +728,8 @@ impl Calls {
                     m @ (ClientMsg::TvOn
                     | ClientMsg::TvOff
                     | ClientMsg::TvSuggest { .. }
+                    | ClientMsg::TvGo { .. }
+                    | ClientMsg::TvTab { .. }
                     | ClientMsg::TvVote { .. }
                     | ClientMsg::TvRemove { .. }
                     | ClientMsg::TvOpen { .. }
@@ -735,11 +739,15 @@ impl Calls {
                     | ClientMsg::TvSet { .. }),
                 ),
                 Some(j),
-            ) => tv(st, j, m).await.err(),
+            ) => tv(st, j, tx, m).await.err(),
             (Ok(ClientMsg::TvInput { input }), Some(j)) => {
                 st.app.voice.tv_input(&j.user_id, j.session, input);
                 None
             }
+            (
+                Ok(m @ (ClientMsg::GameOn | ClientMsg::GameOff | ClientMsg::GamePad { .. })),
+                Some(j),
+            ) => game(st, j, m).await.err(),
             // Ends the call and the connection check, whichever runs.
             (Ok(ClientMsg::Leave), j) if j.is_some() || self.check.is_some() => {
                 self.end(st, tx);
@@ -799,10 +807,29 @@ async fn play_sound(
 
 /// A Vesper TV message: the rate limit first, then the role as it is now (a moderator may take the remote and turn the
 /// TV off). Who holds the remote is checked in `Voice::tv`, for every message.
-async fn tv(st: &WsState, j: &JoinResult, msg: ClientMsg) -> Result<(), (ErrorCode, String)> {
+async fn tv(
+    st: &WsState,
+    j: &JoinResult,
+    tx: &Outbox,
+    msg: ClientMsg,
+) -> Result<(), (ErrorCode, String)> {
     let limits = &st.app.limits;
+    // What the text of a `tv_go` links to on YouTube.
+    let video = match &msg {
+        ClientMsg::TvGo { text, .. } => youtube_link(text),
+        ClientMsg::TvSuggest {
+            kind: TvKind::Youtube,
+            target,
+            ..
+        } => youtube_id(target),
+        _ => None,
+    };
     let kind = match msg {
         ClientMsg::TvSuggest { .. } => Kind::TvSuggest,
+        // An address of the holder's is no suggestion, but a video is looked up at YouTube.
+        ClientMsg::TvGo { .. } if video.is_some() || !st.app.voice.holds_remote(&j.user_id) => {
+            Kind::TvSuggest
+        }
         _ => Kind::Tv,
     };
     if limits.check(kind, &j.user_id, limits.now()).is_err() {
@@ -810,6 +837,52 @@ async fn tv(st: &WsState, j: &JoinResult, msg: ClientMsg) -> Result<(), (ErrorCo
             ErrorCode::RateLimited,
             "Too many TV requests. Wait a moment.".into(),
         ));
+    }
+    if let Some(yt) = &st.app.youtube
+        && let Some(id) = video
+    {
+        // Beside the socket: YouTube may take seconds, and this person's call goes on meanwhile. `Voice::tv` checks that they
+        // are still in it.
+        let (yt, voice, tx) = (yt.clone(), st.app.voice.clone(), tx.clone());
+        let (user_id, session) = (j.user_id.clone(), j.session);
+        let id = id.to_string();
+        tokio::spawn(async move {
+            let done = match yt.look_up(&id).await {
+                Ok(v) => match msg {
+                    ClientMsg::TvGo { text, new_tab } => {
+                        voice.tv_go(&user_id, session, &text, new_tab, Some(v.title))
+                    }
+                    ClientMsg::TvSuggest { kind, title, .. } => {
+                        let msg = ClientMsg::TvSuggest {
+                            kind,
+                            target: id,
+                            title: if title.trim().is_empty() {
+                                v.title
+                            } else {
+                                title
+                            },
+                        };
+                        voice.tv(&user_id, session, false, msg)
+                    }
+                    _ => Ok(()),
+                },
+                Err(why) => Err((ErrorCode::BadMessage, why)),
+            };
+            if let Err((code, message)) = done {
+                tx.send(ServerMsg::Error {
+                    code,
+                    message: message.into(),
+                });
+            }
+        });
+        return Ok(());
+    }
+    if let ClientMsg::TvGo { text, new_tab } = &msg {
+        return st
+            .app
+            .voice
+            .tv_go(&j.user_id, j.session, text, *new_tab, None)
+            .map_err(|(code, text)| (code, text.into()));
     }
     let moderator = match msg {
         ClientMsg::TvOff | ClientMsg::TvTake | ClientMsg::TvRemove { .. } => {
@@ -824,6 +897,28 @@ async fn tv(st: &WsState, j: &JoinResult, msg: ClientMsg) -> Result<(), (ErrorCo
     st.app
         .voice
         .tv(&j.user_id, j.session, moderator, msg)
+        .map_err(|(code, text)| (code, text.into()))
+}
+
+/// A game message: the rate limit first, then the role as it is now. The rest is checked in `Voice::game`.
+async fn game(st: &WsState, j: &JoinResult, msg: ClientMsg) -> Result<(), (ErrorCode, String)> {
+    let limits = &st.app.limits;
+    // Taking the pad back is never refused for having asked too much: it is the way to stop someone.
+    let back = matches!(
+        msg,
+        ClientMsg::GameOff | ClientMsg::GamePad { user_id: None }
+    );
+    if !back && limits.check(Kind::Game, &j.user_id, limits.now()).is_err() {
+        let why = "Too many game requests. Wait a moment.";
+        return Err((ErrorCode::RateLimited, why.into()));
+    }
+    let user = st.app.store.user(&j.user_id).await.map_err(|e| {
+        tracing::error!("game: store: {e}");
+        (ErrorCode::Internal, describe(ErrorCode::Internal).into())
+    })?;
+    st.app
+        .voice
+        .game(&j.user_id, j.session, user.role != Role::Member, msg)
         .map_err(|(code, text)| (code, text.into()))
 }
 

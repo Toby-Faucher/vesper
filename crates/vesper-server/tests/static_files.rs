@@ -61,6 +61,9 @@ async fn start_at(web_dir: std::path::PathBuf, origin: &str) -> SocketAddr {
         sounds_add: vesper_protocol::Role::Member,
         dev_autologin: None,
         tv_token_sha256: None,
+        game_token_sha256: None,
+        youtube_key: None,
+        youtube_stub: None,
     })
     .await
     .unwrap();
@@ -296,6 +299,17 @@ async fn csp_on_html_and_api() {
         .find(|d| d.trim().starts_with("script-src"))
         .unwrap();
     assert!(!script.contains("unsafe-inline"), "{script}");
+}
+
+/// With a key for YouTube the page may show YouTube's player, and still nothing else of theirs (ADR 0022).
+#[test]
+fn youtube_adds_one_frame_to_the_csp() {
+    let csp = |yt| vesper_server::csp("http://localhost:8080", yt);
+    assert_eq!(csp(false), PAGE_CSP);
+    assert_eq!(
+        csp(true).replace("frame-src https://www.youtube-nocookie.com; ", ""),
+        PAGE_CSP
+    );
 }
 
 #[tokio::test]

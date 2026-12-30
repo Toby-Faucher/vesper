@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::TvKind;
+use crate::{TvKind, TvTab, TvTabTo};
 
 /// Longest `key` of a [`TvInput::Key`], in bytes. The longest names browsers send are under 20.
 pub const TV_KEY_MAX: usize = 32;
@@ -58,6 +58,21 @@ pub enum ToTv {
     Open {
         kind: TvKind,
         target: String,
+        /// The number of this browser, for the machine's [`FromTv::Tabs`]. A server from before tabs says none, and is sent no
+        /// tabs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<u32>,
+    },
+    /// Show this in the browser that runs: in a new tab, or in the one on the screen. Only to a machine with tabs.
+    Go {
+        kind: TvKind,
+        target: String,
+        new_tab: bool,
+    },
+    /// Show or close a tab. Only to a machine with tabs.
+    Tab {
+        tab: u32,
+        to: TvTabTo,
     },
     /// End the browser and leave the call.
     Close,
@@ -84,8 +99,14 @@ pub enum ToTv {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FromTv {
-    /// First message: the video files it can open.
-    Ready { files: Vec<String> },
+    /// First message: the video files it can open, and the most tabs its browser takes. 0: a machine from before tabs.
+    Ready {
+        files: Vec<String>,
+        #[serde(default)]
+        tabs: u32,
+    },
+    /// The browser's tabs changed. `page` is the one of its [`ToTv::Open`].
+    Tabs { page: u32, tabs: Vec<TvTab> },
     /// Join the call that opened it. The offer has a voice m-line it never sends on, the picture and its sound.
     Join { offer: String },
     /// The picture is running.

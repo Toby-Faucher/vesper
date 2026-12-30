@@ -2,11 +2,9 @@
   import * as I from '../lib/ui/icons';
   import type { TvClock } from '../lib/gen/TvClock';
   import type { TvItem } from '../lib/gen/TvItem';
-  import { countIn, parseTime, position, timeText } from '../lib/tv/clock';
-  import { sendTv } from '../lib/tv/state.svelte';
-  import Button from '../lib/ui/c/Button.svelte';
+  import { countIn, position, timeText } from '../lib/tv/clock';
   import Icon from '../lib/ui/c/Icon.svelte';
-  import TextInput from '../lib/ui/c/TextInput.svelte';
+  import TvRemote from './TvRemote.svelte';
   // "3, 2, 1, play" (ADR 0022) for what each person watches on their own account: a shared clock and a link, no video.
   let { item, clock, at, mine, holder }: { item: TvItem; clock: TvClock; at: number; mine: boolean; holder: string } = $props();
 
@@ -22,16 +20,6 @@
   const left = $derived(countIn(clock, since));
   const pos = $derived(position(clock, since));
   const justStarted = $derived(clock.playing && !left && since < clock.count_in_ms + 1500);
-
-  const set = (playing: boolean, ms: number) => sendTv({ type: 'tv_set', playing, position_ms: Math.max(0, Math.round(ms)) });
-  let jump = $state('');
-  function go(e: SubmitEvent) {
-    e.preventDefault();
-    const ms = parseTime(jump);
-    if (ms === null) return;
-    set(false, ms);
-    jump = '';
-  }
 </script>
 
 <div class="screen flex shrink-0 flex-col items-center justify-center gap-2 rounded-md border border-subtle px-4 text-center">
@@ -44,16 +32,7 @@
   </p>
   {#if item.target}<a class="flex items-center gap-1.5 text-sm text-accent-fg underline underline-offset-2" href={item.target} target="_blank" rel="noopener noreferrer"><Icon d={I.externalLink} />Open it in a new tab</a>{/if}
 </div>
-{#if mine}
-  <div class="flex shrink-0 flex-wrap items-center gap-2">
-    {#if clock.playing}<Button onclick={() => set(false, position(clock, performance.now() - at))}>Pause for everyone</Button>
-    {:else}<Button variant="primary" onclick={() => set(true, pos)}>Start 3, 2, 1</Button>{/if}
-    <form class="flex items-center gap-1" onsubmit={go}>
-      <div class="w-24"><TextInput aria-label="Time to go to" placeholder="12:30" bind:value={jump} /></div>
-      <Button type="submit" disabled={parseTime(jump) === null}>Go to time</Button>
-    </form>
-  </div>
-{/if}
+{#if mine}<TvRemote {clock} {at} play="Start 3, 2, 1" />{/if}
 
 <style>
   .screen { aspect-ratio: 16 / 9; max-height: 55vh; background: var(--bg-raised); }

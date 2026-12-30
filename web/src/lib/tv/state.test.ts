@@ -15,7 +15,7 @@ beforeAll(async () => {
   ({ claimSoundError: claim } = await import('../sound-claim'));
 });
 
-const TV: Tv = { holder: null, queue: [], now: null, clock: { playing: false, position_ms: 0, count_in_ms: 0 }, votes_needed: 1, ends_in_ms: 1, youtube: false, browser: false, files: [], screen: null };
+const TV: Tv = { holder: null, queue: [], now: null, clock: { playing: false, position_ms: 0, count_in_ms: 0 }, votes_needed: 1, ends_in_ms: 1, youtube: false, browser: false, files: [], screen: null, tabs: null, tabs_max: 0 };
 
 describe('the TV store', () => {
   let sent: unknown[];
@@ -31,6 +31,36 @@ describe('the TV store', () => {
     expect(S.tv.now).toEqual(TV);
     voice.joinedRoom = 2;
     expect(S.tv.now).toBeNull();
+  });
+
+  it('sends the text as it is, and a suggestion to a server from before the field', () => {
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: { ...TV, files: ['bunny.webm'] } });
+    session.features = ['tv', 'tv_tabs'];
+    S.sendText('example.com', true);
+    expect(sent.splice(0)).toEqual([{ type: 'tv_go', text: 'example.com', new_tab: true }]);
+    session.features = ['tv'];
+    for (const t of ['example.com', 'https://youtu.be/aqz-KE-bpKQ', 'bunny.webm']) S.sendText(t, false);
+    expect(sent.map((m) => (m as { kind: string }).kind)).toEqual(['web', 'youtube', 'file']);
+    claim('forbidden', ''); // answered, so the next test starts with nothing asked
+  });
+
+  it('keeps what I typed once the server took it, and not what it refused', () => {
+    S.loadRecent('u1');
+    session.features = ['tv', 'tv_tabs'];
+    S.sendText('example.com', false);
+    expect(S.tv.recent).toEqual([]);
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: TV });
+    expect(S.tv.recent).toEqual(['example.com']);
+    S.sendText('netflix.com', false);
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: TV }); // someone else's vote, before the refusal
+    claim('bad_message', 'That does not play here.');
+    expect(S.tv.recent).toEqual(['example.com']);
+    S.sendText('file:/etc', false);
+    claim('bad_message', 'no');
+    S.onTvMsg({ type: 'tv_state', room_id: 1, tv: TV });
+    expect(S.tv.recent).toEqual(['example.com']);
+    S.forgetRecent('u1');
+    expect(S.tv.recent).toEqual([]);
   });
 
   it('opens the panel when a TV comes on, and keeps it hidden through later changes', () => {

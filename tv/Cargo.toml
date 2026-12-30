@@ -4,7 +4,7 @@
 
 [package]
 name = "vesper-tv"
-version = "3.1.0"
+version = "3.5.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -12,7 +12,7 @@ publish = false
 [dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 opus = "0.3"
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["net", "process"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde_json = "1"
 str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
