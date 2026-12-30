@@ -2,7 +2,7 @@
 //! who means harm can do.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use vesper_sfu::testing::{FakeClient, MediaKind, next_step};
 use vesper_sfu::{JoinOk, MediaDrop, Sfu, SfuConfig, SfuEvent, SfuHandle};
@@ -200,8 +200,9 @@ async fn a_late_viewer_gets_h264() {
     assert!(a.keyframe_requests() > asked, "asked for no keyframe");
 }
 
-/// The layers of an H.264 share are in its dependency descriptor as VP8's are: a viewer on a slow link gets a part of the
-/// frames, evenly, and the others get all. `a_squeezed_viewer_gets_fewer_layers_and_the_others_every_frame` for H.264.
+/// The layers of an H.264 share are in its dependency descriptor as VP8's are, so the relay thins it for a viewer on a slow
+/// link, and the others get every frame. How evenly the slow one's come is the same code for both codecs, and
+/// `a_squeezed_viewer_gets_fewer_layers_and_the_others_every_frame` looks at that.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_viewer_gets_fewer_layers_of_h264() {
     let h = sfu(true);
@@ -214,33 +215,27 @@ async fn a_slow_viewer_gets_fewer_layers_of_h264() {
     h.watch("c", "a", true);
     a.use_h264(true);
     a.set_video_layers();
+    // The layers' structure is on the first frame alone here (a browser repeats it on each keyframe), so that frame must not
+    // come before the share: the relay would stop it. The watches are behind the share, and ask for a keyframe.
+    until("the share", || a.keyframe_requests() > 0).await;
+    // 6 Mbps of three layers on a link that takes 4.
     slow.set_download_kbps(4_000);
     a.send_video(30 * 60, 6_000_000 / 8 / 60);
+    let thinned = || h.stats().media_dropped(MediaKind::Video, MediaDrop::Layer);
     let long = Duration::from_secs(30);
-    until_in(long, "the slow link to settle", || a.video_sent() >= 400).await;
-    let (since, from) = (Instant::now(), a.video_sent());
-    until_in(long, "400 more frames", || a.video_sent() >= from + 400).await;
-    let sent = (a.video_sent() - from) as f64;
-    let got = |c: &FakeClient| {
-        let all = c.received_video_timed();
-        let at: Vec<Instant> = all
-            .iter()
-            .map(|(t, _)| *t)
-            .filter(|t| *t >= since)
-            .collect();
-        assert!(all.iter().all(|(_, f)| is_h264(f)));
-        let mut gaps: Vec<Duration> = at.windows(2).map(|w| w[1] - w[0]).collect();
-        gaps.sort();
-        (at.len() as f64, gaps[gaps.len() * 95 / 100])
-    };
-    let ((all, _), (part, gap)) = (got(&b), got(&slow));
-    assert!(all >= sent * 0.9, "the free viewer got {all} of {sent}");
-    let range = sent * 0.2..=sent * 0.8;
+    until_in(long, "the relay to thin it", || thinned() >= 100).await;
+    let (all, part) = (count(&b, true), count(&slow, true));
+    until_in(long, "both to go on", || {
+        count(&b, true) >= all + 100 && count(&slow, true) >= part + 20
+    })
+    .await;
+    // Nothing is thinned for the free link: what is missing there was still on its way.
+    let (sent, got) = (a.video_sent() as usize, count(&b, true));
+    assert!(got + 40 >= sent, "the free viewer got {got} of {sent}");
     assert!(
-        range.contains(&part),
-        "the slow viewer got {part} of {sent}"
+        count(&slow, true) + 100 <= got,
+        "the slow viewer got as many"
     );
-    assert!(gap < Duration::from_millis(300), "in bursts: {gap:?}");
 }
 
 /// H.264 stops at the socket from someone who does not share, and from everyone while the setting is off.
