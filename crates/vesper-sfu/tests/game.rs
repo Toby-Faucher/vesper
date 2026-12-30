@@ -46,18 +46,28 @@ async fn through(from: &FakeClient, to: &FakeClient) {
 }
 
 /// A new session of `from` is heard by `to` only once the relay has `to`'s answer to the offer with its new track, and
-/// what is sent before that goes nowhere: send one packet at a time until one arrives. `to`'s count of tracks does not
-/// say when, as it keeps those of the session before.
+/// what is sent before that goes nowhere. So `from` talks until `to` hears it, and then `to` hears the rest of what was
+/// sent, so that `through` counts only what comes after. `to`'s count of tracks does not say when, as it keeps those of
+/// the session before.
 async fn hears_again(from: &FakeClient, to: &FakeClient) {
     let heard = to.received().len();
-    let send = async {
-        while to.received().len() == heard {
-            from.send_audio(1);
-            tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut queued = from.sent().len();
+    until("the voice of the new session", || {
+        if to.received().len() > heard {
+            return true;
         }
-    };
-    let late = |_| panic!("timed out waiting for: the voice of the new session");
-    tokio::time::timeout(WAIT, send).await.unwrap_or_else(late);
+        // The next packet once the one before is sent: never more than one waits.
+        if from.sent().len() == queued {
+            from.send_audio(1);
+            queued += 1;
+        }
+        false
+    })
+    .await;
+    until("the last of it", || {
+        from.sent().len() == queued && to.received().last() == from.sent().last()
+    })
+    .await;
 }
 
 /// Take the answer, and answer every later offer.
