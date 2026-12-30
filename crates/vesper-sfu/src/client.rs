@@ -495,6 +495,8 @@ impl Client {
             let packets = last.saturating_sub(first) as usize + 1;
             if !self.units.take(&data.data, packets, data.network_time) {
                 stats.media_dropped(role.kind(), MediaDrop::Pieces);
+                // The viewers cannot see the gap: the packets they get are numbered anew, so none of them would ask.
+                self.request_keyframe(data.mid, KeyframeRequestKind::Pli, Instant::now());
                 return Propagated::Noop;
             }
         }

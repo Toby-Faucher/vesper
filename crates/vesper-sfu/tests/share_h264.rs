@@ -334,6 +334,11 @@ async fn a_frame_of_hundreds_of_pieces_goes_nowhere() {
 
         let tiny = packed(&[&[0x41][..]; 366]);
         let hidden = [&[0x41, 9][..], &[0, 0, 1, 0x41].repeat(270)].concat();
+        // The viewers do not see what is missing, so the relay asks for a keyframe itself: one lost frame is one more request
+        // after the watch's.
+        let asked = a.keyframe_requests();
+        a.send_h264_frame(std::slice::from_ref(&tiny));
+        until("a keyframe request", || a.keyframe_requests() > asked).await;
         for _ in 0..20 {
             a.send_h264_frame(std::slice::from_ref(&tiny));
             next_step().await;
@@ -341,7 +346,7 @@ async fn a_frame_of_hundreds_of_pieces_goes_nowhere() {
             next_step().await;
         }
         let dropped = || h.stats().media_dropped(MediaKind::Video, MediaDrop::Pieces);
-        until("the drops", || dropped() == 40).await;
+        until("the drops", || dropped() == 41).await;
 
         // What a hardware encoder makes: parameter sets, then slices, small ones packed and big ones in fragments.
         let slice = [0x65, 0x99, 0x99];
@@ -356,6 +361,6 @@ async fn a_frame_of_hundreds_of_pieces_goes_nowhere() {
         ]);
         until("the big slices", || b.received_video().len() == 2).await;
         assert_eq!(b.received_video()[1].len(), 2 * (5 + 2 * 998));
-        assert_eq!(dropped(), 40, "game: {game}");
+        assert_eq!(dropped(), 41, "game: {game}");
     }
 }
