@@ -229,12 +229,17 @@ impl State {
     }
 
     /// Tell `sharer` how many people in their call watch the share, and before that the codec it may be in, if that
-    /// changed: H.264 while everyone who watches shows it (ADR 0027). While nobody watches it stays as it is. Nothing if no
-    /// share runs.
+    /// changed. Nothing if no share runs.
     fn send_watchers(&mut self, sharer: &str) {
-        let Some(s) = self.members.get(sharer).filter(|s| s.share.is_some()) else {
-            return;
-        };
+        if let Some(count) = self.send_codec(sharer) {
+            self.members[sharer].tx.send(ServerMsg::Watchers { count });
+        }
+    }
+
+    /// Tell `sharer` the codec its share may be in, if that changed: H.264 while everyone who watches shows it (ADR 0027).
+    /// While nobody watches it stays as it is. Returns how many watch, or None if no share runs.
+    fn send_codec(&mut self, sharer: &str) -> Option<u32> {
+        let s = self.members.get(sharer).filter(|s| s.share.is_some())?;
         let watch = self
             .members
             .values()
@@ -253,7 +258,7 @@ impl State {
             s.codec = codec;
             s.tx.send(ServerMsg::ShareCodec { codec });
         }
-        s.tx.send(ServerMsg::Watchers { count });
+        Some(count)
     }
 }
 
@@ -861,7 +866,7 @@ impl Voice {
         }
         // The new socket may be of an app that shows less, or more.
         for sharer in &watching {
-            st.send_watchers(sharer);
+            st.send_codec(sharer);
         }
         // Always: the TV may have been turned off meanwhile.
         tx.send(st.tv_msg(room.id));

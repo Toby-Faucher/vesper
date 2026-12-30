@@ -4832,6 +4832,7 @@ async fn a_resume_says_the_codec_again() {
         let (client, session) = (old.client.clone(), old.session);
         old.drop_abruptly();
         let mut c = Conn::open_at(&server, s, path, false, client).await;
+        c.session = session;
         c.send(&resume_msg(room, session));
         c.until("Resumed", |m| matches!(m, ServerMsg::Resumed { .. }))
             .await;
@@ -4839,6 +4840,14 @@ async fn a_resume_says_the_codec_again() {
     };
     let mut a = back(a, &alice, H264_PATH).await;
     assert_eq!(told(&mut a).await, (Some(H264), 1));
-    let _b = back(b, &bob, V3_PATH).await;
-    assert_eq!(told(&mut a).await, (Some(Vp8), 1));
+    // The same app comes back: nothing to say. The next word is about the one after it.
+    let b = back(b, &bob, H264_PATH).await;
+    let b = back(b, &bob, V3_PATH).await;
+    let about =
+        |m: &ServerMsg| matches!(m, ServerMsg::ShareCodec { .. } | ServerMsg::Watchers { .. });
+    let vp8 = ServerMsg::ShareCodec { codec: Vp8 };
+    assert_eq!(a.until("the codec", about).await, vp8);
+    // The count did not change, so the first one comes with the next change.
+    watch(&b, &a_id, false);
+    assert_eq!(told(&mut a).await, (None, 0));
 }
