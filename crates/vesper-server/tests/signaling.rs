@@ -4672,7 +4672,7 @@ async fn h264_server(on: bool) -> TestServer {
 }
 
 /// `name` in the call, with an app that has H.264 (`path` says whether it tells the server so) or one that has VP8 only.
-async fn in_call(
+async fn app_in_call(
     server: &TestServer,
     name: &str,
     path: &str,
@@ -4716,11 +4716,11 @@ fn frames(c: &Conn, h264: bool) -> usize {
 async fn a_share_is_h264_only_while_everyone_who_watches_shows_it() {
     use ShareCodec::{H264, Vp8};
     let server = h264_server(true).await;
-    let (mut a, a_id) = in_call(&server, "alice", H264_PATH, FakeClient::with_h264()).await;
-    let (b, _) = in_call(&server, "bob", H264_PATH, FakeClient::with_h264()).await;
+    let (mut a, a_id) = app_in_call(&server, "alice", H264_PATH, FakeClient::with_h264()).await;
+    let (b, _) = app_in_call(&server, "bob", H264_PATH, FakeClient::with_h264()).await;
     // A 2.x app, and one of today that shows VP8 only.
-    let (c, _) = in_call(&server, "carol", "/ws", FakeClient::with_video()).await;
-    let (d, _) = in_call(&server, "dave", V3_PATH, FakeClient::with_share_sound()).await;
+    let (c, _) = app_in_call(&server, "carol", "/ws", FakeClient::with_video()).await;
+    let (d, _) = app_in_call(&server, "dave", V3_PATH, FakeClient::with_share_sound()).await;
     wait_until("the screens", || {
         [&a, &b, &c, &d]
             .iter()
@@ -4779,9 +4779,9 @@ async fn a_share_is_h264_only_while_everyone_who_watches_shows_it() {
 async fn a_sharer_without_the_feature_is_told_no_codec() {
     let server = h264_server(true).await;
     for (name, path) in [("alice", "/ws"), ("carol", V3_PATH)] {
-        let (mut a, a_id) = in_call(&server, name, path, FakeClient::with_video()).await;
+        let (mut a, a_id) = app_in_call(&server, name, path, FakeClient::with_video()).await;
         let viewer = format!("{name}2");
-        let (b, _) = in_call(&server, &viewer, H264_PATH, FakeClient::with_h264()).await;
+        let (b, _) = app_in_call(&server, &viewer, H264_PATH, FakeClient::with_h264()).await;
         share_start(&a, 30, 2000);
         assert_eq!(told(&mut a).await, (None, 0));
         watch(&b, &a_id, true);
@@ -4796,8 +4796,8 @@ async fn a_sharer_without_the_feature_is_told_no_codec() {
 #[tokio::test]
 async fn with_h264_off_nobody_hears_of_it() {
     let server = h264_server(false).await;
-    let (mut a, a_id) = in_call(&server, "alice", H264_PATH, FakeClient::with_h264()).await;
-    let (b, _) = in_call(&server, "bob", H264_PATH, FakeClient::with_h264()).await;
+    let (mut a, a_id) = app_in_call(&server, "alice", H264_PATH, FakeClient::with_h264()).await;
+    let (b, _) = app_in_call(&server, "bob", H264_PATH, FakeClient::with_h264()).await;
     assert_eq!(hello_wire(&a), (3, vec![Feature::ShareSound]));
     share_start(&a, 30, 2000);
     assert_eq!(told(&mut a).await, (None, 0));
