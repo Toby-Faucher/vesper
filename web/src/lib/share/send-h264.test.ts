@@ -20,12 +20,17 @@ function fake(refuse: string[] = [], codecs: unknown[] = [VP8, H264]) {
   };
   return s;
 }
-const info = vi.fn(async (_: unknown) => ({ supported: true, smooth: true, powerEfficient: true }));
+type Ask = { video: { scalabilityMode?: string } };
+const yes = { supported: true, smooth: true, powerEfficient: true };
+const no = { ...yes, powerEfficient: false };
+const info = vi.fn(async (_: Ask) => yes);
+/** A card that makes only these numbers of layers. */
+const card = (...modes: string[]) => info.mockImplementation(async (a) => (modes.includes(a.video.scalabilityMode ?? 'L1T1') ? yes : no));
 let send: typeof import('./send');
 
 beforeEach(async () => {
   vi.resetModules(); // a page that failed once stays with VP8
-  info.mockReset().mockResolvedValue({ supported: true, smooth: true, powerEfficient: true });
+  info.mockReset().mockResolvedValue(yes);
   vi.stubGlobal('navigator', { userAgent: 'Chrome/159', mediaCapabilities: { encodingInfo: info } });
   send = await import('./send');
 });
@@ -41,18 +46,20 @@ describe('a share in H.264', () => {
     expect(info).not.toHaveBeenCalled();
     await apply(s, true);
     expect(s.now()).toEqual(['h264', 'L1T3', true]);
-    expect(info).toHaveBeenCalledWith({ type: 'webrtc', video: { contentType: `video/H264;${H264.sdpFmtpLine}`, width: 1920, height: 1080, bitrate: 4_000_000, framerate: 30 } });
+    const video = { contentType: `video/H264;${H264.sdpFmtpLine}`, width: 1920, height: 1080, bitrate: 4_000_000, framerate: 30 };
+    expect(info.mock.calls.map(([a]) => a)).toEqual([{ ...video, scalabilityMode: 'L1T3' }, { ...video, scalabilityMode: 'L1T2' }, video].map((video) => ({ type: 'webrtc', video })));
     await apply(s, false);
     expect(s.now()).toEqual(['vp8', 'L1T3', true]);
   });
   it('stays with VP8 without an encoder in hardware, in Firefox, without an answer, and where the relay has no H.264', async () => {
     const s = fake();
-    info.mockResolvedValueOnce({ supported: true, smooth: true, powerEfficient: false });
+    card();
     await apply(s, true);
     expect(s.now()[0]).toBe('vp8');
-    info.mockRejectedValueOnce(new TypeError('webrtc'));
+    info.mockRejectedValue(new TypeError('webrtc'));
     await apply(s, true);
     expect(s.now()[0]).toBe('vp8');
+    info.mockReset().mockResolvedValue(yes);
     const old = fake([], [VP8]);
     await apply(old, true);
     expect(old.now()[0]).toBe('vp8');
@@ -60,15 +67,22 @@ describe('a share in H.264', () => {
     await apply(s, true);
     expect(s.now()[0]).toBe('vp8');
   });
-  it('takes two layers or one where three are refused, and VP8 has its three again', async () => {
-    const two = fake(['L1T3']);
+  it('takes the layers the card makes, though the browser would take three, and VP8 has its three again', async () => {
+    const two = fake();
+    card('L1T2', 'L1T1');
     await apply(two, true);
     expect(two.now()).toEqual(['h264', 'L1T2', true]);
-    const one = fake(['L1T3', 'L1T2']);
+    const one = fake();
+    card('L1T1');
     await apply(one, true);
     expect(one.now()).toEqual(['h264', 'L1T1', true]);
     await apply(one, false);
     expect(one.now()).toEqual(['vp8', 'L1T3', true]);
+  });
+  it('takes fewer layers where the browser itself refuses three', async () => {
+    const s = fake(['L1T3']);
+    await apply(s, true);
+    expect(s.now()).toEqual(['h264', 'L1T2', true]);
   });
   it('goes on in VP8 when the encoder takes none, and does not try again', async () => {
     const s = fake(['L1T3', 'L1T2', 'L1T1']);
@@ -106,6 +120,20 @@ describe('a share in H.264', () => {
     expect(await works(s)).toBe(false);
     await apply(s, true);
     expect(s.now()[0]).toBe('vp8');
+  });
+  it('does not take a lost connection for a broken encoder', async () => {
+    const s = Object.assign(fake(), { transport: { iceTransport: { state: 'connected' } } });
+    await apply(s, true);
+    const at = (state: string, framesEncoded: number, frames: number) => {
+      s.transport.iceTransport.state = state;
+      s.getStats.mockResolvedValue(new Map<string, unknown>([['c', { mimeType: 'video/H264' }], ['m', { type: 'media-source', frames }], ['o', { type: 'outbound-rtp', codecId: 'c', powerEfficientEncoder: true, framesEncoded }]]));
+      return works(s);
+    };
+    expect(await at('connected', 100, 100)).toBe(true);
+    expect(await at('disconnected', 100, 250)).toBe(true);
+    expect(await at('connected', 100, 400)).toBe(true); // just back
+    expect(await at('completed', 200, 550)).toBe(true);
+    expect(await at('connected', 200, 700)).toBe(false);
   });
   it('is off while nobody watches', async () => {
     const s = fake();

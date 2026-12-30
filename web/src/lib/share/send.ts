@@ -22,23 +22,36 @@ type Encoding = RTCRtpEncodingParameters & { codec?: RTCRtpCodec; scalabilityMod
 /** Why this page sends VP8 whatever the server says: H.264 failed here once. */
 let failed = false;
 
-/** The H.264 to send, from what the relay and the browser agreed on, and only where the browser says the computer has an encoder
+/** The ways to send H.264, the most temporal layers first, from what the relay and the browser agreed on, and only where the browser says the computer has an encoder
  * for it in hardware: in software VP8 is better for a screen. Firefox encodes it in software only. */
-async function h264(sender: RTCRtpSender, s: Settings, picture: Picture): Promise<RTCRtpCodec | undefined> {
+async function h264(sender: RTCRtpSender, s: Settings, picture: Picture): Promise<Encoding[]> {
   const codec = sender.getParameters().codecs.find(isShareH264);
-  if (failed || !codec || engineOf(navigator.userAgent) === 'firefox') return;
+  if (failed || !codec || engineOf(navigator.userAgent) === 'firefox') return [];
   const { w: width, h: height } = fitted(picture.width || 1920, picture.height || 1080, s.size);
   const contentType = `${codec.mimeType};${codec.sdpFmtpLine}`;
   const video = { contentType, width, height, bitrate: s.kbps * 1000, framerate: s.fps };
-  return (await navigator.mediaCapabilities.encodingInfo({ type: 'webrtc', video })).powerEfficient ? codec : undefined;
+  const modes: Encoding[] = [];
+  // One question for each: Chrome takes three layers from a card that makes fewer, and then encodes in software. One layer is
+  // what every encoder makes, so that is asked without a mode.
+  for (const scalabilityMode of ['L1T3', 'L1T2', 'L1T1']) {
+    const ask = { ...video, ...(scalabilityMode !== 'L1T1' && { scalabilityMode }) };
+    const { powerEfficient } = await navigator.mediaCapabilities.encodingInfo({ type: 'webrtc', video: ask });
+    if (powerEfficient) modes.push({ codec, scalabilityMode });
+  }
+  return modes;
 }
 
-let last = { made: 0, came: 0 }; // frames of the share, at the last check
+let last: { made: number; came: number } | undefined; // frames of the share, at the last check
 
 /** Asked every few seconds while a share may be H.264. False, once, when its encoder failed: it makes no frames of the ones that
  * come, or the browser changed to software, as it does on its own. The next `applyShare` sends VP8. */
 export async function h264Works(sender: RTCRtpSender): Promise<boolean> {
   if (failed) return true;
+  // Without a connection the browser encodes nothing, and that is no fault of the encoder. The next check starts anew.
+  if (!/^(connected|completed)$/.test(sender.transport?.iceTransport.state ?? 'connected')) {
+    last = undefined;
+    return true;
+  }
   const stats = await sender.getStats();
   let came = 0, out: Record<string, any> | undefined;
   for (const r of stats.values()) {
@@ -46,7 +59,7 @@ export async function h264Works(sender: RTCRtpSender): Promise<boolean> {
     if (r.type === 'outbound-rtp' && /h264/i.test(stats.get(r.codecId)?.mimeType)) out = r;
   }
   const made = out?.framesEncoded ?? 0;
-  failed = !!out && (out.powerEfficientEncoder === false || (made === last.made && came > last.came + 5));
+  failed = !!out && (out.powerEfficientEncoder === false || (!!last && made === last.made && came > last.came + 5));
   last = { made, came };
   return !failed;
 }
@@ -57,20 +70,17 @@ export async function applyShare(sender: RTCRtpSender, s: Settings, active: bool
   const t = s.track;
   if ('contentHint' in t) t.contentHint = hintFor(s.prefer);
   const picture = t.getSettings?.() ?? {};
-  const codec = s.h264 && active ? await h264(sender, s, picture).catch(() => undefined) : undefined;
-  const set = (withPref: boolean, scalabilityMode?: string) => {
+  const ways = s.h264 && active ? await h264(sender, s, picture).catch(() => []) : [];
+  const set = (withPref: boolean, way?: Encoding) => {
     const p = sender.getParameters();
     const e: Encoding = p.encodings[0];
     // Back from H.264, to the three layers it started with. Named: Chromium keeps H.264 when no codec is given.
     if (e.codec) Object.assign(e, { codec: p.codecs.find((c) => /vp8/i.test(c.mimeType)), scalabilityMode: 'L1T3' });
-    p.encodings = [{ ...e, ...encodingFor(s, picture, active), ...(scalabilityMode && { codec, scalabilityMode }) }];
+    p.encodings = [{ ...e, ...encodingFor(s, picture, active), ...way }];
     return sender.setParameters(withPref ? { ...p, degradationPreference: degradationFor(s.prefer) } : p);
   };
-  // Some encoders make fewer temporal layers. One that takes none of these gets VP8.
-  if (codec) {
-    for (const mode of ['L1T3', 'L1T2', 'L1T1']) if (await set(true, mode).then(() => true, () => false)) return;
-    failed = true;
-  }
+  for (const way of ways) if (await set(true, way).then(() => true, () => false)) return;
+  if (ways.length) failed = true; // refused, after all: VP8
   // A browser without degradationPreference may refuse the whole call: the encoding matters more.
   await set(true).catch(() => set(false));
 }
