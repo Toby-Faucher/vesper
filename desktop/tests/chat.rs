@@ -368,16 +368,15 @@ async fn a_custom_emoji_is_added_seen_and_used_as_a_reaction() {
         path: "/api/emoji".into(),
         body: None,
     }]);
-    let (_, list) = b
-        .event("the list", |ev| match ev {
-            Event::Http {
-                tag,
-                result: Ok(Json(v)),
-            } if tag == EMOJI_LIST => Some(v.clone()),
-            _ => None,
-        })
-        .await;
-    assert_eq!(list["emoji"][0]["name"], "sambruh");
+    b.event("the list with the new emoji", |ev| match ev {
+        // The app also asked for the list at sign-in, and that answer, from before the add, may still be on its way.
+        Event::Http {
+            tag,
+            result: Ok(Json(v)),
+        } if tag == EMOJI_LIST && v["emoji"][0]["name"] == "sambruh" => Some(()),
+        _ => None,
+    })
+    .await;
     b.run(vec![Cmd::FetchEmoji {
         name: "sambruh".into(),
         version,
