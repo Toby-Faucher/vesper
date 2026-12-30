@@ -123,6 +123,8 @@ export const chat = $state({
   jump: null as number | null,
   /** Chat is out of sight (the TV's theater mode): what arrives stays unread. */
   tucked: false,
+  /** The same for a screen share: the chat beside it is a drawer, and it is shut (CallStage.svelte). */
+  drawerShut: false,
   /** Raised by Esc: the timeline goes to the newest message. */
   latest: 0,
   /** A message to open for editing (Up in an empty composer); the row takes it and clears it. */

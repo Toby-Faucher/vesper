@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { chat } from '../lib/chat.svelte';
   import { sharersIn } from '../lib/peers';
   import { session } from '../lib/session.svelte';
   import { tv as icon } from '../lib/share/icons';
   import { game } from '../lib/game/state.svelte';
+  import { shares } from '../lib/share/state.svelte';
   import { tv } from '../lib/tv/state.svelte';
   import { voice } from '../lib/voice.svelte';
   import Button from '../lib/ui/c/Button.svelte';
@@ -14,6 +16,12 @@
   // Hidden or on another page, the TV's panel is gone, and a player in it stops.
   // The TV's own picture is in its panel.
   const ids = $derived(sharersIn(session.state.voice, voice.joinedRoom, voice.userId).filter((id) => id !== tv.now?.screen));
+  // In Grid and Focus the open share panel leaves the chat in a drawer (SharePanel.svelte). Shut, nobody sees it.
+  const drawerShut = $derived(shares.panelOpen && shares.layout !== 'dock' && !shares.chatOpen && ids.some((id) => !shares.hidden.has(id)));
+  $effect(() => {
+    chat.drawerShut = drawerShut;
+    return () => (chat.drawerShut = false);
+  });
 </script>
 
 {#if ids.length}<SharePanel {ids} />{/if}
