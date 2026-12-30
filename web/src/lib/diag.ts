@@ -8,6 +8,8 @@ export type Diag = {
   lossUpPct: number | null;
   sendKbps: number | null;
   codec: string | null;
+  /** The codec of each screen sent or watched, and whether hardware does the work. */
+  screens?: string | null;
   iceState: string;
   selectedPair: 'host' | 'srflx' | 'relay' | null;
 };
@@ -54,14 +56,17 @@ export function summarize(prev: RTCStatsReport | null, cur: RTCStatsReport, dtSe
 
   const rtt = num(pair?.currentRoundTripTime) ?? num(remote.map((r) => num(r.roundTripTime)).find((v) => v !== null));
   const jits = inns.map((i) => num(i.jitter)).filter((v): v is number => v !== null);
-  const mime = byId((out ?? inns[0])?.codecId)?.mimeType;
+  const name = (s?: Stat): string | null => byId(s?.codecId)?.mimeType?.split('/').pop().toLowerCase() ?? null;
+  const screens = c.filter((x) => /^(out|in)bound-rtp/.test(x.type) && x.kind === 'video' && name(x))
+    .map((x) => `${x.type[0] === 'o' ? 'sent' : 'watched'} ${name(x)}${(x.powerEfficientEncoder ?? x.powerEfficientDecoder) ? ' (hardware)' : ''}`);
   return {
     rttMs: rtt === null ? null : rtt * 1000,
     jitterMs: jits.length ? Math.max(...jits) * 1000 : null,
     lossDownPct,
     lossUpPct,
     sendKbps,
-    codec: typeof mime === 'string' ? mime.split('/').pop()!.toLowerCase() : null,
+    codec: name(out ?? inns[0]),
+    screens: screens.join(', ') || null,
     iceState: typeof transport?.iceState === 'string' ? transport.iceState : iceFallback,
     selectedPair: type === 'host' || type === 'srflx' || type === 'relay' ? type : null,
   };

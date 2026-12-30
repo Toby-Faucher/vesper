@@ -15,7 +15,7 @@ use str0m::{Candidate, Input, Rtc};
 use tokio::sync::mpsc as tmpsc;
 use tracing::{debug, warn};
 
-use crate::client::{Client, ClientId, Propagated};
+use crate::client::{Client, ClientId, Propagated, SHARE_H264};
 use crate::game;
 use crate::keyframe::KeyframeCounters;
 use crate::offer::{self, Role};
@@ -377,6 +377,12 @@ fn new_client(
         builder = builder
             .enable_h264(true)
             .set_extension(game::PLAYOUT_DELAY_ID, Extension::PlayoutDelay);
+    } else if cfg.share_h264 {
+        // After VP8, so a sharer who is told nothing sends that. The types are the ones `enable_h264` has for it.
+        let (pt, repeats) = (108.into(), 109.into());
+        builder
+            .codec_config()
+            .add_h264(pt, Some(repeats), true, SHARE_H264);
     }
     let mut rtc = builder.build(Instant::now());
     for addr in advertised {
@@ -536,9 +542,8 @@ mod tests {
 
     use super::*;
 
-    /// Its packets and their repeats both: str0m gathers what comes either way.
-    #[test]
-    fn h264_stops_at_the_socket_unless_it_is_a_games() {
+    /// A client that offers every kind of H.264, on an SFU with these settings.
+    fn client_with_h264(cfg: &SfuConfig) -> Client {
         let mut app = Rtc::builder().enable_h264(true).build(Instant::now());
         let mut change = app.sdp_api();
         for kind in [MediaKind::Audio, MediaKind::Video] {
@@ -546,13 +551,18 @@ mod tests {
         }
         let offer = change.apply().unwrap().0.to_sdp_string();
         let addr = "127.0.0.1:9".parse().unwrap();
-        let cfg = SfuConfig {
+        let counters = Arc::default();
+        let joined = new_client("r", "a", &offer, &[addr], addr, cfg, &counters);
+        joined.unwrap().0
+    }
+
+    /// Its packets and their repeats both: str0m gathers what comes either way.
+    #[test]
+    fn h264_stops_at_the_socket_unless_it_is_a_games() {
+        let mut client = client_with_h264(&SfuConfig {
             game: true,
             ..Default::default()
-        };
-        let counters = Arc::default();
-        let joined = new_client("r", "a", &offer, &[addr], addr, &cfg, &counters);
-        let mut client = joined.unwrap().0;
+        });
         let params = client.rtc.codec_config().params().to_vec();
         let mut h264 = 0;
         for p in &params {
@@ -571,6 +581,34 @@ mod tests {
         client.game = true;
         for p in &params {
             assert!(!client.refuses(&[0x80, *p.pt(), 0]));
+        }
+    }
+
+    /// Where shares may be H.264 a person may send one kind of it, and only while they share. With games on too, the relay
+    /// knows the other kinds, and still takes them from the game only.
+    #[test]
+    fn a_person_who_shares_may_send_one_kind_of_h264() {
+        for (game, kinds) in [(false, 1), (true, 7)] {
+            let mut client = client_with_h264(&SfuConfig {
+                game,
+                share_h264: true,
+                ..Default::default()
+            });
+            let params = client.rtc.codec_config().params().to_vec();
+            let h264 = || params.iter().filter(|p| p.spec().codec == Codec::H264);
+            assert_eq!(h264().count(), kinds);
+            let taken = |c: &Client| {
+                let types = h264().flat_map(|p| [Some(p.pt()), p.resend()]);
+                let taken = types.flatten().filter(|pt| !c.refuses(&[0x80, **pt, 0]));
+                taken.count()
+            };
+            assert_eq!(taken(&client), 0, "no share");
+            client.sharing = true;
+            assert_eq!(taken(&client), 2, "one type and its repeats");
+            let ok = h264().find(|p| !client.refuses(&[0x80, *p.pt(), 0]));
+            let format = ok.unwrap().spec().format;
+            assert_eq!(format.profile_level_id, Some(SHARE_H264));
+            assert_eq!(format.packetization_mode, Some(1));
         }
     }
 }

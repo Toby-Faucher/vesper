@@ -141,6 +141,7 @@ pub async fn start(cfg: Config) -> std::io::Result<(SocketAddr, JoinHandle<std::
         advertised,
         recv_buffer: cfg.udp_recv_buffer,
         game: cfg.game_token_sha256.is_some(),
+        share_h264: cfg.share_h264,
         ..Default::default()
     })?;
     // Not in start_with_sfu: tests crash the SFU on purpose and must survive it.

@@ -22,11 +22,11 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use vesper_protocol::{
     CLOSE_DISCONNECTED, CLOSE_SESSION_ENDED, ClientMsg, ErrorCode, Feature, FromGame, FromTv, Game,
-    MAX_MSG_BYTES, Peer, Role, RoomInfo, ServerMsg, ShareInfo, ToGame, ToTv, Tv, TvInput, TvKind,
-    TvTab, TvTabTo,
+    MAX_MSG_BYTES, Peer, Role, RoomInfo, ServerMsg, ShareCodec, ShareInfo, ToGame, ToTv, Tv,
+    TvInput, TvKind, TvTab, TvTabTo,
 };
 use vesper_server::hub::QUEUE;
-use vesper_sfu::testing::FakeClient;
+use vesper_sfu::testing::{FakeClient, MediaKind};
 use vesper_sfu::{Sfu, SfuConfig};
 
 /// Generous: CI machines can be slow and ICE/DTLS takes a few round trips.
@@ -3120,9 +3120,9 @@ async fn a_protocol_2_app_makes_a_full_call_with_a_protocol_3_app() {
     )
     .await;
     assert_eq!(hello_wire(&a), (2, vec![]));
-    // Everything but games: this server has no game token.
+    // Everything but games and H.264: this server has neither on.
     let mut features = vesper_protocol::Feature::ALL.to_vec();
-    features.retain(|f| *f != Feature::Game);
+    features.retain(|f| ![Feature::Game, Feature::ShareH264].contains(f));
     assert_eq!(hello_wire(&b), (3, features));
 
     // Join, and voice both ways.
@@ -4656,4 +4656,198 @@ async fn without_the_setting_there_are_no_games() {
     let mut c = Conn::open_at(&server, &owner, GAME_PATH, false, pad).await;
     c.join(room);
     refused(&mut c, ErrorCode::BadMessage).await;
+}
+
+// Shares in H.264 (ADR 0027): who is told which codec, and that nobody else notices.
+
+const H264_PATH: &str = "/ws?protocol=3&features=share_sound,share_h264";
+
+async fn h264_server(on: bool) -> TestServer {
+    let sfu = Sfu::spawn(SfuConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        share_h264: on,
+        ..Default::default()
+    });
+    TestServer::with(|c| c.share_h264 = on, sfu.unwrap()).await
+}
+
+/// `name` in the call, with an app that has H.264 (`path` says whether it tells the server so) or one that has VP8 only.
+async fn app_in_call(
+    server: &TestServer,
+    name: &str,
+    path: &str,
+    client: std::io::Result<FakeClient>,
+) -> (Conn, String) {
+    let s = server.account(name, Role::Member).await;
+    let client = Arc::new(client.unwrap());
+    let c = Conn::open_at(server, &s, path, false, client).await;
+    let (c, id, _) = c.join_as(general(server).await).await;
+    (c, id)
+}
+
+fn watch(c: &Conn, sharer: &str, on: bool) {
+    c.send(&ClientMsg::Watch {
+        user_id: sharer.into(),
+        on,
+    });
+}
+
+/// What the sharer is told up to the next count of watchers: the codec, if it changed, and the count.
+async fn told(c: &mut Conn) -> (Option<ShareCodec>, u32) {
+    let mut codec = None;
+    loop {
+        match c.next().await {
+            ServerMsg::ShareCodec { codec: to } => {
+                assert_eq!(codec.replace(to), None, "told twice");
+            }
+            ServerMsg::Watchers { count } => return (codec, count),
+            _ => {}
+        }
+    }
+}
+
+fn frames(c: &Conn, h264: bool) -> usize {
+    let got = c.client.received_video();
+    let is = |f: &&Vec<u8>| f.starts_with(&[0, 0, 0, 1]) == h264;
+    got.iter().filter(is).count()
+}
+
+#[tokio::test]
+async fn a_share_is_h264_only_while_everyone_who_watches_shows_it() {
+    use ShareCodec::{H264, Vp8};
+    let server = h264_server(true).await;
+    let (mut a, a_id) = app_in_call(&server, "alice", H264_PATH, FakeClient::with_h264()).await;
+    let (b, _) = app_in_call(&server, "bob", H264_PATH, FakeClient::with_h264()).await;
+    // A 2.x app, and one of today that shows VP8 only.
+    let (c, _) = app_in_call(&server, "carol", "/ws", FakeClient::with_video()).await;
+    let (d, _) = app_in_call(&server, "dave", V3_PATH, FakeClient::with_share_sound()).await;
+    wait_until("the screens", || {
+        [&a, &b, &c, &d]
+            .iter()
+            .all(|c| c.client.is_connected() && c.client.remote_tracks_of(MediaKind::Video) == 3)
+    })
+    .await;
+    share_start(&a, 30, 2000);
+    assert_eq!(told(&mut a).await, (None, 0), "carol and dave do not watch");
+    watch(&b, &a_id, true);
+    assert_eq!(told(&mut a).await, (Some(H264), 1));
+    a.client.use_h264(true);
+    a.client.send_video(20, 1000);
+    wait_until("bob gets H.264", || frames(&b, true) >= 15).await;
+
+    // Carol opens it: VP8 for everyone.
+    watch(&c, &a_id, true);
+    assert_eq!(told(&mut a).await, (Some(Vp8), 2));
+    a.client.use_h264(false);
+    a.client.send_video(20, 1000);
+    wait_until("both get VP8", || {
+        frames(&b, false) >= 15 && frames(&c, false) >= 15
+    })
+    .await;
+    assert_eq!(frames(&c, true), 0);
+    // Dave as well: nothing changes. With one of the two still there, neither.
+    watch(&d, &a_id, true);
+    assert_eq!(told(&mut a).await, (None, 3));
+    watch(&d, &a_id, false);
+    assert_eq!(told(&mut a).await, (None, 2));
+    // The last of them goes, by closing the picture or by leaving the call.
+    watch(&c, &a_id, false);
+    assert_eq!(told(&mut a).await, (Some(H264), 1));
+    watch(&c, &a_id, true);
+    assert_eq!(told(&mut a).await, (Some(Vp8), 2));
+    c.send(&ClientMsg::Leave);
+    assert_eq!(told(&mut a).await, (Some(H264), 1));
+    // While nobody watches it stays as it is.
+    watch(&b, &a_id, false);
+    assert_eq!(told(&mut a).await, (None, 0));
+    watch(&b, &a_id, true);
+    assert_eq!(told(&mut a).await, (None, 1));
+
+    // A new share is VP8 until told. Bob still watches.
+    a.send(&ClientMsg::ShareStop);
+    share_start(&a, 30, 2000);
+    assert_eq!(told(&mut a).await, (Some(H264), 1));
+
+    for (c, name) in [(&b, "bob"), (&c, "carol"), (&d, "dave")] {
+        let types = c.types.lock().unwrap().clone();
+        assert!(!types.contains(&"share_codec".into()), "{name}: {types:?}");
+    }
+}
+
+/// An app from before this shares as it always did, whoever watches.
+#[tokio::test]
+async fn a_sharer_without_the_feature_is_told_no_codec() {
+    let server = h264_server(true).await;
+    for (name, path) in [("alice", "/ws"), ("carol", V3_PATH)] {
+        let (mut a, a_id) = app_in_call(&server, name, path, FakeClient::with_video()).await;
+        let viewer = format!("{name}2");
+        let (b, _) = app_in_call(&server, &viewer, H264_PATH, FakeClient::with_h264()).await;
+        share_start(&a, 30, 2000);
+        assert_eq!(told(&mut a).await, (None, 0));
+        watch(&b, &a_id, true);
+        assert_eq!(told(&mut a).await, (None, 1));
+        a.client.send_video(300, 1000);
+        wait_until("the picture", || frames(&b, false) >= 15).await;
+        a.send(&ClientMsg::ShareStop);
+    }
+}
+
+/// With the setting off the server is, to every app, the one from before.
+#[tokio::test]
+async fn with_h264_off_nobody_hears_of_it() {
+    let server = h264_server(false).await;
+    let (mut a, a_id) = app_in_call(&server, "alice", H264_PATH, FakeClient::with_h264()).await;
+    let (b, _) = app_in_call(&server, "bob", H264_PATH, FakeClient::with_h264()).await;
+    assert_eq!(hello_wire(&a), (3, vec![Feature::ShareSound]));
+    share_start(&a, 30, 2000);
+    assert_eq!(told(&mut a).await, (None, 0));
+    watch(&b, &a_id, true);
+    assert_eq!(told(&mut a).await, (None, 1));
+    a.client.send_video(300, 1000);
+    wait_until("the picture", || frames(&b, false) >= 15).await;
+}
+
+/// The sharer's socket was gone while the codec changed: the new one is told where it stands. A viewer who comes back with an
+/// app that shows less counts as what it is now.
+#[tokio::test]
+async fn a_resume_says_the_codec_again() {
+    use ShareCodec::{H264, Vp8};
+    let server = h264_server(true).await;
+    let room = general(&server).await;
+    let mut conns = vec![];
+    for name in ["alice", "bob"] {
+        let s = server.account(name, Role::Member).await;
+        let client = Arc::new(FakeClient::with_h264().unwrap());
+        let c = Conn::open_at(&server, &s, H264_PATH, false, client).await;
+        let (c, id, _) = c.join_as(room).await;
+        conns.push((c, id, s));
+    }
+    let (b, _, bob) = conns.pop().unwrap();
+    let (mut a, a_id, alice) = conns.pop().unwrap();
+    share_start(&a, 30, 2000);
+    watch(&b, &a_id, true);
+    while told(&mut a).await != (Some(H264), 1) {}
+
+    let back = async |old: Conn, s: &Session, path: &str| {
+        let (client, session) = (old.client.clone(), old.session);
+        old.drop_abruptly();
+        let mut c = Conn::open_at(&server, s, path, false, client).await;
+        c.session = session;
+        c.send(&resume_msg(room, session));
+        c.until("Resumed", |m| matches!(m, ServerMsg::Resumed { .. }))
+            .await;
+        c
+    };
+    let mut a = back(a, &alice, H264_PATH).await;
+    assert_eq!(told(&mut a).await, (Some(H264), 1));
+    // The same app comes back: nothing to say. The next word is about the one after it.
+    let b = back(b, &bob, H264_PATH).await;
+    let b = back(b, &bob, V3_PATH).await;
+    let about =
+        |m: &ServerMsg| matches!(m, ServerMsg::ShareCodec { .. } | ServerMsg::Watchers { .. });
+    let vp8 = ServerMsg::ShareCodec { codec: Vp8 };
+    assert_eq!(a.until("the codec", about).await, vp8);
+    // The count did not change, so the first one comes with the next change.
+    watch(&b, &a_id, false);
+    assert_eq!(told(&mut a).await, (None, 0));
 }

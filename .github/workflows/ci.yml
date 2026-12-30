@@ -68,7 +68,7 @@ jobs:
       - id: docker
         run: |
           d=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- deploy crates Cargo.toml Cargo.lock \
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- deploy crates vendor Cargo.toml Cargo.lock \
             rust-toolchain.toml .cargo .dockerignore scripts/build-dsp.sh scripts/fetch-model.sh scripts/fetch-twemoji.sh \
             web/package.json web/package-lock.json .github/workflows/ci.yml; then d=false; fi
           echo "docker=$d" | tee -a "$GITHUB_OUTPUT"

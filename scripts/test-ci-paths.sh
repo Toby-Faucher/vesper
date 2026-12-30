@@ -91,6 +91,8 @@ desktop = ["desktop/src/main.rs", "scripts/build-libvpx.sh", "scripts/check-desk
 for job, path, want in [
     *((job, p, True) for p in both for job in ("desktop", "docker")),
     *(("desktop", p, True) for p in desktop),
+    ("docker", "vendor/str0m/src/lib.rs", True),
+    ("desktop", "vendor/str0m/src/lib.rs", False),
     ("desktop", "docs/dev.md", False),
     ("docker", "docs/dev.md", False),
     ("desktop", "web/src/routes/Timeline.svelte", False),

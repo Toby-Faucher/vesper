@@ -14,7 +14,7 @@ use crate::{
 
 /// A set of [`Feature`]s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Features(u8);
+pub struct Features(u16);
 
 impl Features {
     pub const NONE: Features = Features(0);
@@ -49,11 +49,11 @@ impl Features {
         names.join(",")
     }
 
-    fn without(self, f: Feature) -> Features {
+    pub fn without(self, f: Feature) -> Features {
         Features(self.0 & !Self::bit(f))
     }
 
-    fn bit(f: Feature) -> u8 {
+    fn bit(f: Feature) -> u16 {
         1 << (f as u8)
     }
 }
@@ -338,6 +338,9 @@ mod tests {
                 room_id: 1,
                 game: None,
             },
+            "share_codec" => ServerMsg::ShareCodec {
+                codec: crate::ShareCodec::H264,
+            },
             _ => panic!("no sample for server message {t}: add one"),
         }
     }
@@ -475,6 +478,24 @@ mod tests {
         assert_eq!(off.features().list().len(), Feature::ALL.len() - 1);
         assert!(!off.accept(&ClientMsg::GameOn));
         assert_eq!(off.adapt(server_sample("game_state")), None);
+    }
+
+    /// An app from before it, or one that cannot decode H.264, never hears of it, and neither does an app on a server that has
+    /// it off.
+    #[test]
+    fn only_a_socket_that_shows_h264_is_told_a_codec() {
+        let told = server_sample("share_codec");
+        let s = serde_json::to_string(&told).unwrap();
+        assert_eq!(s, r#"{"type":"share_codec","codec":"h264"}"#);
+        let new = Wire::negotiate(Some("3"), Some("share_sound,share_h264")).unwrap();
+        assert_eq!(new.adapt(told.clone()), Some(told.clone()));
+        for w in [
+            Wire::negotiate(None, Some("share_h264")).unwrap(),
+            Wire::negotiate(Some("3"), Some("share_sound,game")).unwrap(),
+            new.without(Feature::ShareH264),
+        ] {
+            assert_eq!(w.adapt(told.clone()), None, "{w:?}");
+        }
     }
 
     #[test]
@@ -673,7 +694,7 @@ mod tests {
             .filter(|t| !v2::SERVER_TYPES.contains(&t.as_str()))
             .collect();
         // Each new message, with the feature it needs. `unsupported` never goes through a socket's adapter.
-        let gated: [(&str, Option<Feature>); 7] = [
+        let gated: [(&str, Option<Feature>); 8] = [
             ("unsupported", None),
             ("emoji_changed", Some(Feature::CustomEmoji)),
             ("sound_play", Some(Feature::Soundboard)),
@@ -681,6 +702,7 @@ mod tests {
             ("poll_updated", Some(Feature::Polls)),
             ("tv_state", Some(Feature::Tv)),
             ("game_state", Some(Feature::Game)),
+            ("share_codec", Some(Feature::ShareH264)),
         ];
         assert_eq!(
             new_server,
@@ -884,7 +906,7 @@ mod tests {
         let all = Features::all();
         assert_eq!(
             all.query(),
-            "custom_emoji,polls,soundboard,share_sound,tv,tv_tabs,game"
+            "custom_emoji,polls,soundboard,share_sound,tv,tv_tabs,game,share_h264"
         );
         assert_eq!(Features::parse(&all.query()), all);
         assert_eq!(Features::parse(""), Features::NONE);

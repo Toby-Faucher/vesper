@@ -62,6 +62,7 @@ async fn start_at(web_dir: std::path::PathBuf, origin: &str) -> SocketAddr {
         dev_autologin: None,
         tv_token_sha256: None,
         game_token_sha256: None,
+        share_h264: false,
         youtube_key: None,
         youtube_stub: None,
     })

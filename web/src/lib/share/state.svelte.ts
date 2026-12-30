@@ -5,7 +5,7 @@ import type { Fps, Prefer, Size } from './presets';
 /** A pointer click on a share, shown until `until` (Date.now() ms). */
 export type Marker = { share: string; from: string; x: number; y: number; until: number };
 /** My own share. `sound` is its sound's track, if it came with one, and `soundOn` whether that is sent. */
-export type Mine = { sound: MediaStreamTrack | null; soundOn: boolean; track: MediaStreamTrack; fps: Fps; kbps: number; prefer: Prefer; size: Size; watchers: number };
+export type Mine = { sound: MediaStreamTrack | null; soundOn: boolean; track: MediaStreamTrack; fps: Fps; kbps: number; prefer: Prefer; size: Size; watchers: number; /** The server says everyone who watches shows H.264. */ h264?: boolean };
 
 // Sets and Maps are replaced, not changed, so readers see the change (as voice.speaking).
 class Shares {

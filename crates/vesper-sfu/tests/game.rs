@@ -45,6 +45,31 @@ async fn through(from: &FakeClient, to: &FakeClient) {
     until("the voice", || to.received().len() >= heard + 2).await;
 }
 
+/// A new session of `from` is heard by `to` only once the relay has `to`'s answer to the offer with its new track, and
+/// what is sent before that goes nowhere. So `from` talks until `to` hears it, and then `to` hears the rest of what was
+/// sent, so that `through` counts only what comes after. `to`'s count of tracks does not say when, as it keeps those of
+/// the session before.
+async fn hears_again(from: &FakeClient, to: &FakeClient) {
+    let heard = to.received().len();
+    let mut queued = from.sent().len();
+    until("the voice of the new session", || {
+        if to.received().len() > heard {
+            return true;
+        }
+        // The next packet once the one before is sent: never more than one waits.
+        if from.sent().len() == queued {
+            from.send_audio(1);
+            queued += 1;
+        }
+        false
+    })
+    .await;
+    until("the last of it", || {
+        from.sent().len() == queued && to.received().last() == from.sent().last()
+    })
+    .await;
+}
+
 /// Take the answer, and answer every later offer.
 fn settle(h: &SfuHandle, user: &str, client: FakeClient, ok: JoinOk) -> Arc<FakeClient> {
     client.accept_answer(&ok.answer_sdp).expect("answer");
@@ -163,7 +188,7 @@ async fn a_player_who_goes_lets_go_and_does_not_come_back_as_the_player() {
     let before = g.messages().len();
     let a = join(&h, "a", FakeClient::with_pad()).await;
     until("the channel", || a.channel_open()).await;
-    until("a's voice for b", || b.remote_tracks() == 5).await;
+    hears_again(&a, &b).await;
     assert!(a.send_message(&pad(9, A)));
     through(&a, &b).await;
     h.set_player(GAME, Some("a"));
@@ -226,7 +251,7 @@ async fn only_a_game_may_send_h264() {
     until("tracks", || b.remote_tracks() == 3).await;
     h.set_sharing("a", true);
     h.watch("b", "a", true);
-    a.use_h264();
+    a.use_h264(true);
     a.send_video(10, 20_000);
     let dropped = || {
         h.stats()

@@ -21,6 +21,8 @@ tracing.workspace = true
 nix = { version = "0.32", default-features = false, features = ["socket", "uio", "net"] }
 
 [dev-dependencies]
+# Its packetizer, to check `units.rs` against.
+str0m = { version = "0.26", default-features = false, features = ["unversioned"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 # Self dev-dependency so plain `cargo test -p vesper-sfu` turns on `test-support`.
 vesper-sfu = { path = ".", features = ["test-support"] }
