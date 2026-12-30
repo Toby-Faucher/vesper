@@ -1,8 +1,10 @@
 // The sharer's side: the screen capture and the video sender's encoding. In the call chunk (voice.svelte.ts gets it there).
-import { scaleFor, type Prefer, type Size } from './presets';
+import { isShareH264 } from '../protocol';
+import { engineOf } from './ceiling';
+import { fitted, scaleFor, type Prefer, type Size } from './presets';
 import { soundAllowed, soundFrom, withSound } from './sound';
 
-type Settings = { track: MediaStreamTrack; fps: number; kbps: number; prefer: Prefer; size: Size };
+type Settings = { track: MediaStreamTrack; fps: number; kbps: number; prefer: Prefer; size: Size; h264?: boolean };
 type Picture = { width?: number; height?: number };
 
 /** One layer, scaled down to the size's pixels (`picture` is the captured track's size). Voice gets the higher
@@ -14,17 +16,51 @@ export function encodingFor(s: { fps: number; kbps: number; size: Size }, pictur
 export const degradationFor = (p: Prefer): RTCDegradationPreference => (p === 'sharp' ? 'maintain-resolution' : 'maintain-framerate');
 export const hintFor = (p: Prefer): 'detail' | 'motion' => (p === 'sharp' ? 'detail' : 'motion');
 
+// TypeScript's DOM types have neither yet (WebRTC-SVC, WebRTC extensions).
+type Encoding = RTCRtpEncodingParameters & { codec?: RTCRtpCodec; scalabilityMode?: string };
+
+/** Why this page sends VP8 whatever the server says: H.264 failed here once. */
+let failed = false;
+
+/** The H.264 to send, from what the relay and the browser agreed on, and only where the browser says the computer has an encoder
+ * for it in hardware: in software VP8 is better for a screen. Firefox encodes it in software only. */
+async function h264(sender: RTCRtpSender, s: Settings, picture: Picture): Promise<RTCRtpCodec | undefined> {
+  const codec = sender.getParameters().codecs.find(isShareH264);
+  if (failed || !codec || engineOf(navigator.userAgent) === 'firefox') return;
+  const { w: width, h: height } = fitted(picture.width || 1920, picture.height || 1080, s.size);
+  const contentType = `${codec.mimeType};${codec.sdpFmtpLine}`;
+  const video = { contentType, width, height, bitrate: s.kbps * 1000, framerate: s.fps };
+  return (await navigator.mediaCapabilities.encodingInfo({ type: 'webrtc', video })).powerEfficient ? codec : undefined;
+}
+
+/** False, once, when the share's H.264 is not made in hardware after all: the browser changes to software on its own when an
+ * encoder fails. The next `applyShare` sends VP8. */
+export async function h264Works(sender: RTCRtpSender): Promise<boolean> {
+  if (failed) return true;
+  const stats = await sender.getStats();
+  for (const r of stats.values()) if (r.powerEfficientEncoder === false && /h264/i.test(stats.get(r.codecId)?.mimeType)) failed = true;
+  return !failed;
+}
+
 /** `active` false stops the encoder: nobody watches. `s.track` is the shared one (the sender has none before it is
  * attached); its size sets the scale. Also sets its content hint, for a changed preference. */
 export async function applyShare(sender: RTCRtpSender, s: Settings, active: boolean): Promise<void> {
   const t = s.track;
   if ('contentHint' in t) t.contentHint = hintFor(s.prefer);
   const picture = t.getSettings?.() ?? {};
-  const set = (withPref: boolean) => {
+  const codec = s.h264 && active ? await h264(sender, s, picture).catch(() => undefined) : undefined;
+  const set = (withPref: boolean, scalabilityMode?: string) => {
     const p = sender.getParameters();
-    p.encodings = [{ ...p.encodings[0], ...encodingFor(s, picture, active) }];
+    const { codec: was, ...e }: Encoding = p.encodings[0];
+    if (was) e.scalabilityMode = 'L1T3'; // back from H.264: VP8 has the three layers it started with
+    p.encodings = [{ ...e, ...encodingFor(s, picture, active), ...(scalabilityMode && { codec, scalabilityMode }) }];
     return sender.setParameters(withPref ? { ...p, degradationPreference: degradationFor(s.prefer) } : p);
   };
+  // Some encoders make fewer temporal layers. One that takes none of these gets VP8.
+  if (codec) {
+    for (const mode of ['L1T3', 'L1T2', 'L1T1']) if (await set(true, mode).then(() => true, () => false)) return;
+    failed = true;
+  }
   // A browser without degradationPreference may refuse the whole call: the encoding matters more.
   await set(true).catch(() => set(false));
 }

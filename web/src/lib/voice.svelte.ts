@@ -666,6 +666,8 @@ function applyMine(): Promise<unknown> {
   return (applying = applying.then(async () => {
     await stack!.applyShare(s, m, m.watchers > 0);
     if (a && m.sound) await stack!.applySound(a, m.sound, m.watchers > 0 && m.soundOn);
+    // By then the encoder has said what it is.
+    if (m.h264 && m.watchers) setTimeout(() => void stack!.h264Works(s).then((ok) => ok || applyMine(), () => {}), 5000);
   }).catch(() => {
     if (shares.mine) voice.error = `${SHARE_FAILED} The settings did not apply.`;
   }));
@@ -701,7 +703,7 @@ function shareRefused(e: Error & { code?: string }): string | null {
   before = undefined;
   if (!prev) endShare();
   else {
-    shares.mine = { ...prev, watchers: m.watchers };
+    shares.mine = { ...prev, watchers: m.watchers, h264: m.h264 };
     setCaptureRate();
     void applyMine();
   }
@@ -711,6 +713,9 @@ function onShareMsg(m: ServerMsg) {
   if (m.type === 'watchers' && shares.mine) {
     shares.mine = { ...shares.mine, watchers: m.count };
     setCaptureRate(); // the frames come before the encoder is on
+    void applyMine();
+  } else if (m.type === 'share_codec' && shares.mine) {
+    shares.mine = { ...shares.mine, h264: m.codec === 'h264' };
     void applyMine();
   } else if (m.type === 'peer_share' && m.user_id === voice.userId && !m.share) {
     if (endShare()) cutAt = Date.now(); // the server cut my share; its error says why

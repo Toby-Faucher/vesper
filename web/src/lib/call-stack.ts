@@ -7,7 +7,7 @@ export { summarize } from './diag';
 export { CallTally } from './call-summary';
 export { quality } from './ui/quality';
 export { linkSamples, ownSample, stepLink } from './ui/link-stats';
-export { applyShare, capture } from './share/send';
+export { applyShare, capture, h264Works } from './share/send';
 export { applySound, followSound } from './share/sound';
 export { SOUND_MESSAGES } from './share/sound-messages';
 export { withoutSound } from './share/sound-stats';

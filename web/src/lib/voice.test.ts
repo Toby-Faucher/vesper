@@ -45,7 +45,7 @@ vi.mock('../routes/CallStage.svelte', () => ({ default: {} })); // the same
 vi.mock('../routes/Sun.svelte', () => ({ default: {} })); // the same
 const joinRoom = vi.fn();
 vi.mock('./join', () => ({ joinRoom: (...a: unknown[]) => joinRoom(...a) }));
-const send = vi.hoisted(() => ({ capture: vi.fn(), applyShare: vi.fn() }));
+const send = vi.hoisted(() => ({ capture: vi.fn(), applyShare: vi.fn(), h264Works: vi.fn() }));
 vi.mock('./share/send', () => send);
 
 // Counts listeners on window, document and mediaDevices.
@@ -710,6 +710,7 @@ describe('screen share', () => {
   beforeEach(() => {
     send.capture.mockReset();
     send.applyShare.mockReset().mockResolvedValue(undefined);
+    send.h264Works.mockReset().mockResolvedValue(true);
   });
   async function sharing(s = { fps: 60 as const, kbps: 8000, prefer: 'sharp' as const, size: '1440' as const, sound: false }) {
     const call = await joined();
@@ -800,6 +801,25 @@ describe('screen share', () => {
     sig.emit({ type: 'watchers', count: 0 });
     await vi.advanceTimersByTimeAsync(0);
     expect(send.applyShare).toHaveBeenLastCalledWith(video, expect.objectContaining({ fps: 60 }), false);
+  });
+
+  it('sends in the codec the server says, and once more when the encoder is not what it said', async () => {
+    const { video } = await sharing();
+    sig.emit({ type: 'share_codec', codec: 'h264' });
+    sig.emit({ type: 'watchers', count: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send.applyShare).toHaveBeenLastCalledWith(video, expect.objectContaining({ h264: true }), true);
+    const n = send.applyShare.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(send.applyShare).toHaveBeenCalledTimes(n); // it works
+    send.h264Works.mockResolvedValueOnce(false);
+    sig.emit({ type: 'watchers', count: 2 });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(send.applyShare).toHaveBeenCalledTimes(n + 2);
+    sig.emit({ type: 'share_codec', codec: 'vp8' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send.applyShare).toHaveBeenLastCalledWith(video, expect.objectContaining({ h264: false }), true);
+    expect(shareMsgs()).toHaveLength(1); // the share goes on: no new start, no stop
   });
 
   it('new settings while sharing: applied with the encoder still on, and sent', async () => {
