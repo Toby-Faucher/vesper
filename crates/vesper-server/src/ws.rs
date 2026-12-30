@@ -301,8 +301,16 @@ pub async fn upgrade(
     };
     // The protocol is picked after the session check, so only a signed-in client learns the server's version.
     let wire = match Wire::negotiate(q.protocol.as_deref(), q.features.as_deref()) {
-        Ok(w) if st.app.cfg.game_token_sha256.is_none() => w.without(Feature::Game),
-        Ok(w) => w,
+        Ok(w) => {
+            let cfg = &st.app.cfg;
+            let off = [
+                (Feature::Game, cfg.game_token_sha256.is_none()),
+                (Feature::ShareH264, !cfg.share_h264),
+            ];
+            off.iter()
+                .filter(|(_, off)| *off)
+                .fold(w, |w, (f, _)| w.without(*f))
+        }
         Err(Refusal::BadProtocol) => {
             st.stats.refuse(Refused::BadProtocol);
             return (StatusCode::BAD_REQUEST, "protocol is not a number").into_response();

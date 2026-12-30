@@ -70,6 +70,9 @@ pub struct Config {
     /// SHA-256 of the token a game's machine signs in with (`VESPER_GAME_TOKEN_SHA256`, ADR 0026). None: no games, and
     /// nothing in a call knows of them.
     pub game_token_sha256: Option<[u8; 32]>,
+    /// Screen shares may be H.264 while everyone who watches shows it (`VESPER_SHARE_H264`, ADR 0027). Off: every share is VP8,
+    /// and no client hears of anything else.
+    pub share_h264: bool,
     /// The key for YouTube's Data API (`VESPER_YOUTUBE_API_KEY`), a secret. None: the TV plays no YouTube videos.
     pub youtube_key: Option<crate::youtube::Key>,
     /// Tests only: ask this address on the server's own machine in place of YouTube (`VESPER_YOUTUBE_API_STUB`).
@@ -101,6 +104,15 @@ fn token_sha256(
     sha256_hex(&v).map(Some).ok_or(format!(
         "{var}: must be the 64 hex characters `vesper-server {command}` prints"
     ))
+}
+
+/// A setting that is `1` for on, and `0`, empty or not there for off.
+fn on_off(get: &impl Fn(&str) -> Option<String>, var: &str) -> Result<bool, String> {
+    match get(var).as_deref() {
+        None | Some("" | "0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(v) => Err(format!("{var}={v}: must be 0 or 1")),
+    }
 }
 
 impl Config {
@@ -197,11 +209,7 @@ impl Config {
             backup_every_hours: Some(num("VESPER_BACKUP_EVERY", 0)?)
                 .filter(|&h| h <= 8760)
                 .ok_or("VESPER_BACKUP_EVERY must be 0 to 8760 hours")?,
-            backup_uploads: match get("VESPER_BACKUP_UPLOADS").as_deref() {
-                None | Some("" | "0") => false,
-                Some("1") => true,
-                Some(v) => return Err(format!("VESPER_BACKUP_UPLOADS={v}: must be 0 or 1")),
-            },
+            backup_uploads: on_off(&get, "VESPER_BACKUP_UPLOADS")?,
             emoji_adders: match get("VESPER_EMOJI_ADD").as_deref() {
                 None | Some("" | "members") => vesper_protocol::EmojiAdders::Members,
                 Some("moderators") => vesper_protocol::EmojiAdders::Moderators,
@@ -233,6 +241,7 @@ impl Config {
             dev_autologin: dev_autologin(&get)?,
             tv_token_sha256: token_sha256(&get, "VESPER_TV_TOKEN_SHA256", "tv-token")?,
             game_token_sha256: token_sha256(&get, "VESPER_GAME_TOKEN_SHA256", "game-token")?,
+            share_h264: on_off(&get, "VESPER_SHARE_H264")?,
             youtube_key: match get("VESPER_YOUTUBE_API_KEY").as_deref() {
                 None | Some("") => None,
                 // The value is not repeated: it is a secret.
@@ -487,6 +496,20 @@ mod tests {
         assert_eq!(game.game_token_sha256, Some([15; 32]));
         assert_eq!(game.tv_token_sha256, None);
         assert_eq!(lookup(&[]).unwrap().game_token_sha256, None);
+    }
+
+    #[test]
+    fn shares_are_vp8_unless_turned_on() {
+        let with = |v| lookup(&[("VESPER_SHARE_H264", v)]).map(|c| c.share_h264);
+        assert_eq!(lookup(&[]).unwrap().share_h264, false);
+        assert_eq!(
+            [with(""), with("0"), with("1")],
+            [Ok(false), Ok(false), Ok(true)]
+        );
+        assert_eq!(
+            with("on").unwrap_err(),
+            "VESPER_SHARE_H264=on: must be 0 or 1"
+        );
         let with = |v: &str| lookup(&[("VESPER_TV_TOKEN_SHA256", v)]);
         assert_eq!(lookup(&[]).unwrap().tv_token_sha256, None);
         assert_eq!(with("").unwrap().tv_token_sha256, None);

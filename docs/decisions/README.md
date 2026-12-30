@@ -31,5 +31,6 @@ To change a decision, add a new record that supersedes the old one and set the o
 | [0024](0024-tv-tabs-and-one-field.md) | The TV's browser has tabs, and one field takes every address | accepted |
 | [0025](0025-tv-ad-blocker.md) | The TV's browser has an ad blocker | proposed |
 | [0026](0026-game-night.md) | A game joins the call in H.264, and one person plays it with a gamepad | proposed |
+| [0027](0027-h264-shares.md) | A screen share can be H.264 while everyone who watches shows it | proposed |
 
 The design itself is in [the spec](../superpowers/specs/2026-10-30-vesper-design.md).

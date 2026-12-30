@@ -1828,13 +1828,15 @@ async fn request(api: Api, tx: UnboundedSender<Event>, cmd: Cmd) {
 const PROTOCOL_HEADER: &str = "vesper-protocol";
 
 /// The socket's address: `/ws` with this build's protocol and every feature it has, so the server sends only what it
-/// reads (ADR 0017).
+/// reads (ADR 0017). Not `share_h264`: this app decodes and sends VP8 only, so shares it watches must be that (ADR 0027).
 fn ws_url(origin: &str) -> String {
     format!(
         "ws{}/ws?protocol={}&features={}",
         origin.strip_prefix("http").unwrap_or(origin),
         vesper_protocol::PROTOCOL,
-        vesper_protocol::compat::Features::all().query()
+        vesper_protocol::compat::Features::all()
+            .without(vesper_protocol::Feature::ShareH264)
+            .query()
     )
 }
 
@@ -1961,6 +1963,7 @@ mod tests {
         assert_eq!(waits, [1, 2, 4].map(Duration::from_secs));
     }
 
+    /// All but `share_h264`: this app decodes VP8 only.
     #[test]
     fn the_socket_says_this_builds_protocol_and_features() {
         assert_eq!(

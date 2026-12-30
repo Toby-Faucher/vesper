@@ -62,10 +62,13 @@ pub enum Feature {
     /// A game in the call that one person plays (ADR 0026), and a data channel in the join offer for the pad. Only a server
     /// with `VESPER_GAME_TOKEN_SHA256` lists it.
     Game,
+    /// This app shows a screen share in H.264 (ADR 0027), and one that shares follows `share_codec`. An app lists it only where
+    /// it can decode that. Only a server with `VESPER_SHARE_H264` lists it.
+    ShareH264,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 7] = [
+    pub const ALL: [Feature; 8] = [
         Feature::CustomEmoji,
         Feature::Polls,
         Feature::Soundboard,
@@ -73,6 +76,7 @@ impl Feature {
         Feature::Tv,
         Feature::TvTabs,
         Feature::Game,
+        Feature::ShareH264,
     ];
 
     /// The name on the wire and in the upgrade URL.
@@ -85,6 +89,7 @@ impl Feature {
             Feature::Tv => "tv",
             Feature::TvTabs => "tv_tabs",
             Feature::Game => "game",
+            Feature::ShareH264 => "share_h264",
         }
     }
 
@@ -102,6 +107,15 @@ pub struct ShareInfo {
     /// The share has sound, which goes to its watchers with the picture. False from an older server.
     #[serde(default)]
     pub sound: bool,
+}
+
+/// What a screen share's picture is encoded in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ShareCodec {
+    Vp8,
+    H264,
 }
 
 /// Someone in a voice room. `user_id` is the account id.
@@ -493,6 +507,12 @@ pub enum ServerMsg {
         room_id: i64,
         game: Option<Game>,
     },
+    /// To a sharer: the codec its share may be in from now on. Every share starts in `vp8`, without this message. `h264` means
+    /// everyone who watches shows it, and is an offer: a sharer without a good encoder for it stays with VP8. `vp8` is
+    /// not: someone who watches shows nothing else.
+    ShareCodec {
+        codec: ShareCodec,
+    },
 }
 
 pub(crate) fn protocol_unsaid() -> u16 {
@@ -537,6 +557,7 @@ impl ServerMsg {
             ServerMsg::PollUpdated { .. } => Some(Feature::Polls),
             ServerMsg::TvState { .. } => Some(Feature::Tv),
             ServerMsg::GameState { .. } => Some(Feature::Game),
+            ServerMsg::ShareCodec { .. } => Some(Feature::ShareH264),
         }
     }
 }
