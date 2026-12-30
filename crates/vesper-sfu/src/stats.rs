@@ -63,8 +63,8 @@ pub(crate) fn classify(data: &[u8], kind_of: impl FnOnce(u8) -> Option<MediaKind
 pub enum MediaDrop {
     /// A force-muted user's audio.
     Muted,
-    /// Video from a session the server has not marked as sharing. H.264 from a person counts here too, one per packet:
-    /// it stops at the socket.
+    /// Video from a session the server has not marked as sharing. H.264 a person may not send counts here too, one per
+    /// packet: it stops at the socket.
     NotSharing,
     /// The video frame that cut a share for staying over `SfuConfig::share_ceiling_bps`. The frames after it count
     /// as [`MediaDrop::NotSharing`].
@@ -73,15 +73,21 @@ pub enum MediaDrop {
     WriteFailed,
     /// A video frame of a temporal layer above what the viewer's link takes (`layers.rs`). Counted per viewer.
     Layer,
+    /// Media in a codec this viewer did not agree to: its browser could not show it. Counted per viewer.
+    Codec,
+    /// An H.264 frame of more pieces than an encoder makes: each would go out as a packet of its own (`units.rs`).
+    Pieces,
 }
 
 impl MediaDrop {
-    pub const ALL: [MediaDrop; 5] = [
+    pub const ALL: [MediaDrop; 7] = [
         MediaDrop::Muted,
         MediaDrop::NotSharing,
         MediaDrop::OverCeiling,
         MediaDrop::WriteFailed,
         MediaDrop::Layer,
+        MediaDrop::Codec,
+        MediaDrop::Pieces,
     ];
 
     pub fn label(self) -> &'static str {
@@ -91,6 +97,8 @@ impl MediaDrop {
             MediaDrop::OverCeiling => "over_ceiling",
             MediaDrop::WriteFailed => "write_failed",
             MediaDrop::Layer => "layer",
+            MediaDrop::Codec => "codec",
+            MediaDrop::Pieces => "pieces",
         }
     }
 }

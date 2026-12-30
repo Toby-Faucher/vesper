@@ -1,0 +1,20 @@
+str0m 0.26.0 from crates.io (MIT or Apache-2.0, LICENSE-MIT.txt, https://github.com/algesten/str0m), the WebRTC library
+of the relay (crates/vesper-sfu). Everything is the published crate: src/ unchanged except the lines marked "vesper
+patch". Left out: README.md, README.tpl, CHANGELOG.md, Cargo.lock, Cargo.toml.orig, docs/, examples/, tests/, logo/ and the
+test certificate files, and their entries (readme, [[example]], [[test]], dev-dependencies, the examples feature) in
+Cargo.toml. So its own unit tests do not build here.
+
+The fix (src/packet/h264.rs, H264Depacketizer::depacketize): a big H.264 NAL unit comes in fragments, the last one
+marked. 0.26.0 kept the fragments of a unit until the marked one came, across frames and without a limit, so a sender who
+never marks one filled the server's memory. Now the fragments are dropped when another NAL unit starts. Frames were bounded
+already (4096 packets, src/packet/buffer_rx.rs).
+
+cargo deny looks up advisories only for crates from a registry, so not for this copy. desktop/Cargo.lock and tv/Cargo.lock
+have the published crate, and scripts/check.sh deny fails when neither has this version any more.
+
+str0m's main branch had the same code on 2026-12-30.
+
+To update: drop this folder, its [patch.crates-io] entry and the exclude in Cargo.toml once a release has the fix, or copy
+the new release here and apply the marked lines again. crates/vesper-sfu's
+an_h264_frame_that_never_ends_is_not_kept fails without it. desktop/ has its own lockfile and uses the published crate:
+it takes no H.264.

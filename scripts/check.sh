@@ -71,6 +71,10 @@ run_step() {
       # desktop/ is its own workspace and lockfile (the app users download): same rules, same deny.toml.
       capped cargo deny --locked --manifest-path desktop/Cargo.toml --config deny.toml check
       capped cargo deny --locked --manifest-path tv/Cargo.toml --config deny.toml check
+      # An advisory for vendor/str0m shows only through the published crate in one of those two (vendor/str0m/PATCHED.txt).
+      v=$(sed -n 's/^version = //p' vendor/str0m/Cargo.toml | head -1)
+      grep -h -A1 '^name = "str0m"$' desktop/Cargo.lock tv/Cargo.lock | grep -qxF "version = $v" || {
+        echo "no lockfile has the published str0m $v: cargo deny does not check vendor/str0m" >&2; exit 1; }
       ;;
     secrets) step "check-secrets"; scripts/check-secrets.sh && scripts/test-check-secrets.sh ;;
     wording) step "check-wording"; scripts/check-wording.sh ;;

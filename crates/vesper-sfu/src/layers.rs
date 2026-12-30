@@ -1,4 +1,4 @@
-//! Temporal layers of a screen share, chosen per viewer (ADR 0009). A sharer encodes VP8 in three temporal layers
+//! Temporal layers of a screen share, chosen per viewer (ADR 0009). A sharer encodes in three temporal layers
 //! (L1T3): layer 0 has every 4th frame, layer 1 adds the frames between, layer 2 the rest. A frame never depends on a
 //! higher layer, so dropping the top layers of a stream leaves it decodable at a half or a quarter of the frame
 //! rate. Each viewer gets the layers its link can take: [`Chooser`] drops a layer when the viewer's receiver reports
@@ -6,7 +6,7 @@
 //! viewer's video to the estimate, and in the load test noisy estimates cost free viewers frames.
 //!
 //! A frame's layer comes from the dependency descriptor (DD) header extension (what Chromium and the desktop client
-//! send), or without one from the VP8 payload descriptor (`TID`). Going down a layer is safe at any frame. Going up, a
+//! send, with H.264 too), or without one from the VP8 payload descriptor (`TID`); H.264 has nothing like it. Going down a layer is safe at any frame. Going up, a
 //! viewer must not get a frame that refers to one it was not sent. The DD lists the frames each frame refers to, so the
 //! filter checks that list. It does not wait for the DD's `Switch` mark: Chromium marks its top layer `Discardable`
 //! only. `TID` has no such list, so there going up waits for VP8's `Y` bit. A keyframe takes every layer at once. The
@@ -53,8 +53,8 @@ pub(crate) struct LayerReader {
 }
 
 impl LayerReader {
-    /// `data`'s layer: from its dependency descriptor if it has one, else its VP8 payload descriptor. None for a frame
-    /// that is not VP8, or a descriptor that does not parse (yet): such a frame counts as layer 0, sent to everyone.
+    /// `data`'s layer: from its dependency descriptor if it has one, else its VP8 payload descriptor. None for H.264
+    /// without one, or a descriptor that does not parse (yet): such a frame counts as layer 0, sent to everyone.
     pub fn read(&mut self, data: &MediaData) -> Option<FrameLayer> {
         let dd = data.ext_vals.user_values.get::<DependencyDescriptor>();
         self.read_parts(&data.codec_extra, dd)
@@ -65,8 +65,10 @@ impl LayerReader {
         codec: &CodecExtra,
         dd: Option<&DependencyDescriptor>,
     ) -> Option<FrameLayer> {
-        let CodecExtra::Vp8(vp8) = codec else {
-            return None;
+        let keyframe = match codec {
+            CodecExtra::Vp8(vp8) => vp8.is_keyframe,
+            CodecExtra::H264(h264) => h264.is_keyframe,
+            _ => return None,
         };
         if let Some(dd) = dd {
             let r = self.dd.receive(dd);
@@ -89,13 +91,16 @@ impl LayerReader {
                     number: frame_number,
                     refs,
                 },
-                keyframe: vp8.is_keyframe,
+                keyframe,
             });
         }
+        let CodecExtra::Vp8(vp8) = codec else {
+            return None;
+        };
         Some(FrameLayer {
             layer: vp8.layer_index.min(TOP),
             needs: Needs::Below { switch: vp8.sync },
-            keyframe: vp8.is_keyframe,
+            keyframe,
         })
     }
 }
@@ -292,7 +297,7 @@ fn age(history: u64, frames: i64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use str0m::format::Vp8CodecExtra;
+    use str0m::format::{H264CodecExtra, Vp8CodecExtra};
 
     use super::*;
     use crate::testing::{l1t3_descriptor, l1t3_structure};
@@ -421,9 +426,10 @@ mod tests {
     /// A frame as the SFU reads it, its number, and the numbers of the frames it refers to, straight from the DD.
     type Read = (FrameLayer, u64, Vec<u64>);
 
-    /// A share's frames, the first a keyframe, as the SFU reads them from their DDs.
+    /// A share's frames, the first a keyframe, as the SFU reads them from their DDs. H.264 has the same ones as VP8.
     fn read(dds: impl Iterator<Item = DependencyDescriptor>) -> Vec<Read> {
         let mut reader = LayerReader::default();
+        let mut h264_reader = LayerReader::default();
         let mut structure = None;
         dds.enumerate()
             .map(|(i, dd)| {
@@ -434,9 +440,17 @@ mod tests {
                 // With a DD, Chromium leaves the layer, the `Y` bit and the picture id out of VP8's own descriptor.
                 let vp8 = vp8(None, i == 0);
                 let frame = reader.read_parts(&vp8, Some(&dd)).unwrap();
+                assert_eq!(
+                    h264_reader.read_parts(&h264(i == 0), Some(&dd)),
+                    Some(frame)
+                );
                 (frame, number, refs.collect())
             })
             .collect()
+    }
+
+    fn h264(is_keyframe: bool) -> CodecExtra {
+        CodecExtra::H264(H264CodecExtra { is_keyframe })
     }
 
     fn vp8(picture_id: Option<u64>, is_keyframe: bool) -> CodecExtra {
@@ -577,5 +591,7 @@ mod tests {
             f.target = (n / 5 % 3) as u8;
             assert!(f.forward(reader.read_parts(&vp8, None).unwrap()), "{n}");
         }
+        // H.264 without a DD has no layer at all: nothing is thinned.
+        assert_eq!(reader.read_parts(&h264(false), None), None);
     }
 }

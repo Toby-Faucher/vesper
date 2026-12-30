@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use str0m::change::{SdpAnswer, SdpPendingOffer};
 use str0m::channel::ChannelId;
-use str0m::format::Codec;
+use str0m::format::{Codec, CodecSpec};
 use str0m::media::{Direction, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid};
 use str0m::{Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::mpsc::UnboundedSender;
@@ -23,6 +23,7 @@ use crate::meter::RateMeter;
 use crate::offer::Role;
 use crate::send::Writer;
 use crate::stats::{Counters, MediaDrop, classify};
+use crate::units::Units;
 use crate::{SfuConfig, SfuEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +58,17 @@ fn stream_id(track: &TrackIn, sound: bool) -> String {
         Role::Screen if !sound || track.game => track.user.clone(),
         Role::Screen | Role::ShareSound => format!("{}-share", track.user),
     }
+}
+
+/// The H.264 a person's share may be in: Constrained Baseline in packets of any size (packetization mode 1), which every
+/// browser has. The level is the one they offer.
+pub(crate) const SHARE_H264: u32 = 0x42e01f;
+
+/// Whether `spec` is [`SHARE_H264`].
+pub(crate) fn is_share_h264(spec: CodecSpec) -> bool {
+    spec.codec == Codec::H264
+        && spec.format.packetization_mode == Some(1)
+        && spec.format.profile_level_id == Some(SHARE_H264)
 }
 
 #[derive(Debug)]
@@ -140,8 +152,10 @@ pub(crate) struct Client {
     pub sound: Option<Mid>,
     /// It gets nobody's tracks (`SfuHandle::join_send_only`).
     pub send_only: bool,
-    /// It is a game (`SfuHandle::join_game`): the one kind of session that may send H.264, and the pad goes to it.
+    /// It is a game (`SfuHandle::join_game`): it may send H.264 of any kind, and the pad goes to it.
     pub game: bool,
+    /// `SfuConfig::share_h264`.
+    share_h264: bool,
     /// Who plays this game.
     pub player: Option<Player>,
     /// The open data channel for the pad.
@@ -184,6 +198,8 @@ pub(crate) struct Client {
     /// The temporal layer of each frame of this client's own video, and each layer's bitrate.
     layer_reader: LayerReader,
     layer_rates: LayerRates,
+    /// How many packets its H.264 may become.
+    units: Units,
     /// When this client's share frames were captured, for the viewers' lip sync.
     share_clock: ShareClock,
 }
@@ -209,6 +225,7 @@ impl Client {
             sound: None,
             send_only: false,
             game: false,
+            share_h264: cfg.share_h264,
             player: None,
             pad: None,
             sharing: false,
@@ -234,6 +251,7 @@ impl Client {
             keyframe_counters: Arc::default(),
             layer_reader: LayerReader::default(),
             layer_rates: LayerRates::default(),
+            units: Units::default(),
             share_clock: ShareClock::default(),
         }
     }
@@ -291,8 +309,9 @@ impl Client {
             .map(|p| p.spec().codec.kind())
     }
 
-    /// Whether the RTP packet `data` stops at the socket: H.264, or a repeat of it, from someone who is no game. A share
-    /// stays VP8 (ADR 0026), and str0m gathers the pieces of an H.264 frame without a limit, so it must not see them.
+    /// Whether the RTP packet `data` stops at the socket: H.264, or a repeat of it, that this client may not send. A game
+    /// may send all of it (ADR 0026), a person who shares only [`SHARE_H264`], and only where shares may be H.264. str0m
+    /// puts the pieces of a frame together before anything else here looks at them, so what nobody wants never gets there.
     pub fn refuses(&self, data: &[u8]) -> bool {
         if self.game || !matches!(data, [128..=191, second, ..] if !(192..=223).contains(second)) {
             return false;
@@ -301,6 +320,7 @@ impl Client {
         let params = self.rtc.codec_config().params().iter();
         params
             .filter(|p| p.spec().codec == Codec::H264)
+            .filter(|p| !(self.share_h264 && self.sharing && is_share_h264(p.spec())))
             .any(|p| p.pt() == pt || p.resend() == Some(pt))
     }
 
@@ -468,6 +488,17 @@ impl Client {
             };
             stats.media_dropped(role.kind(), why);
             return Propagated::Noop;
+        }
+        // A game's too: its token is no reason to send every room's packets.
+        if data.params.spec().codec == Codec::H264 {
+            let (first, last) = (**data.seq_range.start(), **data.seq_range.end());
+            let packets = last.saturating_sub(first) as usize + 1;
+            if !self.units.take(&data.data, packets, data.network_time) {
+                stats.media_dropped(role.kind(), MediaDrop::Pieces);
+                // The viewers cannot see the gap: the packets they get are numbered anew, so none of them would ask.
+                self.request_keyframe(data.mid, KeyframeRequestKind::Pli, Instant::now());
+                return Propagated::Noop;
+            }
         }
         let layered = frame.map(|frame| {
             self.layer_rates
@@ -753,6 +784,18 @@ impl Client {
         let Some(mid) = self.tracks_out[at].mid() else {
             return;
         };
+        let Some(writer) = self.rtc.writer(mid) else {
+            return;
+        };
+        // `match_params` looks at what the SFU knows, not at what this viewer's answer took: a picture in a codec it did
+        // not take just stops there.
+        let pt = writer
+            .match_params(data.params)
+            .filter(|pt| writer.payload_params().any(|p| p.pt() == *pt));
+        let Some(pt) = pt else {
+            stats.media_dropped(kind, MediaDrop::Codec);
+            return;
+        };
         if let Some(l) = layered {
             let track = &mut self.tracks_out[at];
             track.top = l.top;
@@ -770,9 +813,6 @@ impl Client {
             }
         }
         let Some(writer) = self.rtc.writer(mid) else {
-            return;
-        };
-        let Some(pt) = writer.match_params(data.params) else {
             return;
         };
         let shift = *self.tracks_out[at]
