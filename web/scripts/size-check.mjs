@@ -20,7 +20,9 @@ import { pathToFileURL } from 'node:url';
 // with inline media and prefetch on intent. The sums stay as a backstop against a large library landing by accident.
 // 2026-11-29 (3.0 rc feedback, Toby via the master agent): all JS 200 to 220, for lazy code only (the emoji picker's search
 // words took it to 199.0); the first-load budget and its ratchet stay.
-export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 220, cssFirst: 12, css: 24 };
+// 2026-12-28: all JS 220 to 224, for lazy code only, the TV's panel (theater mode and its menu): main measured 219.7, this 220.3.
+// The first-load budget and its ratchet stay.
+export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 224, cssFirst: 12, css: 24 };
 // The ratchet: first load may not grow back. Trimmed on 2026-11-01 (#88) from 68.8 to 55.9 kB; the limit is that plus
 // 1 kB. Lower it when the first load shrinks; raise it only on purpose, in the commit that needs it, and say why.
 // 2026-11-03: 56.9 to 57.5 for direct messages (the DM list in state.ts, the sidebar section and row, findRoom); measured

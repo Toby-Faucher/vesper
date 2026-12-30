@@ -3,7 +3,7 @@ import { applyChatMsg, chat, resync, uploadCap } from './chat.svelte';
 import { loginHref } from './route';
 import { badge, resetBadge } from './ui/badge';
 import { onServerMsg } from './ui/notify';
-import { recentKey } from './ui/recent';
+import { recentKey, tvRecentKey } from './ui/recent';
 import { tray } from './ui/tray.svelte';
 import { STALLED, Signaling } from './signaling';
 import { applyServerMsg, emptyState, type AppState } from './state';
@@ -101,7 +101,7 @@ export const session = $state({
 
   async logout(): Promise<void> {
     const id = session.state.me?.user.user_id;
-    if (id) try { storage?.removeItem(lastRoomKey(id)); storage?.removeItem(recentKey(id)); } catch { /* storage blocked */ }
+    if (id) try { storage?.removeItem(lastRoomKey(id)); storage?.removeItem(recentKey(id)); storage?.removeItem(tvRecentKey(id)); } catch { /* storage blocked */ }
     stop();
     await runBeforeLogout(); // after stop(), so no reconnect can start meanwhile; HTTP still has the session
     await api('POST', '/api/logout').catch(() => {}); // signed out either way

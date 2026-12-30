@@ -4,10 +4,11 @@
   "URLBlocklist": [
     "file://*", "chrome://*", "chrome-untrusted://*", "devtools://*", "view-source:*", "ftp://*",
     "youtube.com", "youtu.be", "youtube-nocookie.com", "crunchyroll.com", "netflix.com", "disneyplus.com", "hulu.com", "max.com",
-    "hbomax.com", "primevideo.com", "paramountplus.com", "peacocktv.com", "tv.apple.com", "hidive.com"
+    "hbomax.com", "primevideo.com", "paramountplus.com", "peacocktv.com", "tv.apple.com", "hidive.com",
+    "chromewebstore.google.com", "chrome.google.com/webstore"
   ],
   "URLAllowlist": ["file:///videos/"],
-  "DeveloperToolsAvailability": 2,
+  "DeveloperToolsAvailability": 1,
   "ExtensionInstallBlocklist": ["*"],
   "BlockExternalExtensions": true,
   "PasswordManagerEnabled": false,

@@ -202,6 +202,7 @@ impl Vesper {
         let step = sw + g;
         let main_w = width - px(2. * g + step * target);
         // The call is a tray docked across the foot of the pane, in the flow, so it covers nothing.
+        let tv = self.render_tv(window, cx);
         let call = self.render_call(window, cx);
         div()
             .size_full()
@@ -224,6 +225,7 @@ impl Vesper {
                             // A row of one, as the pane was before the panels: a column would size the header's
                             // text before it knew its width, and the room name shrank to nothing.
                             .child(div().flex().flex_1().min_h_0().child(main))
+                            .children(tv)
                             .children(call),
                     ),
             )

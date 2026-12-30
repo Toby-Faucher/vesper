@@ -21,6 +21,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
+use str0m::channel::{ChannelConfig, ChannelId, Reliability};
 use str0m::format::Codec;
 pub use str0m::media::MediaKind;
 use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaData, MediaTime, Mid};
@@ -31,6 +32,16 @@ use str0m::rtp::dependency_descriptor::{
     SharedStructure, SharedStructureTemplate,
 };
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
+use tokio::sync::Notify;
+use tokio::sync::futures::Notified;
+
+/// Every [`FakeClient`]'s steps ([`next_step`]).
+static STEPS: Notify = Notify::const_new();
+
+/// The next time any [`FakeClient`] has handled what came to it: what a test waits for changes then.
+pub fn next_step() -> Notified<'static> {
+    STEPS.notified()
+}
 
 /// Opus at 48 kHz, 20 ms frames.
 const FRAME: Duration = Duration::from_millis(20);
@@ -98,6 +109,13 @@ struct State {
     download: Option<Link>,
     /// Keyframe requests (PLI or FIR) that arrived for the video we send.
     keyframe_requests: usize,
+    /// The codec the video goes in.
+    codec: Codec,
+    /// The pad's data channel, once it is open, and what came on it.
+    channel: Option<ChannelId>,
+    messages: Vec<Vec<u8>>,
+    /// The least and most playout delay in milliseconds that came with each entry of `received_video`.
+    delays: Vec<Option<(u64, u64)>>,
 }
 
 /// The send side of [`FakeClient::with_video`].
@@ -143,6 +161,10 @@ enum Shape {
     Video,
     ShareSound,
     ShareSoundNoVoice,
+    /// Share sound and a data channel for a pad.
+    Pad,
+    /// A game (`SfuHandle::join_game`).
+    Game,
 }
 
 impl FakeClient {
@@ -166,16 +188,32 @@ impl FakeClient {
         Self::build(Shape::ShareSoundNoVoice)
     }
 
+    /// Like [`with_share_sound`](Self::with_share_sound), plus a data channel for a gamepad: a person who may play.
+    pub fn with_pad() -> std::io::Result<Self> {
+        Self::build(Shape::Pad)
+    }
+
+    /// A game: H.264 video, its sound, no voice, and the data channel the pad comes on.
+    pub fn game() -> std::io::Result<Self> {
+        Self::build(Shape::Game)
+    }
+
     fn build(shape: Shape) -> std::io::Result<Self> {
         let video = shape != Shape::Voice;
-        let sound = matches!(shape, Shape::ShareSound | Shape::ShareSoundNoVoice);
+        let sound = !matches!(shape, Shape::Voice | Shape::Video);
+        let pad = matches!(shape, Shape::Pad | Shape::Game);
         static TAG: AtomicU64 = AtomicU64::new(1);
         let socket = UdpSocket::bind("127.0.0.1:0")?;
         let addr = socket.local_addr()?;
-        let mut rtc = Rtc::builder()
+        let mut builder = Rtc::builder();
+        if pad {
+            builder = builder.set_extension(crate::game::PLAYOUT_DELAY_ID, Extension::PlayoutDelay);
+        }
+        let mut rtc = builder
             .clear_codecs()
             .enable_opus(true, false)
-            .enable_vp8(video)
+            .enable_vp8(video && shape != Shape::Game)
+            .enable_h264(pad)
             .set_extension(
                 crate::room::DD_EXTENSION_ID,
                 Extension::with_serializer(dd::URI, dd::Serializer),
@@ -184,7 +222,7 @@ impl FakeClient {
         let candidate = Candidate::host(addr, "udp").map_err(std::io::Error::other)?;
         rtc.add_local_candidate(candidate);
         let mut change = rtc.sdp_api();
-        let voice = if shape == Shape::ShareSoundNoVoice {
+        let voice = if matches!(shape, Shape::ShareSoundNoVoice | Shape::Game) {
             Direction::Inactive
         } else {
             Direction::SendOnly
@@ -207,6 +245,20 @@ impl FakeClient {
             next_send: Instant::now(),
             captured: vec![],
         });
+        if pad {
+            // The pad's own way loses what is late; the game's way to it does not.
+            let lossy = shape == Shape::Pad;
+            change.add_channel_with_config(ChannelConfig {
+                label: crate::game::CHANNEL.into(),
+                ordered: !lossy,
+                reliability: if lossy {
+                    Reliability::MaxRetransmits { retransmits: 0 }
+                } else {
+                    Reliability::Reliable
+                },
+                ..Default::default()
+            });
+        }
         let (offer, pending) = change.apply().expect("adding media is a change");
 
         let shared = Arc::new(Mutex::new(State {
@@ -242,6 +294,14 @@ impl FakeClient {
             received_video_shown: vec![],
             download: None,
             keyframe_requests: 0,
+            codec: if shape == Shape::Game {
+                Codec::H264
+            } else {
+                Codec::Vp8
+            },
+            channel: None,
+            messages: vec![],
+            delays: vec![],
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
@@ -461,6 +521,42 @@ impl FakeClient {
         self.state().keyframe_requests
     }
 
+    /// Send the share in H.264 from now on. Only a client with a pad or a game offers it.
+    pub fn use_h264(&self) {
+        self.state().codec = Codec::H264;
+    }
+
+    /// Whether the data channel is open.
+    pub fn channel_open(&self) -> bool {
+        self.state().channel.is_some()
+    }
+
+    /// Send `message` on the data channel. False when it is not open or does not take it.
+    pub fn send_message(&self, message: &[u8]) -> bool {
+        let mut s = self.state();
+        let Some(id) = s.channel else { return false };
+        let channel = s.rtc.channel(id);
+        channel.is_some_and(|mut c| c.write(true, message).unwrap_or(false))
+    }
+
+    /// Close the data channel.
+    pub fn close_channel(&self) {
+        let mut s = self.state();
+        if let Some(id) = s.channel.take() {
+            s.rtc.direct_api().close_data_channel(id);
+        }
+    }
+
+    /// What came on the data channel so far.
+    pub fn messages(&self) -> Vec<Vec<u8>> {
+        self.state().messages.clone()
+    }
+
+    /// The least and most playout delay in milliseconds that came with each entry of [`received_video`](Self::received_video).
+    pub fn video_delays(&self) -> Vec<Option<(u64, u64)>> {
+        self.state().delays.clone()
+    }
+
     /// Send a PLI on every incoming video m-line, as a viewer whose decoder lost the picture.
     pub fn request_keyframes(&self) {
         let mut guard = self.state();
@@ -526,6 +622,7 @@ fn drive(mut socket: UdpSocket, shared: Arc<Mutex<State>>, stop: Arc<AtomicBool>
             }
             s.poll(&socket)
         };
+        STEPS.notify_waiters();
         // Short cap so SDP changes made through the API take effect promptly.
         let link_next = shared
             .lock()
@@ -627,6 +724,8 @@ impl State {
                     {
                         self.keyframe_requests += 1;
                     }
+                    Event::ChannelOpen(id, _) => self.channel = Some(id),
+                    Event::ChannelData(d) => self.messages.push(d.data),
                     Event::MediaData(d) => {
                         // Latest entry for the mid: a stopped m-line can be recycled.
                         let track = self.remote_tracks.iter().rev().find(|(m, _)| *m == d.mid);
@@ -642,6 +741,10 @@ impl State {
                                 self.received_video_shown.push(shown(&d));
                                 self.received_video.push(d.data.to_vec());
                                 self.received_video_at.push(Instant::now());
+                                let ms = |t: MediaTime| (t.as_seconds() * 1000.).round() as u64;
+                                let e = &d.ext_vals;
+                                let (min, max) = (e.play_delay_min, e.play_delay_max);
+                                self.delays.push(min.map(ms).zip(max.map(ms)));
                             }
                             _ => {
                                 self.received.push(d.data.to_vec());
@@ -703,7 +806,7 @@ impl State {
         };
         let Some(pt) = writer
             .payload_params()
-            .find(|p| p.spec().codec == Codec::Vp8)
+            .find(|p| p.spec().codec == self.codec)
             .map(|p| p.pt())
         else {
             return;
@@ -720,6 +823,11 @@ impl State {
         payload.extend_from_slice(&self.tag.to_be_bytes());
         payload.extend_from_slice(&seq.to_be_bytes());
         payload.resize(video.bytes.max(payload.len()), (seq % 251) as u8);
+        if self.codec == Codec::H264 {
+            // One slice in Annex B: a start code, then an IDR's NAL header. The rest stays clear of start codes.
+            payload.iter_mut().for_each(|b| *b |= 0x40);
+            payload.splice(..1, [0, 0, 0, 1, 0x65]);
+        }
         let captured = now.checked_sub(video.delay).unwrap_or(now);
         let time = rtp_time(captured, self.epoch, Frequency::NINETY_KHZ);
         let writer = match &video.layers {

@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- Stands in for YouTube's player in tv-youtube.mjs: the same messages, a clock for a picture, no video. -->
+<meta charset="utf-8">
+<body style="margin:0;height:100vh;display:grid;place-content:center;text-align:center;background:#111;color:#eee;font:16px sans-serif">
+<div>Stand-in for YouTube's player (test)</div>
+<div id="t" style="font-size:64px"></div>
+<script>
+  const LENGTH = 635;
+  let state = -1, at = 0, from = 0, listening = false;
+  const log = (window.log = []);
+  const time = () => Math.min(LENGTH, state === 1 ? at + (performance.now() - from) / 1000 : at);
+  const say = (event, info) => listening && parent.postMessage(JSON.stringify({ event, info, id: 1, channel: 'widget' }), '*');
+  const set = (s) => { at = time(); from = performance.now(); state = s; say('infoDelivery', { playerState: s, currentTime: at }); };
+  const does = {
+    playVideo: () => set(1),
+    pauseVideo: () => set(2),
+    seekTo: (s) => { at = s; from = performance.now(); if (state === 2) state = 1; set(state); }, // a paused one starts, as theirs can
+    addEventListener: () => {},
+  };
+  addEventListener('message', (e) => {
+    const m = JSON.parse(e.data);
+    if (m.event === 'listening' && !listening) {
+      listening = true;
+      say('initialDelivery', { duration: LENGTH, playerState: state, currentTime: 0 });
+      return say('onReady', null);
+    }
+    if (m.event !== 'command') return;
+    log.push([m.func, ...m.args]);
+    does[m.func]?.(...m.args);
+  });
+  setInterval(() => { document.getElementById('t').textContent = `${state === 1 ? 'playing' : 'still'} ${time().toFixed(1)}`; if (state === 1) say('infoDelivery', { currentTime: time() }); }, 250);
+  window.player = { time, state: () => state, press: set };
+</script>

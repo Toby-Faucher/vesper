@@ -54,7 +54,7 @@ describe('session', () => {
     session.connect();
     session.connect();
     expect(FakeWS.all).toHaveLength(1);
-    expect(FakeWS.all[0].url).toBe('ws://x/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv');
+    expect(FakeWS.all[0].url).toBe('ws://x/ws?protocol=3&features=custom_emoji,polls,soundboard,share_sound,tv,tv_tabs,game');
     FakeWS.all[0].hello();
     expect(session.online).toBe(true);
     expect(session.state.me?.user.display_name).toBe('A');

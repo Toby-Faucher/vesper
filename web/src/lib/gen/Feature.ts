@@ -4,4 +4,4 @@
  * Something a client and server use only when both list it. A socket's features are those both sides list; a
  * protocol 2 socket has none. A message that needs one names it in `ServerMsg::feature` or `ClientMsg::feature`.
  */
-export type Feature = "custom_emoji" | "polls" | "soundboard" | "share_sound" | "tv";
+export type Feature = "custom_emoji" | "polls" | "soundboard" | "share_sound" | "tv" | "tv_tabs" | "game";

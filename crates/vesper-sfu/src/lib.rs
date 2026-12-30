@@ -11,6 +11,7 @@
 
 mod client;
 mod clock;
+mod game;
 mod keyframe;
 mod layers;
 mod meter;
@@ -59,6 +60,9 @@ pub struct SfuConfig {
     /// How long a session may take to connect again after the answer to an ICE restart offer
     /// ([`SfuHandle::restart_ice`]) before it is closed. While a restart runs, ICE Disconnected does not close it.
     pub ice_restart_timeout: Duration,
+    /// Games may join ([`SfuHandle::join_game`]), and people's offers may have a data channel for a gamepad. Off: no
+    /// session has either, or H.264.
+    pub game: bool,
 }
 
 /// 4 MiB: holds about 0.4 s of four 20 Mbps shares, enough for the bursts in the video load
@@ -81,6 +85,7 @@ impl Default for SfuConfig {
             recv_buffer: DEFAULT_RECV_BUFFER,
             keyframe_interval: Duration::from_millis(500),
             ice_restart_timeout: Duration::from_secs(15),
+            game: false,
         }
     }
 }
@@ -102,6 +107,7 @@ impl Sfu {
         let loop_stats = stats.clone();
         let keyframes = Arc::new(KeyframeCounters::default());
         let counters = keyframes.clone();
+        let game = cfg.game;
         std::thread::Builder::new()
             .name("vesper-sfu".into())
             .spawn(move || {
@@ -114,6 +120,7 @@ impl Sfu {
             alive,
             stats,
             keyframes,
+            game,
         })
     }
 }
@@ -137,6 +144,7 @@ pub struct SfuHandle {
     alive: Arc<AtomicBool>,
     stats: Arc<Counters>,
     keyframes: Arc<KeyframeCounters>,
+    game: bool,
 }
 
 #[derive(Debug)]
@@ -176,11 +184,12 @@ impl std::fmt::Display for JoinError {
 impl std::error::Error for JoinError {}
 
 /// The offer checks [`SfuHandle::join`] makes first, without the SFU: a caller can refuse a bad
-/// offer before it ends anything. `join` can still refuse an offer that passes.
-pub fn check_offer(offer_sdp: &str) -> Result<OfferShape, JoinError> {
-    offer::parse(offer_sdp).map(|o| OfferShape {
+/// offer before it ends anything. `join` can still refuse an offer that passes. `game` as in [`SfuConfig`].
+pub fn check_offer(offer_sdp: &str, game: bool) -> Result<OfferShape, JoinError> {
+    offer::parse(offer_sdp, game).map(|o| OfferShape {
         video: o.video,
         sound: o.sound.is_some(),
+        channel: o.channel,
     })
 }
 
@@ -191,6 +200,18 @@ pub struct OfferShape {
     pub video: bool,
     /// The client can send and hear the sound of a share.
     pub sound: bool,
+    /// The client can send a gamepad.
+    pub channel: bool,
+}
+
+/// What a session is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum As {
+    Person,
+    /// It is offered nothing.
+    SendOnly,
+    /// It is offered nothing, and may send H.264.
+    Game,
 }
 
 pub(crate) enum Command {
@@ -198,7 +219,7 @@ pub(crate) enum Command {
         room: String,
         user: String,
         offer: String,
-        send_only: bool,
+        who: As,
         reply: oneshot::Sender<Result<JoinOk, JoinError>>,
     },
     Answer {
@@ -225,6 +246,10 @@ pub(crate) enum Command {
         sharer: String,
         on: bool,
     },
+    SetPlayer {
+        game: String,
+        player: Option<String>,
+    },
     SetAdvertised(Vec<SocketAddr>),
     Hold {
         user: String,
@@ -241,7 +266,7 @@ impl SfuHandle {
     /// Start a session for `user` in `room` from the client's SDP offer. A second join by the
     /// same user replaces (and closes) the first session. The offer must carry one audio m-line (the voice) and at most
     /// one video m-line (the screen), or those two and a second audio m-line after the first (the screen's sound), and no
-    /// data channel; anything else is [`JoinError::BadOffer`]. Only a client whose offer had a video m-line is offered
+    /// data channel (one with [`SfuConfig::game`]); anything else is [`JoinError::BadOffer`]. Only a client whose offer had a video m-line is offered
     /// others' video, and only one whose offer had the second audio m-line is offered others' share sound. A client with
     /// no microphone offers its voice m-line `inactive`: then the others get no voice track of it.
     pub async fn join(
@@ -250,7 +275,7 @@ impl SfuHandle {
         user: String,
         offer_sdp: String,
     ) -> Result<JoinOk, JoinError> {
-        self.join_as(room, user, offer_sdp, false).await
+        self.join_as(room, user, offer_sdp, As::Person).await
     }
 
     /// [`SfuHandle::join`] for a session that only sends: it is never offered anyone's voice, screen or sound, whatever
@@ -261,7 +286,18 @@ impl SfuHandle {
         user: String,
         offer_sdp: String,
     ) -> Result<JoinOk, JoinError> {
-        self.join_as(room, user, offer_sdp, true).await
+        self.join_as(room, user, offer_sdp, As::SendOnly).await
+    }
+
+    /// [`SfuHandle::join_send_only`] for a game: its picture may be H.264, and the pad of the one who plays
+    /// ([`set_player`](Self::set_player)) comes to it on its data channel. Only with [`SfuConfig::game`].
+    pub async fn join_game(
+        &self,
+        room: String,
+        user: String,
+        offer_sdp: String,
+    ) -> Result<JoinOk, JoinError> {
+        self.join_as(room, user, offer_sdp, As::Game).await
     }
 
     async fn join_as(
@@ -269,14 +305,14 @@ impl SfuHandle {
         room: String,
         user: String,
         offer_sdp: String,
-        send_only: bool,
+        who: As,
     ) -> Result<JoinOk, JoinError> {
         let (reply, rx) = oneshot::channel();
         self.send(Command::Join {
             room,
             user,
             offer: offer_sdp,
-            send_only,
+            who,
             reply,
         });
         rx.await.unwrap_or_else(|_| {
@@ -341,6 +377,16 @@ impl SfuHandle {
         });
     }
 
+    /// `player` plays `game` from now on, or nobody (`None`): the pad on their data channel goes to it, and nobody else's.
+    /// The game is told at once to let go of what the one before held. Keyed by the player's session: a new join by
+    /// `player` does not play. When their session ends, the game lets go too.
+    pub fn set_player(&self, game: &str, player: Option<&str>) {
+        self.send(Command::SetPlayer {
+            game: game.into(),
+            player: player.map(Into::into),
+        });
+    }
+
     /// Hold `user`'s session while its signaling is away (`on`), or end the hold. A held session is not closed for
     /// an unanswered offer: its client cannot get the offer until it is back. Ending the hold starts the answer
     /// timeout of an outstanding offer again, so the client has the whole of it once the offer is sent again.
@@ -369,6 +415,11 @@ impl SfuHandle {
     /// The address the media socket is actually bound to (useful when `bind` used port 0).
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
+    }
+
+    /// [`SfuConfig::game`].
+    pub fn takes_games(&self) -> bool {
+        self.game
     }
 
     /// False once the SFU thread has ended (a panic inside str0m, or every handle dropped).

@@ -29,6 +29,7 @@ mod sign_in;
 mod sound;
 pub mod theme;
 pub mod tray;
+mod tv;
 mod viewer;
 
 use std::collections::{HashMap, VecDeque};

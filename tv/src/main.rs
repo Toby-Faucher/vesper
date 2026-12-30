@@ -1,8 +1,10 @@
 //! The TV's own machine (ADR 0023, docs/tv.md). Two programs in one, for two users of that machine: the browser's user
 //! never sees the token, and the token's user runs no page.
 
+mod above;
 mod agent;
 mod encode;
+mod guard;
 mod input;
 #[path = "../../desktop/src/voice/layers.rs"]
 mod layers;
@@ -10,6 +12,7 @@ mod rtc;
 mod screen;
 mod sound;
 mod stage;
+mod tabs;
 
 use std::path::PathBuf;
 
@@ -35,7 +38,8 @@ fn main() -> std::process::ExitCode {
         Some("agent") => agent::run(),
         Some("stage") => stage::run(),
         Some("page") => stage::page(),
-        _ => Err("usage: vesper-tv agent|stage|page".into()),
+        Some("guard") => guard::run(),
+        _ => Err("usage: vesper-tv agent|stage|page|guard".into()),
     };
     match r {
         Ok(()) => std::process::ExitCode::SUCCESS,
