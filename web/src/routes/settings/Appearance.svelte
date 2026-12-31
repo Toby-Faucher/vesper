@@ -5,16 +5,34 @@
   import * as I from '../../lib/ui/icons';
   import { UI_MESSAGES as M } from '../../lib/ui/messages';
   import { CHOICES, SCHEME_KEY, applyScheme, loadScheme, resolveScheme, type Choice } from '../../lib/ui/scheme';
+  import { loadTheme, saveTheme, setTheme, type ThemeId } from '../../lib/ui/theme';
   import { reveal } from '../../lib/ui/motion-lazy';
   import Button from '../../lib/ui/c/Button.svelte';
   import Field from '../../lib/ui/c/Field.svelte';
   import Icon from '../../lib/ui/c/Icon.svelte';
   import Status from '../../lib/ui/c/Status.svelte';
+  import Switch from '../../lib/ui/c/Switch.svelte';
   import TextInput from '../../lib/ui/c/TextInput.svelte';
   import type { UserInfo } from '../../lib/gen/UserInfo';
-  // Settings > Appearance: the color scheme (this browser: vesper.scheme) and the accent (the account, ui_accent on the server).
+  // Settings > Appearance: the theme and the color scheme (this browser: vesper.theme, vesper.scheme) and the accent (the account, ui_accent on the server).
   const store = (() => { try { return localStorage; } catch { return null; } })();
   let scheme = $state<Choice>(loadScheme(store));
+  let theme = $state<ThemeId | null>(loadTheme(store));
+  let themeError = $state('');
+  async function pickTheme(id: ThemeId | null) {
+    const was = theme;
+    [theme, themeError] = [id, ''];
+    saveTheme(store, id);
+    try {
+      await setTheme(id);
+    } catch {
+      if (theme !== id) return; // switched again meanwhile
+      theme = was;
+      saveTheme(store, was);
+      themeError = M.themeFailed;
+    }
+    applyScheme(scheme); // a theme can fix the scheme
+  }
   // A click spreads the new scheme as a circle from the pointer (reveal); arrow keys switch at once.
   let press: { x: number; y: number; at: number } | null = null;
   function pickScheme(c: Choice) {
@@ -54,10 +72,10 @@
 </script>
 
 <div class="flex flex-col gap-8">
-  <fieldset class="flex flex-col gap-2" aria-describedby="scheme-help" onpointerdown={(e) => (press = { x: e.clientX, y: e.clientY, at: performance.now() })}>
+  <fieldset class="flex flex-col gap-2" aria-describedby="scheme-help" disabled={!!theme} onpointerdown={(e) => (press = { x: e.clientX, y: e.clientY, at: performance.now() })}>
     <legend class="mb-1 text-base font-medium text-fg">Colour scheme</legend>
     <p id="scheme-help" class="mb-1 text-sm text-fg-2">
-      On this device only. System follows your device setting.
+      {theme ? M.themeColours : 'On this device only. System follows your device setting.'}
     </p>
     <div class="list">
       {#each CHOICES as c (c.id)}
@@ -69,9 +87,9 @@
     </div>
   </fieldset>
 
-  <fieldset class="flex max-w-120 flex-col gap-3" aria-describedby="accent-help">
+  <fieldset class="flex max-w-120 flex-col gap-3" aria-describedby="accent-help" disabled={!!theme}>
     <legend class="mb-1 text-base font-medium text-fg">Accent</legend>
-    <p id="accent-help" class="text-sm text-fg-2">Buttons, focus, selection and mentions use it, on every device you sign in on.</p>
+    <p id="accent-help" class="text-sm text-fg-2">{theme ? M.themeColours : 'Buttons, focus, selection and mentions use it, on every device you sign in on.'}</p>
     <div class="grid grid-cols-4 gap-2">
       {#each Object.entries(PRESETS) as [key, p] (key)}
         <label class="option relative flex h-10 cursor-pointer items-center gap-2 rounded-md px-2.5 text-sm text-fg">
@@ -103,12 +121,19 @@
     <div><Button disabled={accent === 'amber'} onclick={() => save('amber')}>Reset to amber</Button></div>
   </fieldset>
 
+  <section class="flex max-w-120 flex-col gap-2" aria-labelledby="theme-title">
+    <h3 id="theme-title" class="mb-1 text-base font-medium text-fg">Theme</h3>
+    <Switch label="Ink" tag="Ultra beta" help={M.themeInk} checked={theme === 'ink'} onchange={(e) => pickTheme(e.currentTarget.checked ? 'ink' : null)} />
+    {#if themeError}<Status kind="error">{themeError}</Status>{/if}
+  </section>
+
   <p class="text-sm text-fg-2">When your system asks for less motion, Vesper fades panels in place of sliding them.</p>
   <p class="text-sm text-fg-2">Emoji pictures are <a class="text-accent-fg underline" href="https://github.com/jdecked/twemoji" target="_blank" rel="noopener noreferrer">Twemoji</a>, by Twitter and the Twemoji contributors, under <a class="text-accent-fg underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC-BY 4.0</a>.</p>
 </div>
 
 <style>
   .option { border: 1px solid var(--line); border-radius: var(--radius); }
+  fieldset:disabled :is(.option, .pick) { cursor: not-allowed; opacity: 0.5; }
   .option:hover { background: var(--bg-hover); }
   .option:has(:checked) { border-color: var(--line-strong); background: var(--bg-selected); }
   .option:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }

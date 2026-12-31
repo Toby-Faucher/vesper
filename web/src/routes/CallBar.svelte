@@ -154,7 +154,7 @@
   });
 </script>
 
-<div class="flex shrink-0 flex-col" bind:clientHeight={barH} {@attach motion}>
+<div class="callbar flex shrink-0 flex-col" class:folds={small} bind:clientHeight={barH} {@attach motion}>
   <section aria-label="Call" bind:this={section} class="bar flex max-w-full min-w-0 flex-col {compact ? 'small my-2 ml-3 self-start rounded-full border border-line bg-raised' : 'tray border-t border-subtle'}"
     onpointerenter={show} onpointerleave={hide} onfocusin={show} onfocusout={(e) => section?.contains(e.relatedTarget as Node) || hide()}>
     {#if compact}
@@ -217,7 +217,7 @@
       <ul class="flex shrink-0 items-center gap-1" aria-label="In this call">
         {#each people.slice(0, AVATARS) as p (p.user_id)}
           {@const s = voice.speaking.has(p.user_id)}
-          <li>
+          <li class="peer" class:talking={s} class:muted={p.deafened || p.muted || p.force_muted}>
             <button type="button" class="who flex size-7 items-center justify-center rounded-full" title={p.name}
               onclick={(e) => togglePerson(p.user_id, e.currentTarget, 'top')}>
               <Avatar user={user(p)} size={20} speaking={s} />

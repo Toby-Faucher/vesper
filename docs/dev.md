@@ -371,6 +371,9 @@ starts (the call bar and Diagnostics say `deepfilter`). CI copies the dsp-wasm j
 from the Ours tab and sends it, it shows inline, bob reacts with it, and after the owner deletes it in Admin > Emoji the message
 and the reaction show the name.
 
+`web/e2e/theme.mjs` (after ui) checks the Ink theme's switch: off and not loaded at first, on at once, on after a reload, off
+in one click with the colour scheme back, and nothing animating in a quiet call.
+
 `web/e2e/polls.mjs` (after flows) checks polls: alice makes one from the composer, bob votes and alice's bars move live, bob
 changes and takes back his vote, and a poll has no Edit.
 
