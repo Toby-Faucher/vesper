@@ -10159,7 +10159,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vesper-clip"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "opus 0.4.0",
  "rubato",
@@ -10168,7 +10168,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-desktop"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "ashpd 0.11.1",
  "auto-launch",
@@ -10227,7 +10227,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-dsp"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "deep_filter",
  "ndarray",
@@ -10237,7 +10237,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-protocol"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -10246,7 +10246,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-server"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -10277,7 +10277,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-sfu"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "nix 0.32.0",
  "socket2",
@@ -10288,7 +10288,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-store"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "getrandom 0.3.4",
  "serde_json",
@@ -10298,7 +10298,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-vp8"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "vp8-decoder",
  "vp8-encoder",

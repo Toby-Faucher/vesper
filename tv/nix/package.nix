@@ -6,7 +6,7 @@ let
 in
 pkgs.rustPlatform.buildRustPackage {
   pname = "vesper-tv";
-  version = "3.5.0";
+  version = "3.6.0";
   src = lib.fileset.toSource {
     inherit root;
     fileset = lib.fileset.unions [
