@@ -22,7 +22,9 @@ import { pathToFileURL } from 'node:url';
 // words took it to 199.0); the first-load budget and its ratchet stay.
 // 2026-12-28: all JS 220 to 224, for lazy code only, the TV's panel (theater mode and its menu): main measured 219.7, this 220.3.
 // The first-load budget and its ratchet stay.
-export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 224, cssFirst: 12, css: 24 };
+// 2026-12-31: all CSS 24 to 38 for the Ink theme, which only someone who turns it on loads (styles/ink, about 14 kB, most of it
+// shape outlines); the first-load CSS stays at 10.6. All JS 224 to 225 for its setting and loader: 223.2 to 224.2.
+export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 225, cssFirst: 12, css: 38 };
 // The ratchet: first load may not grow back. Trimmed on 2026-11-01 (#88) from 68.8 to 55.9 kB; the limit is that plus
 // 1 kB. Lower it when the first load shrinks; raise it only on purpose, in the commit that needs it, and say why.
 // 2026-11-03: 56.9 to 57.5 for direct messages (the DM list in state.ts, the sidebar section and row, findRoom); measured
@@ -70,7 +72,8 @@ export const BUDGET_GZIP_KB = { first: 70, lazy: 35, sum: 224, cssFirst: 12, css
 // the sun, the slash, the face, the doorway and the welcome steps are lazy. Lower it again if a trim lands.
 // 2026-12-28: 65.0 to 65.5 for a share's sound (ADR 0021): 64.7 to 65.1. The call's own state holds the sender, the switch
 // and each share's volume and mute; the capture, the texts and the controls are in the call chunk.
-export const RATCHET_GZIP_KB = { first: 65.5 };
+// 2026-12-31: 65.5 to 66.0 for the theme slot (theme.ts, read before the first paint): 65.3 to 65.6. A theme itself is lazy.
+export const RATCHET_GZIP_KB = { first: 66.0 };
 
 // Static imports and re-exports in a built chunk: `import{a as b}from"./x.js"`, `import"./x.js"`, `export*from"./x.js"`.
 // import("./x.js") is dynamic and left out: the `(` cannot follow `import` here.

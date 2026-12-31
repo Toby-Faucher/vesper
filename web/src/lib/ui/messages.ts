@@ -110,6 +110,9 @@ export const UI_MESSAGES = {
   passwordMismatch: 'The two new passwords are not the same.',
   passwordChanged: 'Password changed. Your other devices were signed out.',
   profileSaved: 'Saved.',
+  themeInk: 'Black ink, sharp edges. It is still being drawn, so it may look odd in places. On this device only.',
+  themeColours: 'The theme below has its own colours, so this does not apply while it is on.',
+  themeFailed: 'Could not load the theme. Check your connection and try again.',
 } as const;
 
 /** How long ago `ms` was, from `now`: "just now", "5 min ago", "3 h ago", "2 days ago", then a date after a week. */

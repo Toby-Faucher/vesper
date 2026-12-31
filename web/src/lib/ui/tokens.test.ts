@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import tokens from '../../styles/tokens.css?raw';
 import app from '../../app.css?raw';
+import ink from '../../styles/ink/ink.css?raw';
 import { contrast as ratio, under } from './accent';
 import { block } from './cssvars';
 
-// Each look to check: the base block is Vesper dark; the light block overrides it.
+// Each look to check: the base block is Vesper dark; the light block or a theme overrides it. Ink's accent roles are !important.
 const base = block(tokens, ':root');
+const roles = (css: string, rule: string) => [...block(css, rule)].map(([k, v]): [string, string] => [k, v.replace(' !important', '')]);
+const inkBase = new Map([...base, ...roles(ink, "html[data-theme='ink']")]);
 const LOOKS: Record<string, Map<string, string>> = {
   'vesper dark': base,
   'vesper light': new Map([...base, ...block(tokens, "html[data-scheme='light']")]),
+  ink: inkBase,
 };
 
 function resolve(vars: Map<string, string>, name: string, seen = 0): string {
@@ -68,6 +72,17 @@ describe.each(Object.entries(LOOKS))('%s', (_look, vars) => {
   });
 });
 
+// Ink's white parts (menus, cards, dialogs, a mention) turn the roles over: the same text pairs, less the avatar slots, which
+// sit on their own cut card there.
+it('ink_paper_text_pairs_meet_4_5', () => {
+  const paper = new Map([...inkBase, ...roles(ink, '& > main > div > .bg-raised')]);
+  expect(paper.get('--bg-raised')).toBe('#f6f3ee');
+  const pairs = [...TEXT.filter(([f]) => f !== '--on-avatar'), ['--fg', '--bg-hover'], ['--danger-fg', '--bg-hover']] as [string, string][];
+  const low = pairs.map(([f, b]) => [f, b, ratio(resolve(paper, f), resolve(paper, b))] as const).filter((p) => p[2] < 4.5);
+  expect(low).toEqual([]);
+  expect(ratio(resolve(paper, '--focus'), resolve(paper, '--bg-raised'))).toBeGreaterThanOrEqual(3);
+});
+
 it('measured_values_match_the_plan', () => {
   const contrast = (a: string, b: string) => ratio(resolve(base, a), resolve(base, b));
   expect(contrast('--fg', '--bg-app')).toBeCloseTo(16.4, 0);
@@ -80,7 +95,8 @@ it('the_light_glow_is_about_half_the_dark_one', () => {
 });
 
 it('panels_sit_on_a_darker_canvas', () => {
-  for (const vars of Object.values(LOOKS)) {
+  for (const [look, vars] of Object.entries(LOOKS)) {
+    if (!look.startsWith('vesper')) continue; // Ink has one flat ground and no panels
     expect(ratio(resolve(vars, '--bg-canvas'), resolve(vars, '--bg-app'))).toBeGreaterThan(1.05);
   }
 });

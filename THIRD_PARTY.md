@@ -14,6 +14,14 @@ licenses` lists the allowed ones in `deny.toml`, and `web/package-lock.json` nam
 - **Changes:** none. The files are used as they are.
 - **Credit in the apps:** Settings > Appearance, in the web app and the desktop app.
 
+## Barlow and Sofia Sans Extra Condensed
+
+- **What:** the two typefaces of the Ink theme in the web app, latin only, in `web/src/styles/ink/fonts/`. They load only while the theme is on.
+- **From:** [jpt/barlow](https://github.com/jpt/barlow) and [lettersoup/Sofia-Sans](https://github.com/lettersoup/Sofia-Sans), as packed by
+  Fontsource (`@fontsource/barlow` 6.0.2, `@fontsource/sofia-sans-extra-condensed` 6.0.1).
+- **License:** SIL Open Font License 1.1 (`OFL-Barlow.txt` and `OFL-SofiaSans.txt` next to the files).
+- **Changes:** none. The theme's third typeface, Ink Blade, is Vesper's own (`web/scripts/ink.mjs`).
+
 ## uBlock Origin Lite
 
 - **What:** the ad blocker in the browser of the TV's machine ([docs/tv.md](docs/tv.md#ads)). It is in the machine's CD image, not in

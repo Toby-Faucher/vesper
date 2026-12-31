@@ -3,6 +3,7 @@ import './app.css';
 import App from './App.svelte';
 import { preloadDenoiserAssets } from './lib/audio/preload';
 import { applyScheme, loadScheme, watchScheme } from './lib/ui/scheme';
+import { loadTheme, setTheme } from './lib/ui/theme';
 import { watchTips } from './lib/ui/tip';
 import { navigate } from './lib/session.svelte';
 
@@ -26,8 +27,14 @@ navigator.serviceWorker?.addEventListener('message', (e) => {
   if (typeof url === 'string' && /^\/(r\/\d+)?$/.test(url)) navigate(url);
 });
 
-applyScheme(loadScheme(storage)); // also paints the last account's accent, so sign in shows it; App paints the real one from /api/me
-mount(App, { target: document.getElementById('app')! });
+const start = () => {
+  applyScheme(loadScheme(storage)); // also paints the last account's accent, so sign in shows it; App paints the real one from /api/me
+  mount(App, { target: document.getElementById('app')! });
+};
+// A theme's stylesheet comes first (at most 2 s), so the page never shows without it. No theme: nothing to wait for.
+const theme = loadTheme(storage);
+if (theme) void Promise.race([setTheme(theme).catch(() => {}), new Promise((r) => setTimeout(r, 2000))]).then(start);
+else start();
 
 // Start the denoiser download (about 10 MB) while the sign in or join form is shown.
 void preloadDenoiserAssets();

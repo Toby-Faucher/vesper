@@ -13,7 +13,7 @@ Who it is for: a voice room for a few friends on desktop Chrome or Firefox. Dark
 5. **The call screen is cheap.** No animation or effect that costs CPU while audio runs. Motion only on state changes, and none under `prefers-reduced-motion`.
 6. **Keyboard works.** Every control is reachable with Tab and shows a visible focus ring (`:focus-visible` in `web/src/app.css`). A text field's ring is its border in the focus colour plus the focus line along its foot. Inputs without a visible label get an `aria-label`.
 7. **Copy is plain.** `scripts/check-wording.sh` checks the strings in `web/src`.
-8. **Size is watched.** `web/scripts/size-check.mjs` fails the build when, in gzip, the first load JS passes 70 kB, any lazy chunk 35 kB, all JS 220 kB (raised from 150 on 2026-11-02, from 170 on 2026-11-14 by Toby, and from 200 on 2026-11-29 for the emoji picker: only lazily loaded code adds to it, and the first-load ratchet protects what people wait for), the first load CSS 12 kB or all CSS 24 kB (raised from 20 on 2026-11-14). What loads before the first click is the number that counts, for JS and for CSS. The wasm and the model are not counted.
+8. **Size is watched.** `web/scripts/size-check.mjs` fails the build when, in gzip, the first load JS passes 70 kB, any lazy chunk 35 kB, all JS 225 kB (raised from 150 on 2026-11-02, from 170 on 2026-11-14 by Toby, and from 200 on 2026-11-29 for the emoji picker: only lazily loaded code adds to it, and the first-load ratchet protects what people wait for), the first load CSS 12 kB or all CSS 38 kB (raised from 20 on 2026-11-14, and from 24 on 2026-12-31 for the Ink theme, which loads only when it is on). What loads before the first click is the number that counts, for JS and for CSS. The wasm and the model are not counted.
 
 ## Not goals
 
@@ -81,9 +81,36 @@ matrix that moves amber to the fill and keeps every grey, applied to the logo by
 it fetches the PNG and makes a `blob:` URL). Amber leaves both files untouched. The avatar colours, the notification icon and the speaking ring do not
 change. There is no coral: it sat between the danger red and the warning orange.
 
-**The switch point.** The look is chosen in one place, `data-scheme` (`dark` or `light`) on `<html>`, set before the app mounts by
-`web/src/lib/ui/scheme.ts`. Components never read it. There is one style, Vesper: the Persona, Cozy, BBS and Aurora styles were
-removed, and `main.ts` deletes the old `vesper.style` key, so a device that had one shows Vesper.
+**The switch point.** The look is chosen in two places on `<html>`, both set before the app mounts: `data-scheme` (`dark` or `light`)
+by `web/src/lib/ui/scheme.ts`, and `data-theme` by `web/src/lib/ui/theme.ts`, which is absent for the plain Vesper look. Components
+read neither. The older Persona, Cozy, BBS and Aurora styles were removed, and `main.ts` deletes their `vesper.style` key.
+
+**Themes** (web only). Settings > Appearance > Theme, per device (`vesper.theme`), off by default. A theme is one entry in `THEMES`
+(`theme.ts`): a name, the one scheme it is drawn in (the Colour scheme choice waits while it is on) and a lazy module with its
+stylesheet, so nothing of it loads for anyone else. `main.ts` waits for it, at most 2 s, before it mounts. To add one: write the
+stylesheet with every rule under `html[data-theme='<id>']`, add the entry, add the scheme and page colour to
+`public/scheme-init.js`, and add its colours to `LOOKS` in `tokens.test.ts` (text 4.5:1, UI 3:1).
+
+**Ink** (ultra beta, `web/src/styles/ink/`). Flat black and white, one yellow and one red, hard edges, blades that taper to points.
+It redefines the tokens, so a screen it has no drawing for is the normal layout in its colours. The drawn parts are clips on
+pseudo-elements. `node scripts/ink.mjs` (from `web/`) draws them: each outline as a `polygon()` of percentages plus pixels, so a
+shape follows its box and its nicks keep their size, the fixed pieces of the ground as SVG files, and the blade lettering as a
+small font (A to Z; other characters use the next font). No code runs for it, apart from closing the room list on a phone. White
+parts (menus, cards, dialogs, a message that names you) turn the roles over. In a call the tray is a column on the right, or a
+strip under the chat on a phone. Barlow and Sofia Sans Extra Condensed are self-hosted, latin only (SIL OFL 1.1, the licences
+are next to the files). The accent choice does not apply in Ink.
+
+What Ink costs, measured 2026-12-31 in headless Chromium 159 with software drawing: two viewers in one call at the same time, a
+third person talking (about 6.5 speaking changes a second), in per cent of one core. Not measured on a real GPU.
+
+| | Main thread, off / Ink | Page process, off / Ink | Drawing process, off / Ink |
+| --- | --- | --- | --- |
+| Talking (3 x 8 s) | 7.7 / 9.3 | 28.3 / 30.1 | 5.2 / 4.5 |
+| Quiet call (6 s) | 3.2 / 3.6 | 20.0 / 20.8 | 1.5 / 0.8 |
+| Talking and a 720p30 share (2 x 7 s) | 6.3 / 7.1 | 38.9 / 30.1 | 23.6 / 9.1 |
+
+The share is drawn smaller in Ink (the call column takes width), so its last row is not a like for like saving. A 70 ms pop on each
+speaking change took the page process to about 40 and was dropped: talking is one hard cut.
 
 **Colour scheme.** Settings > Appearance > Colour scheme: Dark, Light or System (follows `prefers-color-scheme`, and a change of the
 system setting applies at once). Per device, in `localStorage` (`vesper.scheme`), no server change. The default is Dark, so the
