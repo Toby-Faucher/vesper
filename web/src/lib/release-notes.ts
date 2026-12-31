@@ -17,6 +17,16 @@ export function whatsNew(seen: string | null, current: string, notes: readonly N
 
 export const RELEASE_NOTES: readonly Note[] = [
   {
+    version: '3.6.0',
+    items: [
+      'New theme, Ink (ultra beta): Settings > Appearance > Theme. Off at first.',
+      'The TV can block ads, once your server owner rebuilds the TV\'s machine.',
+      'Screen shares can be H.264 if your server owner switches it on.',
+      'Game night, a prototype: it is off unless your server owner sets it up.',
+      'A shut chat beside a screen share no longer marks messages as read.',
+    ],
+  },
+  {
     version: '3.5.0',
     items: [
       'The TV\'s picture is bigger and fits your window.',

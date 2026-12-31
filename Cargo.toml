@@ -5,7 +5,7 @@ members = ["crates/vesper-protocol", "crates/vesper-dsp", "crates/vesper-sfu", "
 exclude = ["vendor"]
 
 [workspace.package]
-version = "3.5.0"
+version = "3.6.0"
 edition = "2024"
 publish = false
 license = "MIT"

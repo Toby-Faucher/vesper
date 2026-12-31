@@ -131,6 +131,15 @@ Vesper uses `vMAJOR.MINOR.PATCH`. One number covers the whole app: the server, t
   - **Server and desktop app**: no change to what they do.
   - **Benchmark**: [v3.5.0](benchmarks/v3.5.0.md).
   - Not verified: the new layout in Firefox or Safari, on a real phone or with a screen reader; theater mode while a screen is shared; a list of video files from a real TV machine.
+- **v3.6.0**: a new theme called Ink, an ad blocker in the TV's browser, and two features that are off until the server owner switches them on. Upgrade notes from v3.5.0: no migration, and `PROTOCOL` stays 3. Two new settings, `VESPER_SHARE_H264` and `VESPER_GAME_TOKEN_SHA256`, both optional and both off while unset; `deploy/compose.yaml` passes them on in two new lines, and a compose file of your own needs those lines before a value in `.env` does anything. A TV machine from v3.4.0 or v3.5.0 keeps working. What is in it:
+  - **Ink** (#395): a theme in the web app, tagged "Ultra beta", off by default, under Settings > Appearance > Theme and saved per device. With it, the size limits went up: first load JavaScript 65.5 to 66 kB, all JavaScript 224 to 225 kB, all CSS 24 to 38 kB. No server, protocol or desktop change.
+  - **Ad blocker on the TV** (#384, [ADR 0025](decisions/0025-tv-ad-blocker.md)): uBlock Origin Lite in the TV machine's browser. It needs a CD built with it.
+  - **H.264 screen shares** (#386, #389, #393, [ADR 0027](decisions/0027-h264-shares.md)): off unless `VESPER_SHARE_H264=1`. With it, the web app shares in H.264 where the computer has an encoder for it and everyone who watches can show it, and goes back to VP8 as soon as one cannot. The desktop app does not list the feature, so a viewer there keeps a share on VP8. The relay builds with a patched copy of str0m (`vendor/str0m`).
+  - **Game night** (#385, [ADR 0026](decisions/0026-game-night.md), [game-night.md](game-night.md)): a prototype, off unless `VESPER_GAME_TOKEN_SHA256` is set.
+  - **Fixes**: a shut chat drawer beside a screen share no longer marks messages read (#387). The Linux desktop app takes newer D-Bus libraries for three advisories (#390) and a newer `rsa` (#392).
+  - **Build and upkeep**: dependency updates (#325, #356, #388, #391) and two tests that failed now and then (#394).
+  - **Benchmark**: [v3.6.0](benchmarks/v3.6.0.md).
+  - Not verified: H.264 with a real hardware encoder or decoder, on Windows, or in Firefox or Safari; game night with a real game, gamepad or Windows machine; the ad blocker on real websites; and Ink in Firefox or Safari, on a real phone, with a real graphics card, or on the TV and game panels.
 
 ## How a release is cut
 

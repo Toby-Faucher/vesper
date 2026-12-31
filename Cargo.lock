@@ -4692,7 +4692,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vesper-audiolab"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4712,7 +4712,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-clip"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "opus",
  "rubato",
@@ -4721,7 +4721,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-dsp"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "deep_filter",
  "getrandom 0.2.17",
@@ -4734,7 +4734,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-loadtest"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "futures-util",
  "serde_json",
@@ -4746,7 +4746,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-protocol"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4755,7 +4755,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-server"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -4789,7 +4789,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-sfu"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "nix",
  "socket2",
@@ -4801,7 +4801,7 @@ dependencies = [
 
 [[package]]
 name = "vesper-store"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "getrandom 0.3.4",
  "serde_json",

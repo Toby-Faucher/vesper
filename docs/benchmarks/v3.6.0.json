@@ -1,0 +1,2279 @@
+{
+ "meta": {
+  "host": "bawn",
+  "cpu": "12th Gen Intel(R) Core(TM) i7-12700",
+  "threads": 20,
+  "mem_gib": 47,
+  "kernel": "6.18.64",
+  "governor": "powersave",
+  "turbo": "on",
+  "mhz": 960,
+  "loadavg_start": "8.28 4.58 2.95",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "date": "2026-12-31 01:23",
+  "describe": "v3.5.0-14-g7a5641c1",
+  "commit": "7a5641c18d63",
+  "branch": "release/3.6.0",
+  "dirty": false,
+  "bench_commit": "7a5641c18d63",
+  "dsp_note": "is the same as the server's commit.",
+  "settings": "3 repeats; load cases 10 s, throughput steps 5 s; nice 10; loopback; quick no; took 261 s",
+  "name": "v3.6.0",
+  "busy_at_start": 0.35,
+  "loadavg_end": "0.59 2.16 2.32",
+  "wall_s": 261
+ },
+ "summary": {
+  "load-4.loss": {
+   "median": 0.0,
+   "min": 0.0,
+   "max": 0.0,
+   "n": 3
+  },
+  "load-4.worst_pair": {
+   "median": 100.0,
+   "min": 100.0,
+   "max": 100.0,
+   "n": 3
+  },
+  "load-4.latency_p50": {
+   "median": 2.4300450000000002,
+   "min": 2.392012,
+   "max": 2.49596,
+   "n": 3
+  },
+  "load-4.latency_p99": {
+   "median": 3.194866,
+   "min": 3.026564,
+   "max": 3.3995369999999996,
+   "n": 3
+  },
+  "load-4.jitter_max": {
+   "median": 0.7882631366883267,
+   "min": 0.7865248524632313,
+   "max": 0.9875812098933298,
+   "n": 3
+  },
+  "load-4.cpu": {
+   "median": 3.0970746513245273,
+   "min": 3.0958848711937335,
+   "max": 3.097378520370557,
+   "n": 3
+  },
+  "load-4.rss_peak": {
+   "median": 21.3046875,
+   "min": 21.28125,
+   "max": 21.7109375,
+   "n": 3
+  },
+  "load-8.loss": {
+   "median": 0.0,
+   "min": 0.0,
+   "max": 0.0,
+   "n": 3
+  },
+  "load-8.worst_pair": {
+   "median": 100.0,
+   "min": 100.0,
+   "max": 100.0,
+   "n": 3
+  },
+  "load-8.latency_p50": {
+   "median": 2.597308,
+   "min": 2.591181,
+   "max": 2.618479,
+   "n": 3
+  },
+  "load-8.latency_p99": {
+   "median": 4.037647,
+   "min": 4.010376000000001,
+   "max": 4.061376999999999,
+   "n": 3
+  },
+  "load-8.jitter_max": {
+   "median": 1.0765153296836463,
+   "min": 0.7215453585028306,
+   "max": 1.0972757756316724,
+   "n": 3
+  },
+  "load-8.cpu": {
+   "median": 6.491685208094783,
+   "min": 6.489706754641915,
+   "max": 6.582936232092838,
+   "n": 3
+  },
+  "load-8.rss_peak": {
+   "median": 23.64453125,
+   "min": 23.5,
+   "max": 23.68359375,
+   "n": 3
+  },
+  "load-12.loss": {
+   "median": 0.0,
+   "min": 0.0,
+   "max": 0.0,
+   "n": 3
+  },
+  "load-12.worst_pair": {
+   "median": 100.0,
+   "min": 100.0,
+   "max": 100.0,
+   "n": 3
+  },
+  "load-12.latency_p50": {
+   "median": 2.843846,
+   "min": 2.802956,
+   "max": 2.943021,
+   "n": 3
+  },
+  "load-12.latency_p99": {
+   "median": 5.340562,
+   "min": 5.321524999999999,
+   "max": 5.5040260000000005,
+   "n": 3
+  },
+  "load-12.jitter_max": {
+   "median": 1.2866642882464128,
+   "min": 1.2004805386275084,
+   "max": 1.339588741059907,
+   "n": 3
+  },
+  "load-12.cpu": {
+   "median": 11.774099255217088,
+   "min": 11.666827957737882,
+   "max": 12.173014244850194,
+   "n": 3
+  },
+  "load-12.rss_peak": {
+   "median": 26.703125,
+   "min": 26.6796875,
+   "max": 26.86328125,
+   "n": 3
+  },
+  "share-2.loss": {
+   "median": 0.0,
+   "min": 0.0,
+   "max": 0.0,
+   "n": 3
+  },
+  "share-2.worst_pair": {
+   "median": 100.0,
+   "min": 100.0,
+   "max": 100.0,
+   "n": 3
+  },
+  "share-2.latency_p50": {
+   "median": 2.010541,
+   "min": 1.99507,
+   "max": 2.0551380000000004,
+   "n": 3
+  },
+  "share-2.latency_p99": {
+   "median": 3.79136,
+   "min": 3.751186,
+   "max": 3.803351,
+   "n": 3
+  },
+  "share-2.jitter_max": {
+   "median": 0.9829897410679395,
+   "min": 0.9345983134600374,
+   "max": 1.1900403170406189,
+   "n": 3
+  },
+  "share-2.cpu": {
+   "median": 13.826571079640384,
+   "min": 13.730051344496063,
+   "max": 13.923597027927975,
+   "n": 3
+  },
+  "share-2.rss_peak": {
+   "median": 31.52734375,
+   "min": 31.2890625,
+   "max": 31.55078125,
+   "n": 3
+  },
+  "share-2.video_worst_pair": {
+   "median": 100.0,
+   "min": 100.0,
+   "max": 100.0,
+   "n": 3
+  },
+  "share-4.loss": {
+   "median": 0.0,
+   "min": 0.0,
+   "max": 0.0,
+   "n": 3
+  },
+  "share-4.worst_pair": {
+   "median": 100.0,
+   "min": 100.0,
+   "max": 100.0,
+   "n": 3
+  },
+  "share-4.latency_p50": {
+   "median": 2.201824,
+   "min": 2.196416,
+   "max": 2.214947,
+   "n": 3
+  },
+  "share-4.latency_p99": {
+   "median": 5.270139,
+   "min": 5.207686000000001,
+   "max": 5.516411,
+   "n": 3
+  },
+  "share-4.jitter_max": {
+   "median": 1.3312082182805576,
+   "min": 1.069117323272642,
+   "max": 1.3367960584057645,
+   "n": 3
+  },
+  "share-4.cpu": {
+   "median": 22.481436613056697,
+   "min": 22.29441186473356,
+   "max": 22.78596655363643,
+   "n": 3
+  },
+  "share-4.rss_peak": {
+   "median": 41.51953125,
+   "min": 41.26953125,
+   "max": 41.6171875,
+   "n": 3
+  },
+  "share-4.video_worst_pair": {
+   "median": 100.0,
+   "min": 100.0,
+   "max": 100.0,
+   "n": 3
+  },
+  "calls.join_ms": {
+   "median": 19.5399215,
+   "min": 17.4340305,
+   "max": 19.751513,
+   "n": 3
+  },
+  "calls.media_ms": {
+   "median": 11.055445500000001,
+   "min": 10.7144595,
+   "max": 11.3043485,
+   "n": 3
+  },
+  "calls.resume_ms": {
+   "median": 1.2258040000000001,
+   "min": 1.1255674999999998,
+   "max": 2.0590655,
+   "n": 3
+  },
+  "scale.rss_per_participant": {
+   "median": 0.677734375,
+   "min": 0.62109375,
+   "max": 0.69482421875,
+   "n": 3
+  },
+  "scale.cpu_per_participant": {
+   "median": 0.9811749379347573,
+   "min": 0.9722356631448235,
+   "max": 1.0144178537375161,
+   "n": 3
+  },
+  "scale.us_per_packet": {
+   "median": 17.839544326086497,
+   "min": 17.677012057178608,
+   "max": 18.443960977045748,
+   "n": 3
+  },
+  "throughput-10ms.forwarded_per_s": {
+   "median": 13200.0,
+   "min": 13200.0,
+   "max": 13200.0,
+   "n": 3
+  },
+  "throughput-10ms.worst_pair": {
+   "median": 100.0,
+   "min": 100.0,
+   "max": 100.0,
+   "n": 3
+  },
+  "throughput-10ms.cpu": {
+   "median": 19.702105662920847,
+   "min": 19.663269301815507,
+   "max": 21.522090655966032,
+   "n": 3
+  },
+  "throughput-10ms.us_per_packet": {
+   "median": 14.925837623424885,
+   "min": 14.896416137739022,
+   "max": 16.3046141333076,
+   "n": 3
+  },
+  "throughput-10ms.latency_p99": {
+   "median": 5.037176,
+   "min": 4.985032,
+   "max": 5.070558,
+   "n": 3
+  },
+  "throughput-5ms.forwarded_per_s": {
+   "median": 23011.8,
+   "min": 22750.2,
+   "max": 23468.0,
+   "n": 3
+  },
+  "throughput-5ms.worst_pair": {
+   "median": 99.88726042841037,
+   "min": 99.8849252013809,
+   "max": 100.0,
+   "n": 3
+  },
+  "throughput-5ms.cpu": {
+   "median": 26.94862675605877,
+   "min": 26.50396664793054,
+   "max": 28.391278433304723,
+   "n": 3
+  },
+  "throughput-5ms.us_per_packet": {
+   "median": 11.517554753617942,
+   "min": 11.483137359834144,
+   "max": 12.479573117293352,
+   "n": 3
+  },
+  "throughput-5ms.latency_p99": {
+   "median": 5.360145,
+   "min": 5.210603,
+   "max": 5.45715,
+   "n": 3
+  },
+  "throughput-2ms.forwarded_per_s": {
+   "median": 54361.6,
+   "min": 52287.0,
+   "max": 55345.4,
+   "n": 3
+  },
+  "throughput-2ms.worst_pair": {
+   "median": 99.95,
+   "min": 99.94794377928163,
+   "max": 100.0,
+   "n": 3
+  },
+  "throughput-2ms.cpu": {
+   "median": 41.20669172091489,
+   "min": 35.901886074298986,
+   "max": 41.68954592716252,
+   "n": 3
+  },
+  "throughput-2ms.us_per_packet": {
+   "median": 7.532612633961001,
+   "min": 6.866312099431786,
+   "max": 7.580110173525961,
+   "n": 3
+  },
+  "throughput-2ms.latency_p99": {
+   "median": 5.948942,
+   "min": 5.666911,
+   "max": 6.133943,
+   "n": 3
+  },
+  "machine.other_cores": {
+   "median": 0.18376442300197496,
+   "min": 0.1111784888381871,
+   "max": 0.3420545237024619,
+   "n": 24
+  },
+  "deepfilternet.ms_per_frame": {
+   "median": 0.1484,
+   "min": 0.14824,
+   "max": 0.15097,
+   "n": 3
+  },
+  "rnnoise.ms_per_frame": {
+   "median": 0.04114,
+   "min": 0.04101,
+   "max": 0.04619,
+   "n": 3
+  }
+ },
+ "errors": [],
+ "notes": [
+  "Throughput: the server never passed 42% of one core, so the load generator, not the SFU, set the ceiling. The rate tracks the tools; CPU per packet tracks the SFU."
+ ],
+ "raw": {
+  "load": {
+   "load-4": [
+    {
+     "forwarded_per_second": 600.0,
+     "jitter_ms": {
+      "max": 0.7865248524632313,
+      "mean": 0.5697594887578823,
+      "pairs": 12
+     },
+     "join_ms": [
+      47.757377,
+      14.219252,
+      20.264405999999997,
+      19.123273
+     ],
+     "latency_ms": {
+      "count": 6000,
+      "max": 3.599657,
+      "p50": 2.392012,
+      "p95": 2.809235,
+      "p99": 3.026564
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      11.405165,
+      9.927431,
+      11.112527,
+      11.128649
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 6000,
+     "packets_received": 6000,
+     "packets_sent": 2000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [
+      3.890362,
+      5.30078,
+      2.717558,
+      2.4881450000000003
+     ],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 3.0970746513245273,
+     "server_rss_mib": {
+      "idle": 20.7265625,
+      "load": 21.28125,
+      "peak": 21.28125
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 4,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.16314085613850438
+    },
+    {
+     "forwarded_per_second": 600.0,
+     "jitter_ms": {
+      "max": 0.9875812098933298,
+      "mean": 0.7686034972014942,
+      "pairs": 12
+     },
+     "join_ms": [
+      42.363941000000004,
+      14.658745000000001,
+      18.526989,
+      20.186794000000003
+     ],
+     "latency_ms": {
+      "count": 6000,
+      "max": 3.860323,
+      "p50": 2.4300450000000002,
+      "p95": 2.817011,
+      "p99": 3.194866
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      9.152784,
+      12.29147,
+      10.707708,
+      10.414158
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 6000,
+     "packets_received": 6000,
+     "packets_sent": 2000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [
+      4.732558,
+      2.5920409999999996,
+      2.4236180000000003,
+      1.828494
+     ],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 3.0958848711937335,
+     "server_rss_mib": {
+      "idle": 20.765625,
+      "load": 21.3046875,
+      "peak": 21.3046875
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 4,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.12008327562538854
+    },
+    {
+     "forwarded_per_second": 600.0,
+     "jitter_ms": {
+      "max": 0.7882631366883267,
+      "mean": 0.693299644370979,
+      "pairs": 12
+     },
+     "join_ms": [
+      50.244063999999995,
+      14.75887,
+      19.819043,
+      20.759805999999998
+     ],
+     "latency_ms": {
+      "count": 6000,
+      "max": 3.9068,
+      "p50": 2.49596,
+      "p95": 2.88965,
+      "p99": 3.3995369999999996
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      8.800939000000001,
+      11.106131,
+      10.470158999999999,
+      10.670422
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 6000,
+     "packets_received": 6000,
+     "packets_sent": 2000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [
+      3.524331,
+      2.6551959999999997,
+      2.145644,
+      2.2542500000000003
+     ],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 3.097378520370557,
+     "server_rss_mib": {
+      "idle": 21.1484375,
+      "load": 21.7109375,
+      "peak": 21.7109375
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 4,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.1503039877285552
+    }
+   ],
+   "load-8": [
+    {
+     "forwarded_per_second": 2800.0,
+     "jitter_ms": {
+      "max": 0.7215453585028306,
+      "mean": 0.6044085842384864,
+      "pairs": 56
+     },
+     "join_ms": [
+      43.248822,
+      13.318698,
+      11.954582,
+      14.968429,
+      20.110198,
+      19.756868,
+      17.408841000000002,
+      20.767377
+     ],
+     "latency_ms": {
+      "count": 28000,
+      "max": 4.48472,
+      "p50": 2.597308,
+      "p95": 3.573149,
+      "p99": 4.010376000000001
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      11.824919999999999,
+      9.881321999999999,
+      11.422177,
+      10.709285000000001,
+      10.990081,
+      12.883609,
+      13.105849,
+      12.081195
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 28000,
+     "packets_received": 28000,
+     "packets_sent": 4000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [
+      1.9940600000000002,
+      1.9862600000000001,
+      2.124071,
+      2.632661
+     ],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 6.582936232092838,
+     "server_rss_mib": {
+      "idle": 22.38671875,
+      "load": 23.68359375,
+      "peak": 23.68359375
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 8,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.1698037205793493
+    },
+    {
+     "forwarded_per_second": 2800.0,
+     "jitter_ms": {
+      "max": 1.0972757756316724,
+      "mean": 0.8213753426689074,
+      "pairs": 56
+     },
+     "join_ms": [
+      34.729369000000005,
+      16.341072,
+      13.096172999999999,
+      3.523047,
+      3.5515019999999997,
+      4.080587,
+      4.624312000000001,
+      3.9739190000000004
+     ],
+     "latency_ms": {
+      "count": 28000,
+      "max": 4.699982,
+      "p50": 2.591181,
+      "p95": 3.5629429999999997,
+      "p99": 4.037647
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      10.962823,
+      12.407783,
+      7.968727,
+      2.23143,
+      10.721211,
+      2.314001,
+      10.878941,
+      10.508944
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 28000,
+     "packets_received": 28000,
+     "packets_sent": 4000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [
+      1.314604,
+      1.1370040000000001,
+      1.0690520000000001,
+      1.10307
+     ],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 6.491685208094783,
+     "server_rss_mib": {
+      "idle": 22.3671875,
+      "load": 23.64453125,
+      "peak": 23.64453125
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 8,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.12294053691368838
+    },
+    {
+     "forwarded_per_second": 2800.0,
+     "jitter_ms": {
+      "max": 1.0765153296836463,
+      "mean": 0.7689265562370214,
+      "pairs": 56
+     },
+     "join_ms": [
+      51.861558,
+      13.690526,
+      20.58355,
+      19.342898,
+      18.543478,
+      20.784645,
+      20.690869,
+      20.979652
+     ],
+     "latency_ms": {
+      "count": 28000,
+      "max": 5.491751,
+      "p50": 2.618479,
+      "p95": 3.582563,
+      "p99": 4.061376999999999
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      11.342369999999999,
+      10.017721,
+      10.872232,
+      12.601582,
+      12.892775,
+      12.118511999999999,
+      11.350176999999999,
+      12.391963
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 28000,
+     "packets_received": 28000,
+     "packets_sent": 4000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [
+      1.493077,
+      1.051327,
+      0.747431,
+      1.0268460000000001
+     ],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 6.489706754641915,
+     "server_rss_mib": {
+      "idle": 22.2265625,
+      "load": 23.5,
+      "peak": 23.5
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 8,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.1111784888381871
+    }
+   ],
+   "load-12": [
+    {
+     "forwarded_per_second": 6600.0,
+     "jitter_ms": {
+      "max": 1.2866642882464128,
+      "mean": 1.0153652194972875,
+      "pairs": 132
+     },
+     "join_ms": [
+      51.437813,
+      13.632054,
+      20.065029000000003,
+      19.322975,
+      20.254444,
+      18.059874999999998,
+      21.16575,
+      22.237585,
+      22.045987999999998,
+      12.02809,
+      15.125351,
+      12.367503000000001
+     ],
+     "latency_ms": {
+      "count": 66000,
+      "max": 6.543296,
+      "p50": 2.943021,
+      "p95": 4.636472,
+      "p99": 5.340562
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      12.455471,
+      10.405647,
+      10.973863999999999,
+      10.430672,
+      13.143853,
+      11.203532000000001,
+      10.536026,
+      10.792366,
+      12.065549,
+      12.491240000000001,
+      13.254643999999999,
+      15.271459
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 66000,
+     "packets_received": 66000,
+     "packets_sent": 6000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [
+      1.566301,
+      1.5751160000000002,
+      0.739604,
+      1.2787600000000001
+     ],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 11.666827957737882,
+     "server_rss_mib": {
+      "idle": 24.5078125,
+      "load": 26.703125,
+      "peak": 26.703125
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.11333571038787783
+    },
+    {
+     "forwarded_per_second": 6600.0,
+     "jitter_ms": {
+      "max": 1.339588741059907,
+      "mean": 0.9563393765660022,
+      "pairs": 132
+     },
+     "join_ms": [
+      46.235910999999994,
+      14.748690999999999,
+      19.134749,
+      21.129364000000002,
+      20.348376000000002,
+      24.616231,
+      20.894047,
+      23.81742,
+      22.157419,
+      11.706117,
+      8.161572000000001,
+      7.918737999999999
+     ],
+     "latency_ms": {
+      "count": 66000,
+      "max": 6.452701,
+      "p50": 2.802956,
+      "p95": 4.566844,
+      "p99": 5.321524999999999
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      10.747184,
+      10.279126,
+      10.34836,
+      11.229953,
+      10.545449,
+      12.644466,
+      11.764224,
+      13.183705999999999,
+      13.19206,
+      3.9633330000000004,
+      4.245895,
+      11.546845999999999
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 66000,
+     "packets_received": 66000,
+     "packets_sent": 6000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [
+      2.1054530000000002,
+      0.823705,
+      1.018679,
+      0.841975
+     ],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 11.774099255217088,
+     "server_rss_mib": {
+      "idle": 24.80078125,
+      "load": 26.86328125,
+      "peak": 26.86328125
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.16606907979454563
+    },
+    {
+     "forwarded_per_second": 6600.0,
+     "jitter_ms": {
+      "max": 1.2004805386275084,
+      "mean": 0.9191543823025636,
+      "pairs": 132
+     },
+     "join_ms": [
+      42.922601,
+      14.736747999999999,
+      20.335621000000003,
+      18.514168,
+      19.683982999999998,
+      14.247633,
+      11.558959,
+      20.59335,
+      22.525403,
+      13.892240000000001,
+      12.3274,
+      6.192915999999999
+     ],
+     "latency_ms": {
+      "count": 66000,
+      "max": 7.0523039999999995,
+      "p50": 2.843846,
+      "p95": 4.646122,
+      "p99": 5.5040260000000005
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      11.312548,
+      11.790711,
+      10.815737,
+      10.969311000000001,
+      11.25131,
+      5.911197,
+      6.361854,
+      11.004760000000001,
+      13.144033,
+      12.781816,
+      6.584744,
+      2.12062
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 66000,
+     "packets_received": 66000,
+     "packets_sent": 6000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [
+      1.199808,
+      0.579441,
+      0.6025769999999999,
+      0.650359
+     ],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 12.173014244850194,
+     "server_rss_mib": {
+      "idle": 24.5234375,
+      "load": 26.6796875,
+      "peak": 26.6796875
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.1456301076536548
+    }
+   ],
+   "share-2": [
+    {
+     "forwarded_per_second": 600.0,
+     "jitter_ms": {
+      "max": 0.9345983134600374,
+      "mean": 0.8092947041134898,
+      "pairs": 12
+     },
+     "join_ms": [
+      46.454642,
+      15.163003,
+      17.410605999999998,
+      17.842921
+     ],
+     "latency_ms": {
+      "count": 6000,
+      "max": 5.661514,
+      "p50": 2.010541,
+      "p95": 3.1796200000000003,
+      "p99": 3.803351
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      11.058883999999999,
+      11.053317999999999,
+      6.737578,
+      13.661497
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 6000,
+     "packets_received": 6000,
+     "packets_sent": 2000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 13.826571079640384,
+     "server_rss_mib": {
+      "idle": 20.96484375,
+      "load": 31.52734375,
+      "peak": 31.52734375
+     },
+     "share_mbps": 10,
+     "sharers": 2,
+     "speakers": 4,
+     "squeeze_kbps": 0,
+     "video_rates": [
+      {
+       "fps": 53.4,
+       "gap_max_ms": 24.882268,
+       "gap_p50_ms": 18.108866000000003,
+       "gap_p95_ms": 22.914845,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 1
+      },
+      {
+       "fps": 53.4,
+       "gap_max_ms": 24.913469,
+       "gap_p50_ms": 18.13411,
+       "gap_p95_ms": 23.143863,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 2
+      },
+      {
+       "fps": 53.4,
+       "gap_max_ms": 25.558701,
+       "gap_p50_ms": 18.110068,
+       "gap_p95_ms": 23.420503,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 3
+      }
+     ],
+     "video_worst_pair_percent": 100.0,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.1977251254246006
+    },
+    {
+     "forwarded_per_second": 600.0,
+     "jitter_ms": {
+      "max": 0.9829897410679395,
+      "mean": 0.9172187724405343,
+      "pairs": 12
+     },
+     "join_ms": [
+      32.841519999999996,
+      11.897659999999998,
+      21.057638999999998,
+      18.505684000000002
+     ],
+     "latency_ms": {
+      "count": 6000,
+      "max": 4.866434,
+      "p50": 1.99507,
+      "p95": 3.1875430000000002,
+      "p99": 3.751186
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      9.056132,
+      10.969983000000001,
+      11.699657,
+      12.188536
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 6000,
+     "packets_received": 6000,
+     "packets_sent": 2000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 13.730051344496063,
+     "server_rss_mib": {
+      "idle": 21.04296875,
+      "load": 31.55078125,
+      "peak": 31.55078125
+     },
+     "share_mbps": 10,
+     "sharers": 2,
+     "speakers": 4,
+     "squeeze_kbps": 0,
+     "video_rates": [
+      {
+       "fps": 53.0,
+       "gap_max_ms": 24.434189,
+       "gap_p50_ms": 18.817106,
+       "gap_p95_ms": 22.493042000000003,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 1
+      },
+      {
+       "fps": 53.0,
+       "gap_max_ms": 24.819541,
+       "gap_p50_ms": 18.763147,
+       "gap_p95_ms": 22.766013,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 2
+      },
+      {
+       "fps": 53.0,
+       "gap_max_ms": 24.851326999999998,
+       "gap_p50_ms": 18.805834,
+       "gap_p95_ms": 22.719074,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 3
+      }
+     ],
+     "video_worst_pair_percent": 100.0,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.2152829081068086
+    },
+    {
+     "forwarded_per_second": 600.0,
+     "jitter_ms": {
+      "max": 1.1900403170406189,
+      "mean": 0.9906044294314923,
+      "pairs": 12
+     },
+     "join_ms": [
+      52.950421,
+      14.391696000000001,
+      18.473985,
+      19.222973
+     ],
+     "latency_ms": {
+      "count": 6000,
+      "max": 5.306662,
+      "p50": 2.0551380000000004,
+      "p95": 3.1485749999999997,
+      "p99": 3.79136
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      8.590881999999999,
+      12.341477,
+      13.011965,
+      12.032644
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 6000,
+     "packets_received": 6000,
+     "packets_sent": 2000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 13.923597027927975,
+     "server_rss_mib": {
+      "idle": 20.8046875,
+      "load": 31.2890625,
+      "peak": 31.2890625
+     },
+     "share_mbps": 10,
+     "sharers": 2,
+     "speakers": 4,
+     "squeeze_kbps": 0,
+     "video_rates": [
+      {
+       "fps": 53.0,
+       "gap_max_ms": 24.441791000000002,
+       "gap_p50_ms": 18.825482,
+       "gap_p95_ms": 22.442451,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 1
+      },
+      {
+       "fps": 53.0,
+       "gap_max_ms": 25.169225,
+       "gap_p50_ms": 18.736968,
+       "gap_p95_ms": 22.466977999999997,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 2
+      },
+      {
+       "fps": 53.0,
+       "gap_max_ms": 25.265884,
+       "gap_p50_ms": 18.780946,
+       "gap_p95_ms": 22.476277999999997,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 3
+      }
+     ],
+     "video_worst_pair_percent": 100.0,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.15050803240379876
+    }
+   ],
+   "share-4": [
+    {
+     "forwarded_per_second": 600.0,
+     "jitter_ms": {
+      "max": 1.3312082182805576,
+      "mean": 1.01264327559529,
+      "pairs": 12
+     },
+     "join_ms": [
+      33.048543,
+      13.318646,
+      21.849853999999997,
+      22.950054
+     ],
+     "latency_ms": {
+      "count": 6000,
+      "max": 9.505499,
+      "p50": 2.201824,
+      "p95": 4.062419,
+      "p99": 5.207686000000001
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      8.781166,
+      12.029543,
+      12.759269,
+      13.405348
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 6000,
+     "packets_received": 6000,
+     "packets_sent": 2000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 22.481436613056697,
+     "server_rss_mib": {
+      "idle": 21.125,
+      "load": 41.51953125,
+      "peak": 41.51953125
+     },
+     "share_mbps": 10,
+     "sharers": 4,
+     "speakers": 4,
+     "squeeze_kbps": 0,
+     "video_rates": [
+      {
+       "fps": 52.4,
+       "gap_max_ms": 25.401664,
+       "gap_p50_ms": 19.228398000000002,
+       "gap_p95_ms": 22.219096,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 1
+      },
+      {
+       "fps": 52.4,
+       "gap_max_ms": 27.238736,
+       "gap_p50_ms": 19.114787,
+       "gap_p95_ms": 22.920673999999998,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 2
+      },
+      {
+       "fps": 52.4,
+       "gap_max_ms": 27.145388,
+       "gap_p50_ms": 19.085089,
+       "gap_p95_ms": 22.774448999999997,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 3
+      }
+     ],
+     "video_worst_pair_percent": 100.0,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.20076507519041492
+    },
+    {
+     "forwarded_per_second": 600.0,
+     "jitter_ms": {
+      "max": 1.3367960584057645,
+      "mean": 1.1100552981361855,
+      "pairs": 12
+     },
+     "join_ms": [
+      45.034491,
+      13.034021999999998,
+      18.206367,
+      20.378728
+     ],
+     "latency_ms": {
+      "count": 6000,
+      "max": 8.649187,
+      "p50": 2.214947,
+      "p95": 4.147914,
+      "p99": 5.270139
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      10.837748,
+      11.789561,
+      12.557558,
+      13.320575
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 6000,
+     "packets_received": 6000,
+     "packets_sent": 2000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 22.29441186473356,
+     "server_rss_mib": {
+      "idle": 21.17578125,
+      "load": 41.6171875,
+      "peak": 41.6171875
+     },
+     "share_mbps": 10,
+     "sharers": 4,
+     "speakers": 4,
+     "squeeze_kbps": 0,
+     "video_rates": [
+      {
+       "fps": 52.8,
+       "gap_max_ms": 25.437365,
+       "gap_p50_ms": 19.007727,
+       "gap_p95_ms": 22.386833,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 1
+      },
+      {
+       "fps": 52.8,
+       "gap_max_ms": 26.585805,
+       "gap_p50_ms": 19.004814,
+       "gap_p95_ms": 22.992193,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 2
+      },
+      {
+       "fps": 52.8,
+       "gap_max_ms": 27.092000000000002,
+       "gap_p50_ms": 18.966515,
+       "gap_p95_ms": 23.303867,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 3
+      }
+     ],
+     "video_worst_pair_percent": 100.0,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.20011744296304584
+    },
+    {
+     "forwarded_per_second": 600.0,
+     "jitter_ms": {
+      "max": 1.069117323272642,
+      "mean": 0.9314014299079926,
+      "pairs": 12
+     },
+     "join_ms": [
+      46.756440000000005,
+      12.811855000000001,
+      19.598941,
+      19.242838000000003
+     ],
+     "latency_ms": {
+      "count": 6000,
+      "max": 10.960358,
+      "p50": 2.196416,
+      "p95": 3.9252849999999997,
+      "p99": 5.516411
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      11.195017,
+      12.060543,
+      12.018908999999999,
+      12.905362
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 20,
+     "packets_expected": 6000,
+     "packets_received": 6000,
+     "packets_sent": 2000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 10,
+     "server_cpu_percent": 22.78596655363643,
+     "server_rss_mib": {
+      "idle": 20.8359375,
+      "load": 41.26953125,
+      "peak": 41.26953125
+     },
+     "share_mbps": 10,
+     "sharers": 4,
+     "speakers": 4,
+     "squeeze_kbps": 0,
+     "video_rates": [
+      {
+       "fps": 52.8,
+       "gap_max_ms": 25.075223,
+       "gap_p50_ms": 18.795769,
+       "gap_p95_ms": 22.945189000000003,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 1
+      },
+      {
+       "fps": 52.8,
+       "gap_max_ms": 25.185993,
+       "gap_p50_ms": 18.842152000000002,
+       "gap_p95_ms": 22.970136,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 2
+      },
+      {
+       "fps": 52.8,
+       "gap_max_ms": 25.741558,
+       "gap_p50_ms": 18.794793000000002,
+       "gap_p95_ms": 23.256106,
+       "link_dropped": 0,
+       "squeezed": false,
+       "viewer": 3
+      }
+     ],
+     "video_worst_pair_percent": 100.0,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.2600385438600854
+    }
+   ]
+  },
+  "throughput": {
+   "10": [
+    {
+     "forwarded_per_second": 13200.0,
+     "jitter_ms": {
+      "max": 1.1015693955665258,
+      "mean": 0.8421591080652387,
+      "pairs": 132
+     },
+     "join_ms": [
+      33.804641000000004,
+      16.473660000000002,
+      17.723587,
+      20.864486000000003,
+      22.333921,
+      18.706654999999998,
+      24.452154,
+      11.321591000000002,
+      11.490708,
+      20.988368,
+      15.464083,
+      7.625243
+     ],
+     "latency_ms": {
+      "count": 66000,
+      "max": 6.764915,
+      "p50": 2.302742,
+      "p95": 4.224567,
+      "p99": 5.070558
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      8.613256999999999,
+      10.704386,
+      10.265064,
+      10.152743000000001,
+      10.433797,
+      10.950877,
+      12.191447,
+      12.439456,
+      11.610422999999999,
+      10.34823,
+      10.233024,
+      14.302913
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 10,
+     "packets_expected": 66000,
+     "packets_received": 66000,
+     "packets_sent": 6000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 5,
+     "server_cpu_percent": 19.663269301815507,
+     "server_rss_mib": {
+      "idle": 24.875,
+      "load": 27.25,
+      "peak": 27.25
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.2522118247309254
+    },
+    {
+     "forwarded_per_second": 13200.0,
+     "jitter_ms": {
+      "max": 1.200477669005041,
+      "mean": 0.9100416943478105,
+      "pairs": 132
+     },
+     "join_ms": [
+      44.681323,
+      11.452715000000001,
+      16.498076,
+      20.284772,
+      20.108586000000003,
+      18.097904,
+      21.693949,
+      21.212185,
+      10.968964,
+      14.482488,
+      12.295251,
+      9.494393
+     ],
+     "latency_ms": {
+      "count": 66000,
+      "max": 6.471393,
+      "p50": 2.3921010000000003,
+      "p95": 4.241873,
+      "p99": 4.985032
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      9.036844,
+      10.77169,
+      10.318855,
+      11.313587,
+      11.387398,
+      10.882528,
+      10.591868000000002,
+      10.96553,
+      12.620473,
+      4.356997,
+      3.9968909999999997,
+      7.009886
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 10,
+     "packets_expected": 66000,
+     "packets_received": 66000,
+     "packets_sent": 6000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 5,
+     "server_cpu_percent": 19.702105662920847,
+     "server_rss_mib": {
+      "idle": 24.75390625,
+      "load": 27.0,
+      "peak": 27.0
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.2018813784146794
+    },
+    {
+     "forwarded_per_second": 13200.0,
+     "jitter_ms": {
+      "max": 1.3117654041924496,
+      "mean": 0.9539701173865132,
+      "pairs": 132
+     },
+     "join_ms": [
+      54.361777000000004,
+      13.987833,
+      15.319179,
+      19.161718,
+      18.645097999999997,
+      20.519176,
+      18.834717,
+      11.203536,
+      10.744601,
+      10.011701,
+      8.060915,
+      12.213327
+     ],
+     "latency_ms": {
+      "count": 66000,
+      "max": 6.766208,
+      "p50": 2.306974,
+      "p95": 4.090173,
+      "p99": 5.037176
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      8.830233,
+      11.370096,
+      10.637048,
+      11.410891,
+      11.580153,
+      13.429025000000001,
+      10.870733000000001,
+      11.341993,
+      11.258000000000001,
+      11.325785999999999,
+      15.488595,
+      13.789053000000001
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 10,
+     "packets_expected": 66000,
+     "packets_received": 66000,
+     "packets_sent": 6000,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 5,
+     "server_cpu_percent": 21.522090655966032,
+     "server_rss_mib": {
+      "idle": 24.625,
+      "load": 27.02734375,
+      "peak": 27.02734375
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.12934044001255898
+    }
+   ],
+   "5": [
+    {
+     "forwarded_per_second": 23468.0,
+     "jitter_ms": {
+      "max": 1.9708843939090848,
+      "mean": 1.514357381412136,
+      "pairs": 132
+     },
+     "join_ms": [
+      44.038329000000004,
+      14.505351,
+      20.343923999999998,
+      19.217709,
+      21.172818,
+      19.69259,
+      18.982588000000003,
+      22.65679,
+      11.224911,
+      9.976739,
+      7.608562,
+      11.464196
+     ],
+     "latency_ms": {
+      "count": 117777,
+      "max": 7.311426,
+      "p50": 2.603499,
+      "p95": 4.532909,
+      "p99": 5.45715
+     },
+     "layers": false,
+     "loss_percent": 0.006817329651980231,
+     "media_ms": [
+      8.790403000000001,
+      11.371555,
+      11.945482,
+      10.787895,
+      10.544391000000001,
+      10.905897,
+      10.918617000000001,
+      10.952784,
+      12.265254,
+      11.346408,
+      10.585408,
+      4.3219069999999995
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 5,
+     "packets_expected": 117348,
+     "packets_received": 117340,
+     "packets_sent": 10668,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 5,
+     "server_cpu_percent": 26.94862675605877,
+     "server_rss_mib": {
+      "idle": 24.234375,
+      "load": 27.19921875,
+      "peak": 27.19921875
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 99.88726042841037,
+     "other_cores": 0.27528866098041904
+    },
+    {
+     "forwarded_per_second": 23011.8,
+     "jitter_ms": {
+      "max": 1.864771139621964,
+      "mean": 1.5245340354681483,
+      "pairs": 132
+     },
+     "join_ms": [
+      48.598663,
+      12.238904,
+      18.432631,
+      21.777178000000003,
+      18.837095,
+      21.661339,
+      23.226048,
+      10.909725,
+      11.413411,
+      11.334609,
+      10.994749,
+      6.697312
+     ],
+     "latency_ms": {
+      "count": 115720,
+      "max": 7.106125,
+      "p50": 2.691426,
+      "p95": 4.491133,
+      "p99": 5.210603
+     },
+     "layers": false,
+     "loss_percent": 0.0008691117677699367,
+     "media_ms": [
+      11.245174,
+      11.828311,
+      9.816941,
+      11.60435,
+      11.478693,
+      11.556436999999999,
+      11.781249,
+      15.933394,
+      5.738679,
+      14.134084,
+      12.734663,
+      2.669314
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 5,
+     "packets_expected": 115060,
+     "packets_received": 115059,
+     "packets_sent": 10460,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 5,
+     "server_cpu_percent": 26.50396664793054,
+     "server_rss_mib": {
+      "idle": 24.66015625,
+      "load": 27.15234375,
+      "peak": 27.15234375
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 99.8849252013809,
+     "other_cores": 0.24538269943748592
+    },
+    {
+     "forwarded_per_second": 22750.2,
+     "jitter_ms": {
+      "max": 1.50355190377506,
+      "mean": 1.1664987920235124,
+      "pairs": 132
+     },
+     "join_ms": [
+      47.684858,
+      12.964656,
+      18.589354999999998,
+      21.768598,
+      17.206605,
+      21.386771,
+      12.502434,
+      10.929071,
+      10.729326,
+      11.988278,
+      12.877569,
+      10.256535000000001
+     ],
+     "latency_ms": {
+      "count": 113930,
+      "max": 8.364249000000001,
+      "p50": 2.803546,
+      "p95": 4.572751,
+      "p99": 5.360145
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      8.749839,
+      8.746388000000001,
+      10.658772,
+      12.814573,
+      11.74967,
+      12.007012,
+      12.176981999999999,
+      12.900923,
+      13.126361,
+      11.223784,
+      13.552458999999999,
+      1.9521009999999999
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 5,
+     "packets_expected": 113751,
+     "packets_received": 113751,
+     "packets_sent": 10341,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 5,
+     "server_cpu_percent": 28.391278433304723,
+     "server_rss_mib": {
+      "idle": 24.39453125,
+      "load": 27.34765625,
+      "peak": 27.34765625
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.16200571178918877
+    }
+   ],
+   "2": [
+    {
+     "forwarded_per_second": 52287.0,
+     "jitter_ms": {
+      "max": 1.7751113190826142,
+      "mean": 1.1847938056821343,
+      "pairs": 132
+     },
+     "join_ms": [
+      41.809447,
+      12.671626999999999,
+      17.344571,
+      20.458745,
+      19.789853,
+      19.189175,
+      21.322105,
+      19.967966999999998,
+      9.597825,
+      14.815954,
+      9.722888000000001,
+      19.750679
+     ],
+     "latency_ms": {
+      "count": 262328,
+      "max": 10.058110000000001,
+      "p50": 1.6247900000000002,
+      "p95": 4.248413,
+      "p99": 5.666911
+     },
+     "layers": false,
+     "loss_percent": 0.0007650026583831959,
+     "media_ms": [
+      8.703631,
+      10.153463,
+      9.98869,
+      10.636061,
+      11.902636,
+      11.004687,
+      11.547237,
+      5.476018,
+      13.186449,
+      12.251781,
+      4.441144,
+      6.153197
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 2,
+     "packets_expected": 261437,
+     "packets_received": 261435,
+     "packets_sent": 23767,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 5,
+     "server_cpu_percent": 35.901886074298986,
+     "server_rss_mib": {
+      "idle": 24.42578125,
+      "load": 27.96875,
+      "peak": 27.96875
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 99.94794377928163,
+     "other_cores": 0.21885166169541517
+    },
+    {
+     "forwarded_per_second": 54361.6,
+     "jitter_ms": {
+      "max": 1.4389452424657487,
+      "mean": 1.1389450161862356,
+      "pairs": 132
+     },
+     "join_ms": [
+      39.470864,
+      24.192819,
+      20.539393999999998,
+      19.093209,
+      18.824632,
+      21.296601,
+      20.262988999999997,
+      11.621324000000001,
+      11.012281,
+      11.185183,
+      14.694749999999999,
+      13.86766
+     ],
+     "latency_ms": {
+      "count": 272687,
+      "max": 10.979315999999999,
+      "p50": 1.794138,
+      "p95": 4.509287,
+      "p99": 6.133943
+     },
+     "layers": false,
+     "loss_percent": 0.0007358081012540651,
+     "media_ms": [
+      10.582211,
+      10.11776,
+      12.055734000000001,
+      12.847002,
+      10.576705,
+      11.087671,
+      10.781552,
+      12.69242,
+      3.974664,
+      13.876629,
+      14.667874,
+      14.378383
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 2,
+     "packets_expected": 271810,
+     "packets_received": 271808,
+     "packets_sent": 24710,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 5,
+     "server_cpu_percent": 41.20669172091489,
+     "server_rss_mib": {
+      "idle": 24.703125,
+      "load": 28.2265625,
+      "peak": 28.2265625
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 99.95,
+     "other_cores": 0.3420545237024619
+    },
+    {
+     "forwarded_per_second": 55345.4,
+     "jitter_ms": {
+      "max": 1.5039645649021667,
+      "mean": 1.193917290978623,
+      "pairs": 132
+     },
+     "join_ms": [
+      36.337295,
+      14.071521,
+      20.931696,
+      16.118884,
+      7.383782999999999,
+      2.4604039999999996,
+      5.749896,
+      2.4853449999999997,
+      3.54751,
+      4.339897,
+      4.1614640000000005,
+      4.828744
+     ],
+     "latency_ms": {
+      "count": 278278,
+      "max": 10.279949,
+      "p50": 1.715853,
+      "p95": 4.421521,
+      "p99": 5.948942
+     },
+     "layers": false,
+     "loss_percent": 0.0,
+     "media_ms": [
+      11.085135,
+      10.957089,
+      11.543562,
+      8.393117,
+      9.754904,
+      8.363176,
+      10.564598,
+      10.424956000000002,
+      9.881473,
+      10.166390000000002,
+      10.546916,
+      10.340579
+     ],
+     "network_change": {
+      "detect_ms": [],
+      "errors": [],
+      "recover_ms": [],
+      "recovery": "restart",
+      "trigger": "network"
+     },
+     "packet_ms": 2,
+     "packets_expected": 276727,
+     "packets_received": 276727,
+     "packets_sent": 25157,
+     "pass_95": true,
+     "resume_errors": [],
+     "resume_ms": [],
+     "resume_supported": true,
+     "seconds": 5,
+     "server_cpu_percent": 41.68954592716252,
+     "server_rss_mib": {
+      "idle": 24.40625,
+      "load": 28.06640625,
+      "peak": 28.06640625
+     },
+     "share_mbps": 10,
+     "sharers": 0,
+     "speakers": 12,
+     "squeeze_kbps": 0,
+     "video_rates": [],
+     "video_worst_pair_percent": null,
+     "worst_pair_percent": 100.0,
+     "other_cores": 0.23688070835062827
+    }
+   ]
+  },
+  "dsp": {
+   "frame_ms": 10,
+   "seconds": 5,
+   "deepfilternet_ms_per_frame": [
+    0.15097,
+    0.1484,
+    0.14824
+   ],
+   "rnnoise_ms_per_frame": [
+    0.04101,
+    0.04114,
+    0.04619
+   ]
+  }
+ }
+}
